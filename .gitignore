@@ -1,0 +1,33 @@
+# Angular / Node.js
+node_modules/
+dist/
+.angular/
+coverage/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Go
+*.exe
+*.test
+
+# AI models and datasets
+*.pt
+*.onnx
+datasets/
+data/
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.key
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,4 +1,4 @@
-
+import 'dart:async';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
@@ -20,6 +20,13 @@ List<Map<String, dynamic>> detectedObjects = [];
   bool _isStarting = false;
   String? _errorMessage;
   int _requestId = 0;
+
+
+Timer? _detectionTimer;
+bool _isDetecting = false;
+bool _automaticDetectionEnabled = false;
+
+int _detectionSessionId = 0;
 
   @override
   void initState() {
@@ -105,19 +112,26 @@ List<Map<String, dynamic>> detectedObjects = [];
     }
   }
 
-Future<void> captureAndUpload() async {
+Future<void> captureAndUpload({bool automatic = false}) async {
+  if (_isDetecting) return;
+
+
+
   final controller = _controller;
 
   if (controller == null || !controller.value.isInitialized) {
     return;
   }
-
+_isDetecting = true;
+final sessionId = _detectionSessionId;
   try {
     final image = await controller.takePicture();
 
     final response = await apiService.uploadFrame(image.path);
 
-    if (!mounted) return;
+   if (!mounted || (automatic && sessionId != _detectionSessionId)) {
+  return;
+}
 
     if (response.statusCode == 200) {
       final data = jsonDecode(response.body);
@@ -131,13 +145,9 @@ Future<void> captureAndUpload() async {
       });
 
       debugPrint('Detected objects: $detectedObjects');
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Detection failed: ${response.statusCode}'),
-        ),
-      );
-    }
+    }  else {
+  debugPrint('Detection failed: ${response.statusCode}');
+}
   } catch (error) {
     if (!mounted) return;
 
@@ -145,10 +155,44 @@ Future<void> captureAndUpload() async {
       SnackBar(content: Text('Error: $error')),
     );
   }
+  finally {
+  _isDetecting = false;
+}
+}
+
+void _startAutomaticDetection() {
+  if (_detectionTimer != null) return;
+
+  final controller = _controller;
+
+  if (controller == null || !controller.value.isInitialized) {
+    return;
+  }
+
+  setState(() {
+    _automaticDetectionEnabled = true;
+  });
+
+  _detectionTimer = Timer.periodic(
+    const Duration(seconds: 2),
+    (timer) async {
+  if (_isDetecting || _controller == null) return;
+
+  await captureAndUpload(automatic: true);
+},
+  );
+}
+
+void _stopAutomaticDetection() {
+  _detectionSessionId++;
+  _detectionTimer?.cancel();
+  _detectionTimer = null;
+  _automaticDetectionEnabled = false;
 }
 
   // Stop the phone camera.
   Future<void> _stopCamera() async {
+     _stopAutomaticDetection();
     _requestId++;
 
     final controller = _controller;
@@ -163,6 +207,7 @@ Future<void> captureAndUpload() async {
 
   @override
   void dispose() {
+    _stopAutomaticDetection();
     _requestId++;
 
     final controller = _controller;
@@ -182,9 +227,10 @@ Future<void> captureAndUpload() async {
       appBar: AppBar(
         title: const Text('AI Vision Assistant'),
       ),
-      body: SafeArea(
-        child: Column(
-          children: [
+     body: SafeArea(
+  child: SingleChildScrollView(
+    child: Column(
+      children: [
             // Camera preview
             const SizedBox(height: 10),
 
@@ -192,6 +238,29 @@ ElevatedButton.icon(
   onPressed: cameraReady ? captureAndUpload : null,
   icon: const Icon(Icons.upload),
   label: const Text('Capture & Upload'),
+),
+
+const SizedBox(height: 10),
+
+ElevatedButton.icon(
+  onPressed: cameraReady && !_automaticDetectionEnabled
+      ? _startAutomaticDetection
+      : null,
+  icon: const Icon(Icons.play_arrow),
+  label: const Text('Start Automatic Detection'),
+),
+
+const SizedBox(height: 10),
+
+ElevatedButton.icon(
+  onPressed: _automaticDetectionEnabled
+      ? () {
+          _stopAutomaticDetection();
+          setState(() {});
+        }
+      : null,
+  icon: const Icon(Icons.stop),
+  label: const Text('Stop Automatic Detection'),
 ),
 
 const SizedBox(height: 12),
@@ -217,8 +286,9 @@ for (final object in detectedObjects)
     ),
   ),
 
-            Expanded(
-              child: Container(
+           SizedBox(
+  height: 300,
+  child: Container(
                 width: double.infinity,
                 color: Colors.black,
                 child: cameraReady

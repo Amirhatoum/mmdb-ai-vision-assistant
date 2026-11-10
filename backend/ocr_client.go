@@ -57,6 +57,10 @@ func recognizeFrameText(
 
 	req.Header.Set("Content-Type", "image/jpeg")
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set(
+		"Authorization",
+		"Bearer "+strings.TrimSpace(os.Getenv("AI_SERVICE_TOKEN")),
+	)
 
 	resp, err := ocrHTTPClient.Do(req)
 	if err != nil {

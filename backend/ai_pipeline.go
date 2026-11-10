@@ -213,6 +213,10 @@ func (p *AIPipeline) detect(
 	}
 
 	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set(
+		"Authorization",
+		"Bearer "+strings.TrimSpace(os.Getenv("AI_SERVICE_TOKEN")),
+	)
 
 	response, err := p.client.Do(req)
 	if err != nil {

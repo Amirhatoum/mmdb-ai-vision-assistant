@@ -1,16 +1,24 @@
-from fastapi import FastAPI
-from fastapi import UploadFile, File, HTTPException
-from ultralytics import YOLO
+import asyncio
+
 import cv2
 import numpy as np
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from starlette.concurrency import run_in_threadpool
+from ultralytics import YOLO
+
+from security import require_service_token
+
 app = FastAPI()
 model = YOLO("yolo11n.pt")
+_detection_slots = asyncio.Semaphore(1)
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "Python AI Service"}
 
 
-@app.post("/detect")
+@app.post("/detect", dependencies=[Depends(require_service_token)])
 async def detect(file: UploadFile = File(...)):
     if file.content_type != "image/jpeg":
         raise HTTPException(
@@ -35,7 +43,12 @@ async def detect(file: UploadFile = File(...)):
             detail="Invalid image"
         )
 
-    results = model.predict(source=image, verbose=False)
+    async with _detection_slots:
+        results = await run_in_threadpool(
+            model.predict,
+            source=image,
+            verbose=False,
+        )
     result = results[0]
 
     detections = []

@@ -11,12 +11,13 @@ services:
       PYTHONUNBUFFERED: "1"
       OMP_NUM_THREADS: "2"
       YOLO_CONFIG_DIR: /tmp/ultralytics
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env}
     healthcheck:
       test:
         - CMD
         - python
         - -c
-        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3)"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
       interval: 15s
       timeout: 5s
       retries: 5
@@ -25,6 +26,13 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 6G
 
   backend:
     build:
@@ -33,9 +41,30 @@ services:
       - "127.0.0.1:8080:8080"
     environment:
       AI_DETECT_URL: http://ai-service:8000/detect
+      AI_OCR_URL: http://ai-service:8000/vision/ocr
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env}
+      PGHOST: database
+      PGPORT: "5432"
+      PGDATABASE: mmdb
+      PGUSER: mmdb_app
+      PGPASSWORD: ${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env}
+      PGSSLMODE: disable
       FFMPEG_PATH: /usr/bin/ffmpeg
+      MMDB_JWT_SECRET: ${MMDB_JWT_SECRET:?Set MMDB_JWT_SECRET in .env}
+      MMDB_JWT_ISSUER: ${MMDB_JWT_ISSUER:-mmdb-vision}
+      MMDB_JWT_AUDIENCE: ${MMDB_JWT_AUDIENCE:-mmdb-mobile}
+      MMDB_REQUIRE_HTTPS: ${MMDB_REQUIRE_HTTPS:-false}
+      MMDB_TRUST_PROXY: ${MMDB_TRUST_PROXY:-false}
+      MMDB_MAX_DECODERS: ${MMDB_MAX_DECODERS:-2}
+      MMDB_MAX_PEERS: ${MMDB_MAX_PEERS:-8}
+      MMDB_DB_MAX_CONNECTIONS: ${MMDB_DB_MAX_CONNECTIONS:-8}
+      MMDB_ICE_URLS: ${MMDB_ICE_URLS:-}
+      MMDB_ICE_USERNAME: ${MMDB_ICE_USERNAME:-}
+      MMDB_ICE_CREDENTIAL: ${MMDB_ICE_CREDENTIAL:-}
     depends_on:
       ai-service:
+        condition: service_healthy
+      database:
         condition: service_healthy
     healthcheck:
       test:
@@ -53,6 +82,13 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
 
   database:
     image: pgvector/pgvector:0.8.7-pg17-bookworm
@@ -60,6 +96,7 @@ services:
       POSTGRES_DB: mmdb
       POSTGRES_USER: mmdb
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./db/init:/docker-entrypoint-initdb.d:ro
@@ -72,6 +109,11 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
 
 volumes:
   postgres_data:

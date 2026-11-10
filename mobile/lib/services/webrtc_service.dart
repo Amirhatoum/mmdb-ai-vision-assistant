@@ -1,4 +1,3 @@
-
 import 'dart:async';
 import 'dart:convert';
 
@@ -10,10 +9,7 @@ class VisionDetection {
   final String name;
   final double confidence;
 
-  const VisionDetection({
-    required this.name,
-    required this.confidence,
-  });
+  const VisionDetection({required this.name, required this.confidence});
 
   factory VisionDetection.fromJson(Map<String, dynamic> json) {
     final name = json['name'];
@@ -52,19 +48,17 @@ class VisionResult {
     }
 
     return VisionResult(
-      capturedAt: DateTime.parse(
-        json['capturedAt'] as String,
-      ).toUtc(),
-      processedAt: DateTime.parse(
-        json['processedAt'] as String,
-      ).toUtc(),
-      objects: objects.map((item) {
-        if (item is! Map<String, dynamic>) {
-          throw const FormatException('Invalid object');
-        }
+      capturedAt: DateTime.parse(json['capturedAt'] as String).toUtc(),
+      processedAt: DateTime.parse(json['processedAt'] as String).toUtc(),
+      objects: objects
+          .map((item) {
+            if (item is! Map<String, dynamic>) {
+              throw const FormatException('Invalid object');
+            }
 
-        return VisionDetection.fromJson(item);
-      }).toList(growable: false),
+            return VisionDetection.fromJson(item);
+          })
+          .toList(growable: false),
     );
   }
 }
@@ -88,9 +82,7 @@ class VisionOCRResult {
     final requestId = json['requestId'];
     final text = json['text'];
 
-    if (requestId is! String ||
-        text is! String ||
-        text.length > 8000) {
+    if (requestId is! String || text is! String || text.length > 8000) {
       throw const FormatException('Invalid OCR result');
     }
 
@@ -99,9 +91,7 @@ class VisionOCRResult {
       text: text,
       enhanced: json['enhanced'] == true,
       processingMs: (json['processingMs'] as num).toInt(),
-      processedAt: DateTime.parse(
-        json['processedAt'] as String,
-      ).toUtc(),
+      processedAt: DateTime.parse(json['processedAt'] as String).toUtc(),
     );
   }
 }
@@ -110,6 +100,21 @@ class WebRTCService {
   static const String signalingUrl = String.fromEnvironment(
     'MMDB_SIGNALING_URL',
     defaultValue: 'http://10.0.2.2:8080/webrtc/offer',
+  );
+
+  static const String accessToken = String.fromEnvironment('MMDB_ACCESS_TOKEN');
+
+  static const String iceUrls = String.fromEnvironment('MMDB_ICE_URLS');
+
+  static const String iceUsername = String.fromEnvironment('MMDB_ICE_USERNAME');
+
+  static const String iceCredential = String.fromEnvironment(
+    'MMDB_ICE_CREDENTIAL',
+  );
+
+  static const bool allowInsecureHttp = bool.fromEnvironment(
+    'MMDB_ALLOW_INSECURE_HTTP',
+    defaultValue: false,
   );
 
   RTCPeerConnection? _peerConnection;
@@ -121,8 +126,7 @@ class WebRTCService {
   MediaStream? get localStream => _localStream;
 
   bool get canReadText =>
-      _detectionChannel?.state ==
-      RTCDataChannelState.RTCDataChannelOpen;
+      _detectionChannel?.state == RTCDataChannelState.RTCDataChannelOpen;
 
   Future<void> connect({
     required void Function(RTCPeerConnectionState) onStateChanged,
@@ -141,9 +145,30 @@ class WebRTCService {
         throw StateError('Invalid signaling URL');
       }
 
-      final pc = await createPeerConnection({
-        'iceServers': <Map<String, dynamic>>[],
-      });
+      if (uri.scheme == 'http' && !kDebugMode && !allowInsecureHttp) {
+        throw StateError('Release builds require HTTPS signaling');
+      }
+
+      if (accessToken.trim().isEmpty) {
+        throw StateError('MMDB_ACCESS_TOKEN is required');
+      }
+
+      final configuredIceUrls = iceUrls
+          .split(',')
+          .map((value) => value.trim())
+          .where((value) => value.isNotEmpty)
+          .toList(growable: false);
+
+      final iceServers = <Map<String, dynamic>>[];
+      if (configuredIceUrls.isNotEmpty) {
+        iceServers.add({
+          'urls': configuredIceUrls,
+          if (iceUsername.isNotEmpty) 'username': iceUsername,
+          if (iceCredential.isNotEmpty) 'credential': iceCredential,
+        });
+      }
+
+      final pc = await createPeerConnection({'iceServers': iceServers});
 
       _peerConnection = pc;
 
@@ -175,8 +200,7 @@ class WebRTCService {
         try {
           final decoded = jsonDecode(message.text);
 
-          if (decoded is! Map<String, dynamic> ||
-              decoded['version'] != 1) {
+          if (decoded is! Map<String, dynamic> || decoded['version'] != 1) {
             return;
           }
 
@@ -186,15 +210,11 @@ class WebRTCService {
               break;
 
             case 'vision.detections':
-              onDetections(
-                VisionResult.fromJson(decoded),
-              );
+              onDetections(VisionResult.fromJson(decoded));
               break;
 
             case 'vision.ocr_result':
-              onOCRResult(
-                VisionOCRResult.fromJson(decoded),
-              );
+              onOCRResult(VisionOCRResult.fromJson(decoded));
               break;
 
             case 'vision.ocr_error':
@@ -236,8 +256,7 @@ class WebRTCService {
       pc.onIceGatheringState = (state) {
         debugPrint('WebRTC: ICE gathering = $state');
 
-        if (state ==
-                RTCIceGatheringState.RTCIceGatheringStateComplete &&
+        if (state == RTCIceGatheringState.RTCIceGatheringStateComplete &&
             !iceComplete.isCompleted) {
           iceComplete.complete();
         }
@@ -250,9 +269,7 @@ class WebRTCService {
 
       if (pc.iceGatheringState !=
           RTCIceGatheringState.RTCIceGatheringStateComplete) {
-        await iceComplete.future.timeout(
-          const Duration(seconds: 15),
-        );
+        await iceComplete.future.timeout(const Duration(seconds: 15));
       }
 
       final local = await pc.getLocalDescription();
@@ -262,9 +279,7 @@ class WebRTCService {
       }
 
       if (!local.sdp!.toUpperCase().contains('VP8/90000')) {
-        throw StateError(
-          'VP8 is missing from the local SDP offer',
-        );
+        throw StateError('VP8 is missing from the local SDP offer');
       }
 
       debugPrint('WebRTC: Sending VP8 offer to Go');
@@ -274,14 +289,13 @@ class WebRTCService {
             uri,
             headers: {
               'Content-Type': 'application/json',
+              'Authorization': 'Bearer $accessToken',
             },
             body: jsonEncode(local.toMap()),
           )
           .timeout(const Duration(seconds: 20));
 
-      debugPrint(
-        'WebRTC: Signaling HTTP ${response.statusCode}',
-      );
+      debugPrint('WebRTC: Signaling HTTP ${response.statusCode}');
 
       if (response.statusCode != 200) {
         throw StateError(
@@ -293,25 +307,17 @@ class WebRTCService {
       final decoded = jsonDecode(response.body);
 
       if (decoded is! Map<String, dynamic>) {
-        throw const FormatException(
-          'Invalid WebRTC signaling response',
-        );
+        throw const FormatException('Invalid WebRTC signaling response');
       }
 
       final sdp = decoded['sdp'];
       final type = decoded['type'];
 
-      if (sdp is! String ||
-          sdp.isEmpty ||
-          type != 'answer') {
-        throw const FormatException(
-          'Invalid WebRTC SDP answer',
-        );
+      if (sdp is! String || sdp.isEmpty || type != 'answer') {
+        throw const FormatException('Invalid WebRTC SDP answer');
       }
 
-      await pc.setRemoteDescription(
-        RTCSessionDescription(sdp, type),
-      );
+      await pc.setRemoteDescription(RTCSessionDescription(sdp, type));
 
       debugPrint('WebRTC: Remote SDP answer applied');
     } catch (error) {
@@ -327,9 +333,7 @@ class WebRTCService {
     final codecs = capabilities.codecs ?? [];
 
     final vp8Codecs = codecs
-        .where(
-          (codec) => codec.mimeType.toLowerCase() == 'video/vp8',
-        )
+        .where((codec) => codec.mimeType.toLowerCase() == 'video/vp8')
         .toList();
 
     if (vp8Codecs.isEmpty) {
@@ -341,9 +345,7 @@ class WebRTCService {
     final transceivers = await pc.getTransceivers();
 
     if (transceivers.isEmpty) {
-      throw StateError(
-        'No video transceiver available for VP8 configuration',
-      );
+      throw StateError('No video transceiver available for VP8 configuration');
     }
 
     // This application currently adds exactly one video track.
@@ -356,22 +358,15 @@ class WebRTCService {
     final channel = _detectionChannel;
 
     if (channel == null ||
-        channel.state !=
-            RTCDataChannelState.RTCDataChannelOpen) {
-      throw StateError(
-        'Vision data channel is not connected',
-      );
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw StateError('Vision data channel is not connected');
     }
 
     final id = 'ocr-${++_ocrSequence}';
 
     await channel.send(
       RTCDataChannelMessage(
-        jsonEncode({
-          'type': 'vision.read_text',
-          'version': 1,
-          'requestId': id,
-        }),
+        jsonEncode({'type': 'vision.read_text', 'version': 1, 'requestId': id}),
       ),
     );
 

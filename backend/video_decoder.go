@@ -14,8 +14,6 @@ import (
 	"time"
 )
 
-var decoderSlots = make(chan struct{}, 1)
-
 const (
 	maxEncodedFrameBytes = 4 * 1024 * 1024
 	maxVideoWidth        = 1920

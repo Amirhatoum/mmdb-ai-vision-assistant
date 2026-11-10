@@ -379,13 +379,17 @@ class _CameraScreenState extends State<CameraScreen>
     _ocrTimeout?.cancel();
 
     ++_sessionId;
-    _renderer.srcObject = null;
+    if (_rendererReady) {
+      _renderer.srcObject = null;
+    }
 
     unawaited(speechService.dispose());
 
     unawaited(
       webRTCService.dispose().whenComplete(() async {
-        await _renderer.dispose();
+        if (_rendererReady) {
+          await _renderer.dispose();
+        }
       }),
     );
 
@@ -482,17 +486,20 @@ class _CameraScreenState extends State<CameraScreen>
             const SizedBox(height: 8),
             Text(_ocrError!, style: const TextStyle(color: Color(0xFFFCA5A5))),
           ],
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            title: const Text(
-              'Read recognized text aloud',
-              style: TextStyle(color: Colors.white70, fontSize: 13),
+          Material(
+            color: Colors.transparent,
+            child: SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text(
+                'Read recognized text aloud',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              value: _speakOCR,
+              onChanged: (value) {
+                setState(() => _speakOCR = value);
+              },
             ),
-            value: _speakOCR,
-            onChanged: (value) {
-              setState(() => _speakOCR = value);
-            },
           ),
           OutlinedButton.icon(
             onPressed: _testSpeech,

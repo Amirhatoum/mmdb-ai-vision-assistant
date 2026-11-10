@@ -4,14 +4,16 @@
 import asyncio
 import logging
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
 from ocr_processor import MAX_IMAGE_BYTES, recognize_text
+from security import require_service_token
 
 router = APIRouter(
     prefix="/vision",
     tags=["vision"],
+    dependencies=[Depends(require_service_token)],
 )
 
 _ocr_semaphore = asyncio.Semaphore(1)

@@ -241,8 +241,16 @@ func webrtcOfferHandler(
 		return
 	}
 
+	peersMu.Lock()
+	atCapacity := len(peers) >= maxPeerConnections
+	peersMu.Unlock()
+	if atCapacity {
+		http.Error(w, "WebRTC capacity reached", http.StatusServiceUnavailable)
+		return
+	}
+
 	pc, err := webrtc.NewPeerConnection(
-		webrtc.Configuration{},
+		peerConnectionConfiguration(),
 	)
 	if err != nil {
 		http.Error(
@@ -256,6 +264,13 @@ func webrtcOfferHandler(
 	session := newVisionSession()
 
 	peersMu.Lock()
+	if len(peers) >= maxPeerConnections {
+		peersMu.Unlock()
+		session.close()
+		_ = pc.Close()
+		http.Error(w, "WebRTC capacity reached", http.StatusServiceUnavailable)
+		return
+	}
 	peers[pc] = struct{}{}
 	peersMu.Unlock()
 
@@ -278,6 +293,7 @@ func webrtcOfferHandler(
 			fmt.Println("WebRTC state:", state.String())
 
 			if state == webrtc.PeerConnectionStateFailed ||
+				state == webrtc.PeerConnectionStateDisconnected ||
 				state == webrtc.PeerConnectionStateClosed {
 				closePeer()
 			}

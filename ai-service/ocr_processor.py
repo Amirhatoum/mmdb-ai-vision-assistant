@@ -1,7 +1,7 @@
 """English/Arabic OCR for live frames; images remain in memory."""
 
-from io import BytesIO
 import logging
+from io import BytesIO
 from threading import Lock
 from time import perf_counter
 

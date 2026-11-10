@@ -58,5 +58,69 @@ CREATE TABLE IF NOT EXISTS visual_memories (
 CREATE INDEX IF NOT EXISTS visual_memories_owner_created_idx
     ON visual_memories (owner_id, created_at DESC);
 
+-- The application connects as mmdb_app and sets app.current_user_id inside
+-- every transaction after validating the caller's signed JWT. The table owner
+-- is deliberately not used for application queries because owners can bypass
+-- row-level security.
+REVOKE ALL ON TABLE visual_memories FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE visual_memories TO mmdb_app;
+
+ALTER TABLE visual_memories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE visual_memories FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS visual_memories_select_own ON visual_memories;
+CREATE POLICY visual_memories_select_own
+    ON visual_memories
+    FOR SELECT
+    TO mmdb_app
+    USING (
+        owner_id = NULLIF(
+            current_setting('app.current_user_id', true),
+            ''
+        )::uuid
+    );
+
+DROP POLICY IF EXISTS visual_memories_insert_own ON visual_memories;
+CREATE POLICY visual_memories_insert_own
+    ON visual_memories
+    FOR INSERT
+    TO mmdb_app
+    WITH CHECK (
+        owner_id = NULLIF(
+            current_setting('app.current_user_id', true),
+            ''
+        )::uuid
+    );
+
+DROP POLICY IF EXISTS visual_memories_update_own ON visual_memories;
+CREATE POLICY visual_memories_update_own
+    ON visual_memories
+    FOR UPDATE
+    TO mmdb_app
+    USING (
+        owner_id = NULLIF(
+            current_setting('app.current_user_id', true),
+            ''
+        )::uuid
+    )
+    WITH CHECK (
+        owner_id = NULLIF(
+            current_setting('app.current_user_id', true),
+            ''
+        )::uuid
+    );
+
+DROP POLICY IF EXISTS visual_memories_delete_own ON visual_memories;
+CREATE POLICY visual_memories_delete_own
+    ON visual_memories
+    FOR DELETE
+    TO mmdb_app
+    USING (
+        owner_id = NULLIF(
+            current_setting('app.current_user_id', true),
+            ''
+        )::uuid
+    );
+
 -- Application code must actually perform face redaction.
 -- A timestamp alone cannot prove that an image was redacted.

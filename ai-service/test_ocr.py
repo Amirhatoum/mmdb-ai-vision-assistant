@@ -1,15 +1,13 @@
 
 """Tests for OCR image preprocessing and validation."""
 
-from io import BytesIO
 import unittest
-
-from PIL import Image
+from io import BytesIO
 from unittest.mock import patch
 
-from ocr_processor import recognize_text
+from PIL import Image
 
-from ocr_processor import MAX_IMAGE_BYTES, prepare_image
+from ocr_processor import MAX_IMAGE_BYTES, prepare_image, recognize_text
 
 
 class OCRPreprocessingTests(unittest.TestCase):

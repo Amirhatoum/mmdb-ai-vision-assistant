@@ -1,5 +1,6 @@
-from ultralytics import YOLO
 import json
+
+from ultralytics import YOLO
 
 model = YOLO("yolo11n.pt")
 

@@ -6,7 +6,7 @@ All timestamps are RFC 3339 strings in UTC.
 
 ## Mobile-to-backend signaling
 
-Flutter creates an authenticated WebRTC offer with `POST /offer`. The request
+Flutter creates an authenticated WebRTC offer with `POST /webrtc/offer`. The request
 uses `Authorization: Bearer <JWT>` and the backend binds the resulting session
 to the JWT subject. Android development credentials are delivered through the
 debug-only native bridge; they are not Dart defines or part of the APK.
@@ -35,7 +35,7 @@ server feature flag and credential are also present.
 | Type | Important fields | Meaning |
 | --- | --- | --- |
 | `vision.ready` | `message` | The data channel is open. |
-| `vision.detections` | `capturedAt`, `processedAt`, `objects` | Local YOLO observations. Boxes are normalized to the frame. |
+| `vision.detections` | `capturedAt`, `processedAt`, `objects` | Local perception observations. Boxes are normalized to the frame. |
 | `vision.scene_observation` | `capturedAt`, `doorState`, `pathState`, `dogContext`, evidence fields | Bounded structured scene evidence; uncertain states remain explicit. |
 | `vision.ocr_result` | `requestId`, `text`, `enhanced` | OCR result for the requested live frame. |
 | `vision.ocr_error` | `requestId`, `message` | OCR was rejected or unavailable. |
@@ -52,6 +52,13 @@ object is still present. Memory records contain summaries, labels, optional OCR
 text, timestamps, hashes, and optional embeddings; this path does not persist
 camera images.
 
+Each detection object includes `name`, `confidence`, `source`, `kind`,
+`spatialPosition`, `relativeProximity`, `visualPriority` and a normalized
+`box`. Supported `kind` values are `object`, `hazard` and `traffic-sign`.
+Proximity is only `near`, `mid`, `far` or `unknown`; it is relative within a
+frame and must never be announced as meters. `visualPriority` is a box-geometry
+attention heuristic, not a calibrated distance or safety conclusion.
+
 ## Private Python AI service
 
 All inference routes require `Authorization: Bearer <AI_SERVICE_TOKEN>`. They
@@ -59,8 +66,9 @@ are intended for the Go backend, not direct mobile access.
 
 | Route | Input and bounds | Output |
 | --- | --- | --- |
-| `GET /health` | No body | Component readiness for detection, OCR, questions, and embeddings. |
-| `POST /detect` | JPEG upload, maximum 5 MiB | Up to 100 normalized local detections. |
+| `GET /health` | No body | Component readiness for perception modules, OCR, questions, and embeddings. |
+| `GET /metrics/perception` | No body; service bearer token required | Aggregate in-process timing and failure counters; no images or user data. |
+| `POST /detect` | JPEG upload, maximum 5 MiB | Up to 100 validated local observations plus profile, components, timing and `relative-only` distance unit. |
 | `POST /vision/ocr` | Raw JPEG, PNG, or WebP body, maximum 6 MiB | Bounded recognized text and preprocessing metadata. |
 | `POST /vision/scene` | Raw JPEG body, maximum 5 MiB | Structured scene observation when the optional scene provider is enabled. |
 | `POST /vision/question` | JPEG up to 5 MiB plus JSON `metadata` up to 8 KiB | One bounded provider answer for one transient frame. |

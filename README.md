@@ -10,6 +10,9 @@ surroundings through live computer vision and speech.
 This is an academic Multimedia Databases and
 Image Processing project for Fall 2026/2027.
 
+The current evidence-backed architecture and feature audit is in
+[the 2026-11-17 beast-mode audit](docs/beast-mode-audit-2026-11-17.md).
+
 ## Technology Stack
 
 ### Mobile Application
@@ -29,8 +32,9 @@ Image Processing project for Fall 2026/2027.
 ### AI Processing
 - Python
 - FastAPI
-- Ultralytics YOLO for object detection
-- EasyOCR for English and Arabic
+- Ultralytics YOLO11n default with a selectable YOLO26n candidate
+- EasyOCR default plus a local-only PaddleOCR PP-OCRv5 adapter and rollback
+- Optional specialized detection and relative-only Depth Anything V2 adapter
 - OpenCV for image preprocessing
 
 ### Infrastructure
@@ -48,7 +52,9 @@ Image Processing project for Fall 2026/2027.
 4. FFmpeg decodes the frames into raw pixels.
 5. The frame selector filters unsuitable or
    redundant frames.
-6. Selected frames are sent to Python YOLO with normalized bounding boxes.
+6. Selected frames are sent to the modular Python perception engine with
+   normalized boxes, spatial position, conservative visual priority and no
+   fabricated physical-distance estimate.
 7. The authenticated Go session retains only the latest short-lived decoded
    frame and recent bounded evidence for that caller.
 8. OCR, memory search and general camera questions use the same WebRTC data
@@ -235,11 +241,18 @@ docker compose up -d --no-build
 docker compose ps
 ```
 
+By default Compose mounts `MMDB_MODEL_DIR=./ai-service` read-only and loads
+`YOLO_MODEL_FILE=yolo11n.pt`. Model files are deliberately excluded from Git
+and container images; a missing checkpoint makes readiness fail clearly rather
+than downloading one. See [perception model operations](docs/perception-model-operations.md)
+for profiles, YOLO26 evaluation, specialized checkpoints, relative depth and
+the optional PaddleOCR setup.
+
 Do not run image builds or Docker cleanup on the currently affected laptop.
 Its container snapshot/store and free-space problem must be repaired first.
-A fresh AI image also requires `ai-service/yolo11n.pt` in the build context and
-the EasyOCR `craft_mlt_25k.pth` and `arabic.pth` assets provisioned at runtime;
-the service does not silently download models.
+Before startup, the selected checkpoint must exist below `MMDB_MODEL_DIR` and
+the EasyOCR `craft_mlt_25k.pth` and `arabic.pth` assets must be provisioned at
+runtime; the service does not silently download models.
 
 ## Security and database isolation
 

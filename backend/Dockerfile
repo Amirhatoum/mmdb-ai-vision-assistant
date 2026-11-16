@@ -1,5 +1,5 @@
 
-FROM golang:1.27.2-bookworm AS builder
+FROM golang:1.27.4-bookworm AS builder
 
 WORKDIR /src
 

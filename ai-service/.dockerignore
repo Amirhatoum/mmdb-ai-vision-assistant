@@ -11,5 +11,7 @@ __pycache__/
 .ruff_cache/
 runs/
 *.log
+*.pt
+*.onnx
 test_*.py
 test.jpg

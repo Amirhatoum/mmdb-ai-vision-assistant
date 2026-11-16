@@ -121,16 +121,20 @@ def analyze_scene(jpeg_data: bytes, *, opener=urlopen) -> dict:
         f"{quote(model, safe='-_.')}:generateContent"
     )
     payload = {
-        "contents": [{
-            "role": "user",
-            "parts": [
-                {"text": SCENE_PROMPT},
-                {"inlineData": {
-                    "mimeType": "image/jpeg",
-                    "data": base64.b64encode(jpeg_data).decode("ascii"),
-                }},
-            ],
-        }],
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": SCENE_PROMPT},
+                    {
+                        "inlineData": {
+                            "mimeType": "image/jpeg",
+                            "data": base64.b64encode(jpeg_data).decode("ascii"),
+                        }
+                    },
+                ],
+            }
+        ],
         "generationConfig": {
             "temperature": 0,
             "maxOutputTokens": 320,

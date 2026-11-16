@@ -12,12 +12,20 @@ class VisionDetection {
   final String name;
   final double confidence;
   final String source;
+  final String kind;
+  final String spatialPosition;
+  final String relativeProximity;
+  final String visualPriority;
   final NormalizedBox? box;
 
   const VisionDetection({
     required this.name,
     required this.confidence,
     this.source = 'unknown',
+    this.kind = 'object',
+    this.spatialPosition = 'unknown',
+    this.relativeProximity = 'unknown',
+    this.visualPriority = 'low',
     this.box,
   });
 
@@ -36,10 +44,31 @@ class VisionDetection {
     }
 
     final rawBox = json['box'];
+    final kind = json['kind'] is String ? json['kind'] as String : 'object';
+    final position = json['spatialPosition'] is String
+        ? json['spatialPosition'] as String
+        : 'unknown';
+    final proximity = json['relativeProximity'] is String
+        ? json['relativeProximity'] as String
+        : 'unknown';
+    final priority = json['visualPriority'] is String
+        ? json['visualPriority'] as String
+        : 'low';
+    if (!const {'object', 'hazard', 'traffic-sign'}.contains(kind) ||
+        !const {'left', 'center', 'right', 'unknown'}.contains(position) ||
+        !const {'near', 'mid', 'far', 'unknown'}.contains(proximity) ||
+        !const {'low', 'medium', 'high'}.contains(priority)) {
+      throw const FormatException('Invalid perception metadata');
+    }
+
     return VisionDetection(
       name: name,
       confidence: value,
       source: json['source'] is String ? json['source'] as String : 'unknown',
+      kind: kind,
+      spatialPosition: position,
+      relativeProximity: proximity,
+      visualPriority: priority,
       box: rawBox is Map<String, dynamic>
           ? NormalizedBox.fromJson(rawBox)
           : null,

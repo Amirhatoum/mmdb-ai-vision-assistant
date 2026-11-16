@@ -13,6 +13,10 @@ class AlertConfig {
   final Duration dogCooldown;
   final Duration doorCooldown;
   final Duration barrierCooldown;
+  final Duration obstacleCooldown;
+  final Duration hazardCooldown;
+  final double obstacleConfidence;
+  final double hazardConfidence;
 
   const AlertConfig({
     this.maximumAge = const Duration(seconds: 8),
@@ -23,6 +27,10 @@ class AlertConfig {
     this.dogCooldown = const Duration(seconds: 30),
     this.doorCooldown = const Duration(seconds: 20),
     this.barrierCooldown = const Duration(seconds: 30),
+    this.obstacleCooldown = const Duration(seconds: 18),
+    this.hazardCooldown = const Duration(seconds: 12),
+    this.obstacleConfidence = 0.55,
+    this.hazardConfidence = 0.45,
   });
 }
 
@@ -130,6 +138,8 @@ class SceneAlertCoordinator {
   void processDetections(VisionResult result) {
     if (!_active || _muted || !_isFresh(result.capturedAt)) return;
 
+    _processPriorityObstacle(result);
+
     final dogs = result.objects.where(
       (item) =>
           item.name.toLowerCase() == 'dog' &&
@@ -161,6 +171,87 @@ class SceneAlertCoordinator {
       allowStateChangeDuringCooldown: false,
       text: _dogMessage(direction, tentative: tentative),
     );
+  }
+
+  void _processPriorityObstacle(VisionResult result) {
+    const obstacleClasses = {
+      'person',
+      'bicycle',
+      'car',
+      'motorcycle',
+      'bus',
+      'truck',
+      'chair',
+      'bench',
+    };
+    final candidates = result.objects
+        .where((item) {
+          final name = item.name.toLowerCase();
+          if (name == 'dog' || item.box == null) return false;
+          if (item.relativeProximity == 'far') return false;
+          final visuallyRelevant =
+              item.visualPriority == 'high' || item.relativeProximity == 'near';
+          if (!visuallyRelevant) return false;
+          if (item.kind == 'hazard') {
+            return item.confidence >= config.hazardConfidence;
+          }
+          return item.kind == 'object' &&
+              obstacleClasses.contains(name) &&
+              item.confidence >= config.obstacleConfidence;
+        })
+        .toList(growable: false);
+    if (candidates.isEmpty) return;
+
+    int score(VisionDetection item) {
+      var value = item.kind == 'hazard' ? 100 : 0;
+      if (item.relativeProximity == 'near') value += 20;
+      if (item.visualPriority == 'high') value += 10;
+      value += (item.confidence * 10).round();
+      return value;
+    }
+
+    candidates.sort((left, right) => score(right).compareTo(score(left)));
+    final candidate = candidates.first;
+    final direction = candidate.spatialPosition == 'unknown'
+        ? _direction(candidate.box!)
+        : candidate.spatialPosition;
+    final name = candidate.name.toLowerCase().replaceAll('_', ' ');
+    final hazard = candidate.kind == 'hazard';
+    _confirm(
+      feature: hazard ? 'hazard:$name' : 'obstacle:$name',
+      state: direction,
+      observedAt: result.capturedAt,
+      cooldown: hazard ? config.hazardCooldown : config.obstacleCooldown,
+      priority: hazard ? 5 : 4,
+      allowStateChangeDuringCooldown: hazard,
+      text: _obstacleMessage(name, direction, hazard: hazard),
+    );
+  }
+
+  String _obstacleMessage(
+    String name,
+    String direction, {
+    required bool hazard,
+  }) {
+    if (_language == 'ar') {
+      final where = switch (direction) {
+        'left' => 'على اليسار',
+        'right' => 'على اليمين',
+        _ => 'في الأمام',
+      };
+      return hazard
+          ? 'يوجد خطر محتمل $where. تابع بحذر.'
+          : 'يوجد عائق محتمل $where. تابع بحذر.';
+    }
+    final where = switch (direction) {
+      'left' => 'to your left',
+      'right' => 'to your right',
+      _ => 'ahead',
+    };
+    if (hazard) {
+      return 'Possible $name $where. Proceed carefully.';
+    }
+    return 'A $name is $where and may obstruct your path.';
   }
 
   void processScene(SceneObservation observation) {
@@ -253,11 +344,41 @@ class SceneAlertCoordinator {
       priority: priority,
     );
     if (_explicitResponse) {
+      if (priority >= 5) {
+        _queueUrgentSpeech(alert);
+        return;
+      }
       _pending.removeWhere((item) => item.feature == feature);
       _pending.add(alert);
       return;
     }
     _queueSpeech(alert);
+  }
+
+  void _queueUrgentSpeech(_PendingAlert alert) {
+    final session = _sessionGeneration;
+    final speech = ++_speechGeneration;
+    _speechChain = _speechChain
+        .then((_) async {
+          if (!_active ||
+              _muted ||
+              session != _sessionGeneration ||
+              speech != _speechGeneration ||
+              !_isFresh(alert.observedAt)) {
+            return;
+          }
+          await cancelSpeech();
+          if (!_active || _muted || session != _sessionGeneration) return;
+          _routineSpeaking = true;
+          try {
+            await speaker(alert.text, alert.language);
+          } finally {
+            _routineSpeaking = false;
+          }
+        })
+        .catchError((_) {
+          _routineSpeaking = false;
+        });
   }
 
   void _queueSpeech(_PendingAlert alert) {

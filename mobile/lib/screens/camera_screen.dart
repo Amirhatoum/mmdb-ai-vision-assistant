@@ -1626,119 +1626,295 @@ class _CameraScreenState extends State<CameraScreen>
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final busy = _isStarting || _isStopping;
-    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
-
-    return Scaffold(
+  Future<void> _showAssistantControls() async {
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: const Color(0xFF0F172A),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0F172A),
-        foregroundColor: Colors.white,
-        title: const Text('MMDB Vision'),
-        centerTitle: true,
-      ),
-      body: SafeArea(
+      barrierColor: Colors.black54,
+      builder: (sheetContext) => FractionallySizedBox(
+        heightFactor: 0.9,
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            8,
+            16,
+            16 + MediaQuery.viewInsetsOf(sheetContext).bottom,
+          ),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (!keyboardVisible) ...[
-                Text(
-                  _status,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Color(0xFF93C5FD)),
-                ),
-                const SizedBox(height: 12),
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: Container(
-                      color: Colors.black,
-                      child: _assistantActive && _rendererReady
-                          ? RTCVideoView(
-                              _renderer,
-                              objectFit: RTCVideoViewObjectFit
-                                  .RTCVideoViewObjectFitCover,
-                            )
-                          : const Center(
-                              child: Text(
-                                'Camera is off',
-                                style: TextStyle(color: Colors.white70),
-                              ),
-                            ),
-                    ),
+              Semantics(
+                header: true,
+                child: const Text(
+                  'Assistant controls and results',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(height: 12),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 330),
-                  child: _buildAssistantControls(),
-                ),
-              ] else
-                Expanded(
-                  child: SingleChildScrollView(
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    child: _buildVoicePanel(),
-                  ),
-                ),
-              if (!keyboardVisible && _errorMessage != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _errorMessage!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Color(0xFFFCA5A5)),
-                ),
-              ],
-              if (!keyboardVisible) ...[
-                const SizedBox(height: 12),
-                SizedBox(
-                  height: 56,
-                  child: ElevatedButton.icon(
-                    onPressed: busy || !_rendererReady
-                        ? null
-                        : _assistantActive
-                        ? _stopAssistant
-                        : _startAssistant,
-                    icon: Icon(
-                      _assistantActive
-                          ? Icons.stop_circle_outlined
-                          : Icons.play_circle_outline,
-                    ),
-                    label: Text(
-                      _isStarting
-                          ? 'Connecting...'
-                          : _isStopping
-                          ? 'Stopping...'
-                          : _assistantActive
-                          ? 'Stop Assistant'
-                          : 'Start Assistant',
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _assistantActive
-                          ? const Color(0xFFB91C1C)
-                          : const Color(0xFF2563EB),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'AI predictions may be incorrect. Never rely on them for safety.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white60, fontSize: 11),
-                ),
-              ],
+              ),
+              const SizedBox(height: 8),
+              Expanded(child: _buildAssistantControls()),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildStatusOverlay() {
+    final cameraStatus = _assistantActive ? 'Camera on' : 'Camera off';
+    final microphoneStatus = _voiceListening
+        ? 'Microphone listening'
+        : 'Microphone idle';
+    return Semantics(
+      liveRegion: true,
+      label: '$_status. $cameraStatus. $microphoneStatus.',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xE60F172A),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: Colors.white24),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'MMDB Vision',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              _status,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Color(0xFFBFDBFE), fontSize: 13),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 10,
+              runSpacing: 4,
+              children: [
+                _StatusIndicator(
+                  icon: _assistantActive
+                      ? Icons.videocam
+                      : Icons.videocam_off_outlined,
+                  text: cameraStatus,
+                  active: _assistantActive,
+                ),
+                _StatusIndicator(
+                  icon: _voiceListening ? Icons.mic : Icons.mic_none,
+                  text: microphoneStatus,
+                  active: _voiceListening,
+                ),
+                _StatusIndicator(
+                  icon: _assistantActive
+                      ? Icons.cloud_done_outlined
+                      : Icons.cloud_off_outlined,
+                  text: _assistantActive ? 'Connected' : 'Disconnected',
+                  active: _assistantActive,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPrimaryControls(bool busy) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xF20F172A),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: Colors.white24),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: double.infinity,
+            height: 58,
+            child: Semantics(
+              button: true,
+              label: _assistantActive
+                  ? 'Stop Assistant and release camera resources'
+                  : 'Start Assistant and camera',
+              child: ElevatedButton.icon(
+                onPressed: busy || !_rendererReady
+                    ? null
+                    : _assistantActive
+                    ? _stopAssistant
+                    : _startAssistant,
+                icon: Icon(
+                  _assistantActive
+                      ? Icons.stop_circle_outlined
+                      : Icons.play_circle_outline,
+                ),
+                label: Text(
+                  _isStarting
+                      ? 'Connecting...'
+                      : _isStopping
+                      ? 'Stopping...'
+                      : _assistantActive
+                      ? 'Stop Assistant'
+                      : 'Start Assistant',
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _assistantActive
+                      ? const Color(0xFFB91C1C)
+                      : const Color(0xFF2563EB),
+                  foregroundColor: Colors.white,
+                  textStyle: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: !_assistantActive || _voiceUnderstanding
+                      ? null
+                      : _voiceListening
+                      ? _cancelVoiceInput
+                      : _startVoiceInput,
+                  icon: Icon(_voiceListening ? Icons.mic_off : Icons.mic),
+                  label: Text(_voiceListening ? 'Cancel' : 'Ask'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _assistantActive && !_ocrPending
+                      ? _readText
+                      : null,
+                  icon: const Icon(Icons.document_scanner_outlined),
+                  label: Text(_ocrPending ? 'Reading' : 'Read'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _showAssistantControls,
+                  icon: const Icon(Icons.tune),
+                  label: const Text('More'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = _isStarting || _isStopping;
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF0F172A),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(
+            color: Colors.black,
+            child: _assistantActive && _rendererReady
+                ? RTCVideoView(
+                    _renderer,
+                    objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                  )
+                : const Center(
+                    child: Text(
+                      'Camera is off',
+                      style: TextStyle(color: Colors.white70, fontSize: 18),
+                    ),
+                  ),
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildStatusOverlay(),
+                  if (_errorMessage != null) ...[
+                    const SizedBox(height: 8),
+                    Semantics(
+                      liveRegion: true,
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xE67F1D1D),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          _errorMessage!,
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const Spacer(),
+                  _buildPrimaryControls(busy),
+                  const SizedBox(height: 5),
+                  const Text(
+                    'Assistive AI can be wrong. Continue using your usual mobility aids.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white,
+                      backgroundColor: Color(0xB3000000),
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusIndicator extends StatelessWidget {
+  const _StatusIndicator({
+    required this.icon,
+    required this.text,
+    required this.active,
+  });
+
+  final IconData icon;
+  final String text;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = active ? const Color(0xFF86EFAC) : Colors.white60;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 14, color: color),
+        const SizedBox(width: 4),
+        Text(text, style: TextStyle(color: color, fontSize: 11)),
+      ],
     );
   }
 }

@@ -8,6 +8,8 @@ from fastapi.testclient import TestClient
 
 import api_app
 import main
+from perception_config import ModelSpec
+from perception_engine import UltralyticsModule
 
 
 class APIRouteTests(unittest.TestCase):
@@ -20,6 +22,7 @@ class APIRouteTests(unittest.TestCase):
         self.assertNotEqual(client.post("/vision/scene").status_code, 404)
         self.assertNotEqual(client.post("/vision/question").status_code, 404)
         self.assertNotEqual(client.post("/embeddings/text").status_code, 404)
+        self.assertNotEqual(client.get("/metrics/perception").status_code, 404)
 
     def test_detection_and_ocr_are_both_service_authenticated(self):
         token = "test-ai-service-token-at-least-32-characters"
@@ -45,12 +48,18 @@ class APIRouteTests(unittest.TestCase):
 
 class ModelReadinessTests(unittest.TestCase):
     def test_missing_local_weights_fail_without_implicit_download(self):
-        with (
-            patch.dict(os.environ, {"YOLO_MODEL_PATH": "missing-test-model.pt"}),
-            patch.object(main, "_model", None),
-            patch.object(main, "_model_attempted", False),
-            patch.object(main, "_model_error", None),
-        ):
+        # Construct the path directly; the module must fail before Ultralytics
+        # gets a chance to interpret a model name and download it.
+        from pathlib import Path
+
+        missing = ModelSpec(
+            role="general",
+            path=Path(__file__).resolve().parent / "missing-test-model.pt",
+            task="detect",
+            required=True,
+        )
+        module = UltralyticsModule(missing)
+        with patch.dict(main._perception_engine.modules, {"general": module}):
             with self.assertRaises(main.ModelUnavailableError) as context:
                 main.load_detection_model()
 

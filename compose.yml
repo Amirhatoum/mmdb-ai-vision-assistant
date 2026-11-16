@@ -13,6 +13,17 @@ services:
       YOLO_CONFIG_DIR: /tmp/ultralytics
       EASYOCR_MODEL_DIR: /home/mmdb/.EasyOCR/model
       EASYOCR_MODULE_PATH: /tmp/easyocr
+      YOLO_MODEL_PATH: /models/${YOLO_MODEL_FILE:-yolo11n.pt}
+      YOLO_DEVICE: ${YOLO_DEVICE:-cpu}
+      MMDB_PERCEPTION_PROFILE: ${MMDB_PERCEPTION_PROFILE:-balanced}
+      MMDB_HAZARD_MODEL_PATH: ${MMDB_HAZARD_MODEL_PATH:-}
+      MMDB_TRAFFIC_SIGN_MODEL_PATH: ${MMDB_TRAFFIC_SIGN_MODEL_PATH:-}
+      MMDB_SEGMENTATION_MODEL_PATH: ${MMDB_SEGMENTATION_MODEL_PATH:-}
+      MMDB_DEPTH_MODEL_PATH: ${MMDB_DEPTH_MODEL_PATH:-}
+      MMDB_OCR_PROVIDER: ${MMDB_OCR_PROVIDER:-easyocr}
+      MMDB_OCR_FALLBACK_ENABLED: ${MMDB_OCR_FALLBACK_ENABLED:-true}
+      PADDLEOCR_DETECTION_MODEL_DIR: ${PADDLEOCR_DETECTION_MODEL_DIR:-}
+      PADDLEOCR_RECOGNITION_MODEL_DIR: ${PADDLEOCR_RECOGNITION_MODEL_DIR:-}
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
@@ -21,6 +32,10 @@ services:
       MMDB_VLM_ENABLED: ${MMDB_VLM_ENABLED:-false}
       MMDB_EMBEDDINGS_ENABLED: ${MMDB_EMBEDDINGS_ENABLED:-false}
     volumes:
+      - type: bind
+        source: ${MMDB_MODEL_DIR:-./ai-service}
+        target: /models
+        read_only: true
       - type: bind
         source: ${USERPROFILE}/.EasyOCR/model
         target: /home/mmdb/.EasyOCR/model

@@ -1,9 +1,6 @@
 import asyncio
 import logging
-import os
 from contextlib import asynccontextmanager
-from pathlib import Path
-from threading import Lock
 
 import cv2
 import numpy as np
@@ -11,121 +8,31 @@ from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from perception_engine import ModelUnavailableError, PerceptionEngine
 from security import require_service_token
 
 _log = logging.getLogger(__name__)
-_model = None
-_model_error = None
-_model_attempted = False
-_model_lock = Lock()
 _detection_slots = asyncio.Semaphore(1)
-
-
-class ModelUnavailableError(RuntimeError):
-    """Raised when the configured local detection model cannot be used."""
-
-
-def configured_model_path() -> Path:
-    """Resolve weights predictably without allowing an implicit download."""
-    configured = os.getenv("YOLO_MODEL_PATH", "yolo11n.pt").strip()
-    if not configured:
-        configured = "yolo11n.pt"
-
-    path = Path(configured).expanduser()
-    if not path.is_absolute():
-        path = Path(__file__).resolve().parent / path
-    return path.resolve()
-
-
-def configured_device() -> str:
-    return os.getenv("YOLO_DEVICE", "cpu").strip() or "cpu"
+_perception_engine = PerceptionEngine()
 
 
 def load_detection_model():
-    """Load and warm the model once so health reflects real inference support."""
-    global _model, _model_attempted, _model_error
-
-    if _model is not None:
-        return _model
-
-    with _model_lock:
-        if _model is not None:
-            return _model
-        if _model_attempted:
-            raise ModelUnavailableError(_model_error or "Detection model unavailable")
-
-        _model_attempted = True
-        path = configured_model_path()
-        device = configured_device()
-
-        try:
-            if not path.is_file():
-                raise FileNotFoundError(f"YOLO weights do not exist at {path}")
-            if path.stat().st_size < 1024:
-                raise ValueError(f"YOLO weights are not a valid model file: {path}")
-
-            # Import lazily after OCR has captured Pillow's unmodified image
-            # opener. Ultralytics patches Pillow for optional HEIF support.
-            from ultralytics import YOLO
-
-            candidate = YOLO(str(path), task="detect")
-            # Loading a checkpoint alone does not prove that installed PyTorch
-            # operators can execute. A tiny warm-up catches that at startup.
-            candidate.predict(
-                source=np.zeros((64, 64, 3), dtype=np.uint8),
-                imgsz=64,
-                device=device,
-                verbose=False,
-            )
-            _model = candidate
-            _model_error = None
-            _log.info(
-                "YOLO ready model=%s bytes=%d device=%s",
-                path.name,
-                path.stat().st_size,
-                device,
-            )
-            return _model
-        except Exception as exc:
-            _model_error = f"{type(exc).__name__}: {exc}"
-            _log.exception(
-                "YOLO initialization failed model=%s device=%s",
-                path.name,
-                device,
-            )
-            raise ModelUnavailableError(_model_error) from exc
+    """Compatibility wrapper for startup validation and focused tests."""
+    return _perception_engine.modules["general"].load()
 
 
 def detection_status() -> dict:
-    path = configured_model_path()
-    if _model is not None:
-        status = "ready"
-    elif _model_attempted:
-        status = "unavailable"
-    else:
-        status = "initializing"
-
-    result = {
-        "status": status,
-        "model": path.name,
-        "device": configured_device(),
-        "weightsPresent": path.is_file(),
-    }
-    if path.is_file():
-        result["weightsBytes"] = path.stat().st_size
-    if _model_error:
-        result["error"] = _model_error[:500]
-    return result
+    return _perception_engine.modules["general"].status()
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    from ocr_processor import get_reader
+    from ocr_processor import warm_ocr_provider
 
     try:
-        await run_in_threadpool(get_reader)
+        await run_in_threadpool(warm_ocr_provider)
     except Exception:
-        _log.exception("EasyOCR initialization failed during startup")
+        _log.exception("Configured OCR provider failed during startup")
 
     try:
         await run_in_threadpool(load_detection_model)
@@ -136,35 +43,6 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
-
-
-def serialize_detections(result, image_width: int, image_height: int) -> list[dict]:
-    """Return bounded, normalized YOLO observations without inferring distance."""
-    if image_width <= 0 or image_height <= 0:
-        raise ValueError("Invalid image dimensions")
-
-    detections = []
-    for box in result.boxes[:100]:
-        class_id = int(box.cls[0])
-        confidence = float(box.conf[0])
-        object_name = str(result.names[class_id])[:100]
-        left, top, right, bottom = [
-            float(value) for value in box.xyxy[0].tolist()
-        ]
-
-        detections.append({
-            "name": object_name,
-            "confidence": round(max(0.0, min(confidence, 1.0)), 3),
-            "source": configured_model_path().stem,
-            "box": {
-                "left": round(max(0.0, min(left / image_width, 1.0)), 4),
-                "top": round(max(0.0, min(top / image_height, 1.0)), 4),
-                "right": round(max(0.0, min(right / image_width, 1.0)), 4),
-                "bottom": round(max(0.0, min(bottom / image_height, 1.0)), 4),
-            },
-        })
-
-    return detections
 
 
 @app.get("/health")
@@ -179,6 +57,7 @@ def health():
         "service": "Python AI Service",
         "components": {
             "detection": detection,
+            "perception": _perception_engine.status(),
             "ocr": ocr_runtime_status(),
             "questionAnswering": question_runtime_status(),
             "embeddings": embedding_runtime_status(),
@@ -188,6 +67,12 @@ def health():
         status_code=200 if detection["status"] == "ready" else 503,
         content=body,
     )
+
+
+@app.get("/metrics/perception", dependencies=[Depends(require_service_token)])
+def perception_metrics():
+    """Return bounded in-process timing counters without image or user data."""
+    return _perception_engine.metrics()
 
 
 @app.post("/detect", dependencies=[Depends(require_service_token)])
@@ -208,7 +93,7 @@ async def detect(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail="Invalid image")
 
     try:
-        detector = load_detection_model()
+        load_detection_model()
     except ModelUnavailableError as exc:
         raise HTTPException(
             status_code=503,
@@ -217,15 +102,7 @@ async def detect(file: UploadFile = File(...)):
 
     try:
         async with _detection_slots:
-            results = await run_in_threadpool(
-                detector.predict,
-                source=image,
-                device=configured_device(),
-                verbose=False,
-            )
-        if not results:
-            raise RuntimeError("YOLO returned no result object")
-        result = results[0]
+            result = await run_in_threadpool(_perception_engine.infer, image)
     except Exception as exc:
         height, width = image.shape[:2]
         _log.exception("YOLO request failed frame=%dx%d", width, height)
@@ -234,8 +111,7 @@ async def detect(file: UploadFile = File(...)):
             detail="Object detection inference failed; inspect AI service logs",
         ) from exc
 
-    height, width = image.shape[:2]
-    return {"objects": serialize_detections(result, width, height)}
+    return result
 
 
 # Register every route on the canonical application. api_app.py remains a

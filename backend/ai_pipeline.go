@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -19,10 +20,14 @@ import (
 )
 
 type Detection struct {
-	Name       string       `json:"name"`
-	Confidence float64      `json:"confidence"`
-	Source     string       `json:"source"`
-	Box        *BoundingBox `json:"box,omitempty"`
+	Name              string       `json:"name"`
+	Confidence        float64      `json:"confidence"`
+	Source            string       `json:"source"`
+	Kind              string       `json:"kind"`
+	SpatialPosition   string       `json:"spatialPosition"`
+	RelativeProximity string       `json:"relativeProximity"`
+	VisualPriority    string       `json:"visualPriority"`
+	Box               *BoundingBox `json:"box,omitempty"`
 }
 
 type BoundingBox struct {
@@ -33,7 +38,74 @@ type BoundingBox struct {
 }
 
 type DetectionResult struct {
-	Objects []Detection `json:"objects"`
+	Objects        []Detection `json:"objects"`
+	ProcessingMS   int         `json:"processingMs"`
+	Profile        string      `json:"profile"`
+	ComponentsUsed []string    `json:"componentsUsed"`
+	DistanceUnit   string      `json:"distanceUnit"`
+}
+
+func validateDetectionResult(result *DetectionResult) error {
+	if result == nil || len(result.Objects) > 100 {
+		return errors.New("invalid detection result size")
+	}
+	if result.ProcessingMS < 0 || result.ProcessingMS > 120000 || len(result.Profile) > 50 {
+		return errors.New("invalid detection processing metadata")
+	}
+	if result.DistanceUnit != "" && result.DistanceUnit != "relative-only" {
+		return errors.New("unsupported detection distance unit")
+	}
+	if len(result.ComponentsUsed) > 10 {
+		return errors.New("too many detection components")
+	}
+	for _, component := range result.ComponentsUsed {
+		if component == "" || len(component) > 50 {
+			return errors.New("invalid detection component")
+		}
+	}
+	for index := range result.Objects {
+		object := &result.Objects[index]
+		object.Name = strings.TrimSpace(object.Name)
+		object.Source = strings.TrimSpace(object.Source)
+		if object.Name == "" || len(object.Name) > 100 || len(object.Source) > 100 ||
+			math.IsNaN(object.Confidence) || math.IsInf(object.Confidence, 0) ||
+			object.Confidence < 0 || object.Confidence > 1 {
+			return errors.New("invalid detection object")
+		}
+		if object.Kind == "" {
+			object.Kind = "object"
+		}
+		if object.SpatialPosition == "" {
+			object.SpatialPosition = "unknown"
+		}
+		if object.RelativeProximity == "" {
+			object.RelativeProximity = "unknown"
+		}
+		if object.VisualPriority == "" {
+			object.VisualPriority = "low"
+		}
+		if !containsString([]string{"object", "hazard", "traffic-sign"}, object.Kind) ||
+			!containsString([]string{"left", "center", "right", "unknown"}, object.SpatialPosition) ||
+			!containsString([]string{"near", "mid", "far", "unknown"}, object.RelativeProximity) ||
+			!containsString([]string{"low", "medium", "high"}, object.VisualPriority) {
+			return errors.New("unsupported detection metadata")
+		}
+		if object.Box != nil && (object.Box.Left < 0 || object.Box.Top < 0 ||
+			object.Box.Right > 1 || object.Box.Bottom > 1 ||
+			object.Box.Left >= object.Box.Right || object.Box.Top >= object.Box.Bottom) {
+			return errors.New("invalid detection bounding box")
+		}
+	}
+	return nil
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }
 
 type DetectionPublisher func(
@@ -253,6 +325,9 @@ func (p *AIPipeline) detect(
 	if err := json.Unmarshal(data, &result); err != nil {
 		return result, err
 	}
+	if err := validateDetectionResult(&result); err != nil {
+		return result, err
+	}
 
 	return result, nil
 }
@@ -306,7 +381,7 @@ func (p *AIPipeline) run() {
 				if p.ctx.Err() != nil {
 					return
 				}
-				fmt.Println("YOLO inference error:", err)
+				fmt.Println("Perception inference error:", err)
 				continue
 			}
 
@@ -314,9 +389,11 @@ func (p *AIPipeline) run() {
 			elapsed := time.Since(start)
 
 			fmt.Printf(
-				"YOLO recognized %d objects in %s\n",
+				"Perception recognized %d objects in %s (AI=%dms profile=%s)\n",
 				len(result.Objects),
 				elapsed.Round(time.Millisecond),
+				result.ProcessingMS,
+				result.Profile,
 			)
 
 			for _, object := range result.Objects {

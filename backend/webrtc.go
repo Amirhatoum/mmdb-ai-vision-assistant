@@ -143,6 +143,8 @@ func (s *VisionSession) publishDetections(
 			"Sent %d detections to Flutter\n",
 			len(objects),
 		)
+	} else if s.ctx.Err() == nil {
+		fmt.Println("Cannot send detections to Flutter:", err)
 	}
 }
 
@@ -580,7 +582,20 @@ func webrtcOfferHandler(
 		return
 	}
 
-	<-gatheringComplete
+	select {
+	case <-gatheringComplete:
+	case <-time.After(15 * time.Second):
+		closePeer()
+		http.Error(
+			w,
+			"WebRTC ICE gathering timed out",
+			http.StatusGatewayTimeout,
+		)
+		return
+	case <-r.Context().Done():
+		closePeer()
+		return
+	}
 
 	w.Header().Set(
 		"Content-Type",

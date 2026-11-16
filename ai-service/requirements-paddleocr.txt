@@ -1,0 +1,3 @@
+# Optional PaddleOCR provider. Install an inference engine supported by the
+# official PaddleOCR compatibility matrix for the target platform as well.
+paddleocr>=3.3,<4

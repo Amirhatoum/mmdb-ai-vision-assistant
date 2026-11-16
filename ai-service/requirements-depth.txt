@@ -1,0 +1,3 @@
+# Optional, local-only Depth Anything V2 adapter. The model directory is not
+# downloaded by the application and must be supplied separately.
+transformers>=4.48,<6

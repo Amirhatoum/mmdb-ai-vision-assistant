@@ -1,9 +1,9 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+
+import 'speech_output_provider.dart';
 
 enum VoiceInteractionState {
   idle,
@@ -52,18 +52,18 @@ class SpeechTranscriptAccumulator {
 }
 
 class SpeechService {
+  SpeechService({SpeechOutputProvider? outputProvider})
+    : _output = outputProvider ?? FlutterTtsSpeechOutputProvider();
+
   final stt.SpeechToText _speech = stt.SpeechToText();
-  final FlutterTts _tts = FlutterTts();
+  final SpeechOutputProvider _output;
   final SpeechTranscriptAccumulator _transcript = SpeechTranscriptAccumulator();
 
-  Future<void>? _ttsSetup;
   Timer? _recognitionFinalizationTimer;
   bool _recognitionReady = false;
   bool _recognitionSessionActive = false;
   bool _closed = false;
-  bool _muted = false;
   int _recognitionGeneration = 0;
-  int _ttsGeneration = 0;
   DateTime? _recognitionStartedAt;
   String _recognitionLanguage = 'en';
 
@@ -73,49 +73,7 @@ class SpeechService {
   void Function(String question)? _onQuestion;
 
   bool get isListening => _speech.isListening;
-  bool get muted => _muted;
-
-  // TTS and microphone speech recognition are independent features.
-  // Reading a sign aloud must not require microphone permission.
-  Future<void> _ensureTtsReady() async {
-    if (_closed) {
-      throw StateError('Speech service has been closed.');
-    }
-
-    final setup = _ttsSetup ??= _configureTts();
-    try {
-      await setup;
-    } catch (_) {
-      _ttsSetup = null;
-      rethrow;
-    }
-  }
-
-  Future<void> _configureTts() async {
-    _tts.setStartHandler(() {
-      debugPrint('TTS: Playback started');
-    });
-    _tts.setCompletionHandler(() {
-      debugPrint('TTS: Playback completed');
-    });
-    _tts.setCancelHandler(() {
-      debugPrint('TTS: Playback cancelled');
-    });
-    _tts.setErrorHandler((error) {
-      debugPrint('TTS: Engine error: $error');
-    });
-
-    await _tts.awaitSpeakCompletion(true);
-    await _tts.setVolume(1.0);
-    await _tts.setSpeechRate(0.45);
-    await _tts.setPitch(1.0);
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      await _tts.setAudioAttributesForNavigation();
-      await _tts.setQueueMode(0);
-    }
-
-    debugPrint('TTS: Initialized');
-  }
+  bool get muted => _output.muted;
 
   // Only use this method when microphone input is required.
   Future<void> initialize() async {
@@ -357,104 +315,26 @@ class SpeechService {
         : 'Speech recognition failed. You can type your question. Code: $code';
   }
 
-  Future<String> _selectTtsLanguage(String language, int generation) async {
-    final candidates = language.startsWith('ar')
-        ? <String>['ar-LB', 'ar-SA', 'ar-EG', 'ar']
-        : <String>['en-US', 'en-GB', 'en'];
-
-    String? selectedLanguage;
-    for (final candidate in candidates) {
-      final available = await _tts.isLanguageAvailable(candidate);
-      if (available == true || available == 1) {
-        selectedLanguage = candidate;
-        break;
-      }
-    }
-
-    if (selectedLanguage == null) {
-      throw StateError(
-        'No installed text-to-speech voice for '
-        '${language.startsWith('ar') ? 'Arabic' : 'English'}. '
-        'Enable that language in the device speech settings.',
-      );
-    }
-    if (generation != _ttsGeneration) return selectedLanguage;
-
-    await _tts.setLanguage(selectedLanguage);
-    if (generation != _ttsGeneration) return selectedLanguage;
-
-    // Select an actual installed voice when the engine exposes its inventory.
-    // setLanguage remains a safe fallback for engines that return no voices.
-    try {
-      final rawVoices = await _tts.getVoices;
-      if (rawVoices is List) {
-        Map<String, String>? selectedVoice;
-        for (final candidate in candidates) {
-          for (final raw in rawVoices) {
-            if (raw is! Map) continue;
-            final locale = raw['locale']?.toString() ?? '';
-            final name = raw['name']?.toString() ?? '';
-            if (name.isNotEmpty &&
-                _normalizeLocale(locale) == _normalizeLocale(candidate)) {
-              selectedVoice = {'name': name, 'locale': locale};
-              break;
-            }
-          }
-          if (selectedVoice != null) break;
-        }
-        if (selectedVoice != null && generation == _ttsGeneration) {
-          await _tts.setVoice(selectedVoice);
-        }
-      }
-    } catch (error) {
-      debugPrint('TTS: Voice inventory unavailable, using language: $error');
-    }
-
-    return selectedLanguage;
-  }
-
   Future<void> speak(String message, {String language = 'en'}) async {
-    final cleanText = message.trim();
-    if (cleanText.isEmpty || _muted) return;
-
-    final generation = ++_ttsGeneration;
-    await _ensureTtsReady();
     await stopListening();
-    await _tts.stop();
-    if (_closed || _muted || generation != _ttsGeneration) return;
-
-    final selectedLanguage = await _selectTtsLanguage(language, generation);
-    if (_closed || _muted || generation != _ttsGeneration) return;
-
-    debugPrint(
-      'TTS: Speaking ${cleanText.runes.length} characters '
-      'using $selectedLanguage',
-    );
-    final result = await _tts.speak(cleanText);
-    if (generation != _ttsGeneration) return;
-    if (result == false || result == 0) {
-      throw StateError('The device text-to-speech engine rejected playback.');
-    }
+    await _output.speak(message, language: language);
   }
 
   Future<void> setMuted(bool value) async {
-    _muted = value;
-    if (value) await stopSpeaking();
+    await _output.setMuted(value);
   }
 
   Future<void> stopSpeaking() async {
-    _ttsGeneration++;
-    await _tts.stop();
+    await _output.stop();
   }
 
   Future<void> dispose() async {
     if (_closed) return;
     _closed = true;
     _recognitionGeneration++;
-    _ttsGeneration++;
     _recognitionFinalizationTimer?.cancel();
     _recognitionSessionActive = false;
     await _speech.cancel();
-    await _tts.stop();
+    await _output.dispose();
   }
 }

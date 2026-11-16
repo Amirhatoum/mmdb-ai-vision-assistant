@@ -1,0 +1,85 @@
+"""Validated, environment-driven configuration for local perception models."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class PerformanceProfile:
+    name: str
+    image_size: int
+    confidence: float
+    maximum_detections: int
+    depth_every: int
+
+
+PROFILES = {
+    "low-resource": PerformanceProfile("low-resource", 416, 0.40, 24, 0),
+    "balanced": PerformanceProfile("balanced", 640, 0.35, 32, 3),
+    "high-performance": PerformanceProfile("high-performance", 768, 0.30, 40, 2),
+}
+
+
+def configured_profile() -> PerformanceProfile:
+    name = os.getenv("MMDB_PERCEPTION_PROFILE", "balanced").strip().lower()
+    return PROFILES.get(name, PROFILES["balanced"])
+
+
+def configured_device() -> str:
+    return os.getenv("YOLO_DEVICE", "cpu").strip() or "cpu"
+
+
+def _local_path(environment_name: str, default: str = "") -> Path | None:
+    configured = os.getenv(environment_name, default).strip()
+    if not configured:
+        return None
+    path = Path(configured).expanduser()
+    if not path.is_absolute():
+        path = Path(__file__).resolve().parent / path
+    return path.resolve()
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    role: str
+    path: Path | None
+    task: str
+    required: bool = False
+
+    @property
+    def configured(self) -> bool:
+        return self.path is not None
+
+
+def configured_models() -> tuple[ModelSpec, ...]:
+    """Return model roles without downloading or guessing any checkpoint."""
+    return (
+        ModelSpec(
+            role="general",
+            path=_local_path("YOLO_MODEL_PATH", "yolo11n.pt"),
+            task="detect",
+            required=True,
+        ),
+        ModelSpec(
+            role="hazard",
+            path=_local_path("MMDB_HAZARD_MODEL_PATH"),
+            task="detect",
+        ),
+        ModelSpec(
+            role="traffic-sign",
+            path=_local_path("MMDB_TRAFFIC_SIGN_MODEL_PATH"),
+            task="detect",
+        ),
+        ModelSpec(
+            role="ground-segmentation",
+            path=_local_path("MMDB_SEGMENTATION_MODEL_PATH"),
+            task="segment",
+        ),
+    )
+
+
+def configured_depth_path() -> Path | None:
+    return _local_path("MMDB_DEPTH_MODEL_PATH")

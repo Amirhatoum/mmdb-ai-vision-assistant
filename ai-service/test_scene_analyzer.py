@@ -24,11 +24,14 @@ class FakeResponse:
 
 class SceneAnalyzerTests(unittest.TestCase):
     def test_unclear_values_remain_abstentions(self):
-        result = validate_scene_result({
-            "doorState": "probably_open",
-            "pathState": "safe",
-            "dogContext": "maybe",
-        }, "test-model")
+        result = validate_scene_result(
+            {
+                "doorState": "probably_open",
+                "pathState": "safe",
+                "dogContext": "maybe",
+            },
+            "test-model",
+        )
 
         self.assertEqual(result["doorState"], "unclear")
         self.assertEqual(result["pathState"], "unclear")
@@ -44,9 +47,11 @@ class SceneAnalyzerTests(unittest.TestCase):
             "roadClosureSignText": "ROAD CLOSED",
         }
         provider = {
-            "candidates": [{
-                "content": {"parts": [{"text": json.dumps(structured)}]},
-            }],
+            "candidates": [
+                {
+                    "content": {"parts": [{"text": json.dumps(structured)}]},
+                }
+            ],
         }
 
         def opener(request, timeout):
@@ -55,10 +60,14 @@ class SceneAnalyzerTests(unittest.TestCase):
             self.assertEqual(request.headers["X-goog-api-key"], "test-secret")
             return FakeResponse(json.dumps(provider).encode())
 
-        with patch.dict(os.environ, {
-            "GEMINI_API_KEY": "test-secret",
-            "GEMINI_MODEL": "test-model",
-        }, clear=False):
+        with patch.dict(
+            os.environ,
+            {
+                "GEMINI_API_KEY": "test-secret",
+                "GEMINI_MODEL": "test-model",
+            },
+            clear=False,
+        ):
             result = analyze_scene(b"jpeg", opener=opener)
 
         self.assertEqual(result["doorState"], "partially_open")

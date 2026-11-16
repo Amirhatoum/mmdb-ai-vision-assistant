@@ -41,31 +41,45 @@ class QuestionAnalyzerTests(unittest.TestCase):
             captured["url"] = request.full_url
             captured["timeout"] = timeout
             captured["payload"] = json.loads(request.data)
-            return _Response({
-                "candidates": [{
-                    "content": {
-                        "parts": [{"text": json.dumps({
-                            "answer": "A red backpack is visible on a chair."
-                        })}]
-                    }
-                }]
-            })
+            return _Response(
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": json.dumps(
+                                            {"answer": "A red backpack is visible on a chair."}
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            )
 
-        with patch.dict(os.environ, {
-            "MMDB_VLM_ENABLED": "true",
-            "GEMINI_API_KEY": "test-secret",
-            "GEMINI_QUESTION_MODEL": "test-model",
-        }, clear=False):
+        with patch.dict(
+            os.environ,
+            {
+                "MMDB_VLM_ENABLED": "true",
+                "GEMINI_API_KEY": "test-secret",
+                "GEMINI_QUESTION_MODEL": "test-model",
+            },
+            clear=False,
+        ):
             result = answer_image_question(
                 b"jpeg-bytes",
                 {
                     "question": "What color is the bag?",
                     "language": "en",
                     "observations": "YOLO: backpack in the center",
-                    "context": [{
-                        "question": "What is on the chair?",
-                        "answer": "A bag may be on the chair.",
-                    }],
+                    "context": [
+                        {
+                            "question": "What is on the chair?",
+                            "answer": "A bag may be on the chair.",
+                        }
+                    ],
                 },
                 opener=opener,
             )
@@ -79,10 +93,14 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertIn("What color is the bag?", prompt)
 
     def test_rejects_empty_question(self):
-        with patch.dict(os.environ, {
-            "MMDB_VLM_ENABLED": "true",
-            "GEMINI_API_KEY": "test-secret",
-        }, clear=False):
+        with patch.dict(
+            os.environ,
+            {
+                "MMDB_VLM_ENABLED": "true",
+                "GEMINI_API_KEY": "test-secret",
+            },
+            clear=False,
+        ):
             with self.assertRaisesRegex(QuestionAnalysisError, "required"):
                 answer_image_question(b"jpeg", {"question": " "})
 

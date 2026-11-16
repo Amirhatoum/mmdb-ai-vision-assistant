@@ -59,10 +59,12 @@ def _validate_metadata(metadata: object) -> tuple[str, str, list[dict], str]:
             prior_question = _bounded_text(item.get("question"), 300)
             prior_answer = _bounded_text(item.get("answer"), 600)
             if prior_question and prior_answer:
-                context.append({
-                    "question": prior_question,
-                    "answer": prior_answer,
-                })
+                context.append(
+                    {
+                        "question": prior_question,
+                        "answer": prior_answer,
+                    }
+                )
 
     return question, language, context, observations
 
@@ -123,16 +125,20 @@ def answer_image_question(
         f"{quote(model, safe='-_.')}:generateContent"
     )
     payload = {
-        "contents": [{
-            "role": "user",
-            "parts": [
-                {"text": prompt},
-                {"inlineData": {
-                    "mimeType": "image/jpeg",
-                    "data": base64.b64encode(jpeg_data).decode("ascii"),
-                }},
-            ],
-        }],
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": prompt},
+                    {
+                        "inlineData": {
+                            "mimeType": "image/jpeg",
+                            "data": base64.b64encode(jpeg_data).decode("ascii"),
+                        }
+                    },
+                ],
+            }
+        ],
         "generationConfig": {
             "temperature": 0.1,
             "maxOutputTokens": 320,

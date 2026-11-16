@@ -16,6 +16,6 @@ def require_service_token(authorization: str | None = Header(default=None)) -> N
     if authorization is None or not authorization.startswith(prefix):
         raise HTTPException(status_code=401, detail="Authentication required")
 
-    supplied = authorization[len(prefix):].strip()
+    supplied = authorization[len(prefix) :].strip()
     if not secrets.compare_digest(supplied, expected):
         raise HTTPException(status_code=401, detail="Invalid service token")

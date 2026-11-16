@@ -1,5 +1,11 @@
 [CmdletBinding()]
-param()
+param(
+    [ValidateRange(1024, 65535)]
+    [int]$AIPort = 8000,
+
+    [ValidateRange(1024, 65535)]
+    [int]$BackendPort = 8080
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -121,22 +127,25 @@ $aiProcess = $null
 $backendProcess = $null
 
 try {
-    Assert-MMDBAuditPortAvailable -Port 8000
-    Assert-MMDBAuditPortAvailable -Port 8080
+    if ($AIPort -eq $BackendPort) {
+        throw "AI and backend audit ports must be different."
+    }
+    Assert-MMDBAuditPortAvailable -Port $AIPort
+    Assert-MMDBAuditPortAvailable -Port $BackendPort
     New-Item -ItemType Directory -Path $auditDirectory | Out-Null
 
     $env:AI_SERVICE_TOKEN = New-MMDBAuditSecret
     $env:MMDB_JWT_SECRET = New-MMDBAuditSecret
     $env:MMDB_JWT_ISSUER = "mmdb-core-audit"
     $env:MMDB_JWT_AUDIENCE = "mmdb-core-audit-mobile"
-    $env:MMDB_LISTEN_ADDR = "127.0.0.1:8080"
+    $env:MMDB_LISTEN_ADDR = "127.0.0.1:$BackendPort"
     $env:MMDB_LOCAL_MEMORY_PATH = $memoryPath
     $env:YOLO_MODEL_PATH = Join-Path $repoRoot "ai-service\yolo11n.pt"
-    $env:AI_DETECT_URL = "http://127.0.0.1:8000/detect"
-    $env:AI_OCR_URL = "http://127.0.0.1:8000/vision/ocr"
-    $env:AI_SCENE_URL = "http://127.0.0.1:8000/vision/scene"
-    $env:AI_QUESTION_URL = "http://127.0.0.1:8000/vision/question"
-    $env:AI_EMBEDDING_URL = "http://127.0.0.1:8000/embeddings/text"
+    $env:AI_DETECT_URL = "http://127.0.0.1:$AIPort/detect"
+    $env:AI_OCR_URL = "http://127.0.0.1:$AIPort/vision/ocr"
+    $env:AI_SCENE_URL = "http://127.0.0.1:$AIPort/vision/scene"
+    $env:AI_QUESTION_URL = "http://127.0.0.1:$AIPort/vision/question"
+    $env:AI_EMBEDDING_URL = "http://127.0.0.1:$AIPort/embeddings/text"
     $env:MMDB_SCENE_ANALYSIS_ENABLED = "false"
     $env:MMDB_VLM_ENABLED = "false"
     $env:MMDB_EMBEDDINGS_ENABLED = "false"
@@ -173,7 +182,7 @@ try {
         -FilePath $python `
         -ArgumentList @(
             "-m", "uvicorn", "api_app:app",
-            "--host", "127.0.0.1", "--port", "8000",
+            "--host", "127.0.0.1", "--port", $AIPort,
             "--no-server-header"
         ) `
         -WorkingDirectory (Join-Path $repoRoot "ai-service") `
@@ -183,7 +192,7 @@ try {
         -PassThru
 
     $aiHealth = Wait-MMDBAuditHealth `
-        -Url "http://127.0.0.1:8000/health" `
+        -Url "http://127.0.0.1:$AIPort/health" `
         -Process $aiProcess `
         -TimeoutSeconds 120
     if ($aiHealth.status -ne "ok") {
@@ -199,7 +208,7 @@ try {
         -PassThru
 
     $backendHealth = Wait-MMDBAuditHealth `
-        -Url "http://127.0.0.1:8080/health" `
+        -Url "http://127.0.0.1:$BackendPort/health" `
         -Process $backendProcess `
         -TimeoutSeconds 30
     if ($backendHealth.status -ne "ok" -or

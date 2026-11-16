@@ -15,9 +15,7 @@ class _Response:
         return False
 
     def read(self, _limit):
-        return json.dumps({
-            "embedding": {"values": [2.0] * EMBEDDING_DIMENSIONS}
-        }).encode("utf-8")
+        return json.dumps({"embedding": {"values": [2.0] * EMBEDDING_DIMENSIONS}}).encode("utf-8")
 
 
 class EmbeddingServiceTests(unittest.TestCase):
@@ -34,11 +32,15 @@ class EmbeddingServiceTests(unittest.TestCase):
             captured["timeout"] = timeout
             return _Response()
 
-        with patch.dict(os.environ, {
-            "MMDB_EMBEDDINGS_ENABLED": "true",
-            "GEMINI_API_KEY": "test-key",
-            "GEMINI_EMBEDDING_MODEL": "gemini-embedding-2",
-        }, clear=False):
+        with patch.dict(
+            os.environ,
+            {
+                "MMDB_EMBEDDINGS_ENABLED": "true",
+                "GEMINI_API_KEY": "test-key",
+                "GEMINI_EMBEDDING_MODEL": "gemini-embedding-2",
+            },
+            clear=False,
+        ):
             result = embed_text(
                 "أين حقيبتي الحمراء؟",
                 "query",

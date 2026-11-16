@@ -1,4 +1,3 @@
-
 """On-demand OCR endpoint for FastAPI."""
 
 import asyncio
@@ -24,11 +23,7 @@ _log = logging.getLogger(__name__)
 async def read_scene_text(request: Request):
     """Accept image bytes and return OCR results."""
 
-    mime_type = (
-        request.headers.get("content-type", "")
-        .split(";")[0]
-        .strip()
-    )
+    mime_type = request.headers.get("content-type", "").split(";")[0].strip()
 
     allowed_types = {
         "image/jpeg",

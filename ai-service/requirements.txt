@@ -3,4 +3,4 @@ fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 python-multipart>=0.0.20,<1
 ultralytics-opencv-headless>=8.3,<9
-Pillow>=10,<13
+Pillow>=13,<14

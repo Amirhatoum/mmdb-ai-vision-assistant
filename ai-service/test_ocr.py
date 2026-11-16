@@ -1,4 +1,3 @@
-
 """Tests for OCR image preprocessing and validation."""
 
 import unittest
@@ -18,7 +17,6 @@ from ocr_processor import (
 
 
 class OCRPreprocessingTests(unittest.TestCase):
-
     def test_dark_image_is_enhanced(self):
         image = Image.new(
             "RGB",
@@ -29,9 +27,7 @@ class OCRPreprocessingTests(unittest.TestCase):
         buffer = BytesIO()
         image.save(buffer, format="PNG")
 
-        processed, enhanced = prepare_image(
-            buffer.getvalue()
-        )
+        processed, enhanced = prepare_image(buffer.getvalue())
 
         self.assertEqual(
             processed.shape,
@@ -45,9 +41,7 @@ class OCRPreprocessingTests(unittest.TestCase):
 
     def test_oversized_request_is_rejected(self):
         with self.assertRaises(ValueError):
-            prepare_image(
-                b"x" * (MAX_IMAGE_BYTES + 1)
-            )
+            prepare_image(b"x" * (MAX_IMAGE_BYTES + 1))
 
     def test_target_sized_phone_frame_is_not_enlarged(self):
         image = np.zeros((1067, MIN_OCR_SHORT_SIDE, 3), dtype=np.uint8)
@@ -66,7 +60,6 @@ class OCRPreprocessingTests(unittest.TestCase):
 
 
 class OCRRecognitionTests(unittest.TestCase):
-
     def test_empty_results_do_not_invent_text(self):
         class EmptyReader:
             def readtext(self, image, **kwargs):
@@ -90,7 +83,8 @@ class OCRRecognitionTests(unittest.TestCase):
                 return [
                     (
                         [[30, 30], [130, 30], [130, 70], [30, 70]],
-                        "HELLO", 0.92,
+                        "HELLO",
+                        0.92,
                     )
                 ]
 

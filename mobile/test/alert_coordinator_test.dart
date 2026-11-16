@@ -24,6 +24,10 @@ void main() {
           'name': 'dog',
           'confidence': 0.8,
           'source': 'yolo11n',
+          'kind': 'object',
+          'spatialPosition': 'left',
+          'relativeProximity': 'unknown',
+          'visualPriority': 'medium',
           'box': {'left': 0.1, 'top': 0.2, 'right': 0.4, 'bottom': 0.8},
         },
       ],
@@ -31,7 +35,120 @@ void main() {
 
     expect(result.capturedAt, origin);
     expect(result.objects.single.source, 'yolo11n');
+    expect(result.objects.single.spatialPosition, 'left');
+    expect(result.objects.single.relativeProximity, 'unknown');
     expect(result.objects.single.box!.centerX, closeTo(0.25, 0.0001));
+  });
+
+  VisionResult obstacleResult(
+    DateTime capturedAt, {
+    String name = 'person',
+    String kind = 'object',
+    String proximity = 'unknown',
+    String priority = 'high',
+  }) {
+    return VisionResult(
+      capturedAt: capturedAt,
+      processedAt: capturedAt.add(const Duration(milliseconds: 80)),
+      objects: [
+        VisionDetection(
+          name: name,
+          confidence: 0.82,
+          kind: kind,
+          spatialPosition: 'center',
+          relativeProximity: proximity,
+          visualPriority: priority,
+          box: const NormalizedBox(
+            left: 0.3,
+            top: 0.2,
+            right: 0.7,
+            bottom: 0.95,
+          ),
+        ),
+      ],
+    );
+  }
+
+  test('confirmed high-priority person is announced once', () async {
+    var now = origin;
+    final spoken = <String>[];
+    final coordinator = SceneAlertCoordinator(
+      speaker: (text, _) async => spoken.add(text),
+      cancelSpeech: () async {},
+      now: () => now,
+    )..startSession();
+
+    coordinator.processDetections(obstacleResult(now));
+    now = now.add(const Duration(seconds: 1));
+    coordinator.processDetections(obstacleResult(now));
+    await coordinator.idle;
+
+    expect(spoken, ['A person is ahead and may obstruct your path.']);
+  });
+
+  test('far or low-priority objects do not create obstacle warnings', () async {
+    var now = origin;
+    final spoken = <String>[];
+    final coordinator = SceneAlertCoordinator(
+      speaker: (text, _) async => spoken.add(text),
+      cancelSpeech: () async {},
+      now: () => now,
+    )..startSession();
+
+    coordinator.processDetections(
+      obstacleResult(now, proximity: 'far', priority: 'high'),
+    );
+    now = now.add(const Duration(seconds: 1));
+    coordinator.processDetections(obstacleResult(now, priority: 'low'));
+    await coordinator.idle;
+
+    expect(spoken, isEmpty);
+  });
+
+  test('specialized hazards use uncertainty language', () async {
+    var now = origin;
+    final spoken = <String>[];
+    final coordinator = SceneAlertCoordinator(
+      speaker: (text, _) async => spoken.add(text),
+      cancelSpeech: () async {},
+      now: () => now,
+    )..startSession();
+
+    coordinator.processDetections(
+      obstacleResult(now, name: 'pothole', kind: 'hazard'),
+    );
+    now = now.add(const Duration(seconds: 1));
+    coordinator.processDetections(
+      obstacleResult(now, name: 'pothole', kind: 'hazard'),
+    );
+    await coordinator.idle;
+
+    expect(spoken.single, contains('Possible pothole ahead'));
+    expect(spoken.single, isNot(contains('safe')));
+  });
+
+  test('confirmed specialized hazard interrupts a conversational answer', () async {
+    var now = origin;
+    var cancellations = 0;
+    final spoken = <String>[];
+    final coordinator = SceneAlertCoordinator(
+      speaker: (text, _) async => spoken.add(text),
+      cancelSpeech: () async => cancellations++,
+      now: () => now,
+    )..startSession();
+
+    await coordinator.beginExplicitResponse();
+    coordinator.processDetections(
+      obstacleResult(now, name: 'stairs', kind: 'hazard'),
+    );
+    now = now.add(const Duration(seconds: 1));
+    coordinator.processDetections(
+      obstacleResult(now, name: 'stairs', kind: 'hazard'),
+    );
+    await coordinator.idle;
+
+    expect(cancellations, 1);
+    expect(spoken.single, contains('Possible stairs ahead'));
   });
 
   VisionResult dogResult(DateTime capturedAt, {double center = 0.5}) {

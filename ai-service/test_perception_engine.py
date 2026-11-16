@@ -1,0 +1,64 @@
+"""Safety and contract tests for modular perception metadata."""
+
+import unittest
+
+import numpy as np
+
+from perception_engine import serialize_result
+from relative_depth import relative_proximity_for_boxes
+
+
+class _TensorValue:
+    def __init__(self, value):
+        self._value = value
+
+    def __getitem__(self, _index):
+        return self
+
+    def __int__(self):
+        return int(self._value)
+
+    def __float__(self):
+        return float(self._value)
+
+    def tolist(self):
+        return list(self._value)
+
+
+class _Box:
+    cls = _TensorValue(0)
+    conf = _TensorValue(0.91)
+    xyxy = _TensorValue([20, 30, 180, 190])
+
+
+class _Result:
+    boxes = [_Box()]
+    names = {0: "person"}
+
+
+class PerceptionContractTests(unittest.TestCase):
+    def test_detection_has_direction_and_no_fake_meter_distance(self):
+        result = serialize_result(_Result(), 200, 200, kind="object", source="yolo26n")[0]
+        self.assertEqual(result["spatialPosition"], "center")
+        self.assertEqual(result["relativeProximity"], "unknown")
+        self.assertEqual(result["visualPriority"], "high")
+        self.assertNotIn("distanceMeters", result)
+        self.assertNotIn("meters", result)
+
+    def test_relative_depth_is_ranked_only_within_current_frame(self):
+        depth = np.tile(np.arange(100, dtype=np.float32), (100, 1))
+        boxes = [
+            {"left": 0.0, "top": 0.0, "right": 0.2, "bottom": 1.0},
+            {"left": 0.4, "top": 0.0, "right": 0.6, "bottom": 1.0},
+            {"left": 0.8, "top": 0.0, "right": 1.0, "bottom": 1.0},
+        ]
+        self.assertEqual(relative_proximity_for_boxes(depth, boxes), ["far", "mid", "near"])
+
+    def test_constant_depth_abstains(self):
+        depth = np.ones((10, 10), dtype=np.float32)
+        boxes = [{"left": 0.0, "top": 0.0, "right": 1.0, "bottom": 1.0}]
+        self.assertEqual(relative_proximity_for_boxes(depth, boxes), ["unknown"])
+
+
+if __name__ == "__main__":
+    unittest.main()

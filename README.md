@@ -33,12 +33,12 @@ Image Processing project for Fall 2026/2027.
 - EasyOCR for English and Arabic
 - OpenCV for image preprocessing
 
-### Planned Infrastructure
+### Infrastructure
 - PostgreSQL and pgvector
 - Private object storage
 - Docker Compose
 - GitHub Actions
-- Angular dashboard
+- Planned Angular dashboard
 
 ## System Architecture
 
@@ -48,10 +48,22 @@ Image Processing project for Fall 2026/2027.
 4. FFmpeg decodes the frames into raw pixels.
 5. The frame selector filters unsuitable or
    redundant frames.
-6. Selected frames are sent to Python YOLO.
-7. On request, a decoded frame is sent to OCR.
-8. Results return to Flutter through WebRTC.
-9. Flutter displays results and can speak OCR text.
+6. Selected frames are sent to Python YOLO with normalized bounding boxes.
+7. The authenticated Go session retains only the latest short-lived decoded
+   frame and recent bounded evidence for that caller.
+8. OCR, memory search and general camera questions use the same WebRTC data
+   channel, so evidence cannot be taken from another user's session.
+9. General questions use fresh local YOLO evidence by default. With explicit
+   phone consent and backend configuration, one current JPEG can be sent to
+   Gemini for grounded on-demand image reasoning.
+10. Meaningful, non-duplicate observation metadata is retained for 30 days;
+    raw camera images are not saved. Storage is a private local development
+    file or PostgreSQL with forced RLS.
+11. Optional consent-gated Gemini embeddings provide 768-dimensional
+    multilingual semantic retrieval. Without them, search is visibly labelled
+    as text/object-label matching.
+12. Flutter coordinates STT, typed input, TTS, OCR, memory, foreground answers
+    and lower-priority proactive announcements through one assistant screen.
 
 ## Main Components
 
@@ -73,45 +85,161 @@ Directory: ai-service/
 Responsible for object detection, OCR and image
 preprocessing.
 
-## Development Setup
+## One-command Android development (PowerShell)
 
-### Python AI Service
+Connect one physical Android device with USB or wireless debugging, then run
+this from the repository root:
 
-Activate the Python virtual environment and run:
+```powershell
+.\tools\start_mmdb_dev.ps1
+```
 
-    $env:AI_SERVICE_TOKEN="a-separate-random-token-at-least-32-characters"
-    python -m uvicorn api_app:app --host 127.0.0.1 --port 8000
+When more than one physical Android device is connected, select one explicitly:
 
-### Go Backend
+```powershell
+.\tools\start_mmdb_dev.ps1 -DeviceId "192.168.10.217:45681"
+```
 
-From the backend directory:
+Use `-ValidateOnly` to check the local virtual environment, Go, Flutter,
+FFmpeg, model assets, disk space, ADB and device selection without starting
+services. The launcher does not read or modify `.env`, download models, invoke
+Docker, or require PostgreSQL or Gemini for camera, local YOLO and OCR.
 
-    $env:AI_SERVICE_TOKEN="the-same-ai-service-token"
-    $env:MMDB_JWT_SECRET="your-local-secret-at-least-32-characters"
-    go run .
+For every run it creates independent random development-only JWT and service
+secrets in memory, builds and starts the Go and Python services, waits for their
+real health endpoints, creates the ADB reverse, installs the debug APK without
+discarding app data, provisions a short-lived JWT through ADB standard input
+into the debuggable app's private storage, launches Flutter and cleans up the
+processes, reverse and credential file on exit. The token is not printed,
+placed in a Dart define, Gradle argument or repository file. A stable,
+non-secret development user UUID is kept under the Windows user's LocalAppData.
 
-The Go server listens on port 8080.
+Press `q` in the Flutter terminal to stop the app and all services. A normal
+camera-only run explicitly disables inherited database variables. Pass
+`-EnableDatabase` only when an already-configured PostgreSQL instance should be
+retained; this flag does not install or start PostgreSQL.
 
-### Flutter Mobile Application
+This mechanism is debug-only. Android native code refuses to expose the private
+configuration to a non-debuggable build. Production still requires a real
+identity provider, platform-backed credential storage and HTTPS signaling.
 
-From the mobile directory:
+## Optional Gemini configuration
 
-    flutter devices
+Local camera streaming, YOLO, OCR, deterministic visual answers and text/label
+memory search do not require Gemini. Provider features are independently off by
+default. Configure the key outside the repository, then enable only the needed
+capability in the parent PowerShell process:
 
-Generate a short-lived development token using the same secret configured in
-`.env`, then launch with a backend address:
+```powershell
+# First inject GEMINI_API_KEY into this process with an approved credential
+# manager without echoing it or placing it in shell history.
+$env:MMDB_VLM_ENABLED = "true"          # On-demand image questions
+$env:MMDB_EMBEDDINGS_ENABLED = "true"   # Multilingual memory vectors
+$env:MMDB_SCENE_ANALYSIS_ENABLED = "true" # Optional background scene analysis
+.\tools\start_mmdb_dev.ps1
+```
 
-    $env:MMDB_JWT_SECRET="your-local-secret-at-least-32-characters"
-    $token = python ..\tools\generate_dev_token.py --user-id USER_UUID
-    flutter run -d DEVICE_ID --dart-define=MMDB_SIGNALING_URL=http://PC_IP:8080/webrtc/offer --dart-define=MMDB_ACCESS_TOKEN=$token
+Do not paste a real key into source, command history or `.env.example`. The
+launcher gives the key only to the Python process and removes it from the
+parent before Go, Gradle, ADB and Flutter start. Provider calls additionally
+require the corresponding consent switch on the phone. Current defaults are
+`gemini-3.5-flash-lite` for image questions and `gemini-embedding-2` with 768
+dimensions for multilingual memory. Model availability and billing must be
+rechecked before deployment; no provider feature is considered verified until
+a real request succeeds in the configured project.
 
-Replace DEVICE_ID and PC_IP with actual values.
+## Manual development fallback (PowerShell)
+
+The one-command launcher above is the supported Android workflow. The commands
+below remain as a diagnostic fallback for running individual services.
+
+The commands below do not read or modify `.env`. The helper prompts securely
+and sets secrets only in the PowerShell process in which it is invoked. Use the
+same AI token in terminals 1 and 2, and the same JWT secret in terminals 2 and
+3. Each secret must contain at least 32 characters.
+
+### Terminal 1 — Python AI service
+
+From the repository root:
+
+```powershell
+. .\tools\set_dev_secrets.ps1 -AIServiceToken
+Set-Location .\ai-service
+.\.venv\Scripts\python.exe -m uvicorn api_app:app --host 127.0.0.1 --port 8000
+```
+
+`api_app:app` and `main:app` now expose the same routes, but `api_app:app` is
+the documented compatibility entry point. Readiness is available at
+`http://127.0.0.1:8000/health`.
+
+### Terminal 2 — Go backend
+
+Open a second terminal at the repository root. Enter the exact AI token used in
+terminal 1 and choose one JWT secret to reuse in terminal 3:
+
+```powershell
+. .\tools\set_dev_secrets.ps1 -AIServiceToken -JwtSecret
+$env:MMDB_JWT_ISSUER = "mmdb-vision"
+$env:MMDB_JWT_AUDIENCE = "mmdb-mobile"
+$env:AI_DETECT_URL = "http://127.0.0.1:8000/detect"
+$env:AI_OCR_URL = "http://127.0.0.1:8000/vision/ocr"
+$env:AI_SCENE_URL = "http://127.0.0.1:8000/vision/scene"
+$env:AI_QUESTION_URL = "http://127.0.0.1:8000/vision/question"
+$env:AI_EMBEDDING_URL = "http://127.0.0.1:8000/embeddings/text"
+Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+Remove-Item Env:PGHOST -ErrorAction SilentlyContinue
+Set-Location .\backend
+go run .
+```
+
+The Go server listens on port 8080. With no database variables, `/health`
+reports `"database":"disabled"` and `"memory":"local-text"`; camera,
+detection, OCR and persistent local metadata memory remain available.
+
+### Terminal 3 — physical Android phone
+
+Open a third terminal at the repository root, enable USB or wireless debugging,
+and enter the same JWT secret used in terminal 2:
+
+```powershell
+. .\tools\set_dev_secrets.ps1 -JwtSecret
+$env:MMDB_JWT_ISSUER = "mmdb-vision"
+$env:MMDB_JWT_AUDIENCE = "mmdb-mobile"
+$env:MMDB_DEV_USER_ID = "11111111-1111-4111-8111-111111111111"
+$deviceId = Read-Host "Android device ID shown by flutter devices"
+$adb = Join-Path $env:LOCALAPPDATA "Android\Sdk\platform-tools\adb.exe"
+& $adb -s $deviceId reverse tcp:8080 tcp:8080
+.\tools\run_flutter_dev.ps1 -DeviceId $deviceId -SignalingUrl "http://127.0.0.1:8080/webrtc/offer"
+```
+
+The lower-level runner provisions the same short-lived JWT through standard
+input into app-private debug storage and removes it when Flutter exits. It does
+not expose a token-issuing endpoint or weaken backend validation. Prefer
+`start_mmdb_dev.ps1`, which maintains a stable development UUID automatically
+and coordinates complete cleanup.
 
 Production builds require HTTPS signaling. Configure `MMDB_ICE_URLS`,
 `MMDB_ICE_USERNAME` and `MMDB_ICE_CREDENTIAL` with a managed STUN/TURN service
 for connectivity outside the local network. Access tokens must be issued by a
 trusted authentication service; the development script is not an identity
 provider.
+
+### Docker Compose mode
+
+Compose preserves the named `postgres_data` volume and has health-gated
+database, AI and backend startup. On a machine with already-built images and a
+valid private `.env`, start without rebuilding:
+
+```powershell
+docker compose up -d --no-build
+docker compose ps
+```
+
+Do not run image builds or Docker cleanup on the currently affected laptop.
+Its container snapshot/store and free-space problem must be repaired first.
+A fresh AI image also requires `ai-service/yolo11n.pt` in the build context and
+the EasyOCR `craft_mlt_25k.pth` and `arabic.pth` assets provisioned at runtime;
+the service does not silently download models.
 
 ## Security and database isolation
 
@@ -125,36 +253,42 @@ provider.
   updating or deleting another user's rows.
 - Do not use the PostgreSQL owner account for application queries.
 
-## Current Implementation Status
+## Current implementation status
 
-Implemented or previously verified:
-- Flutter camera capture
-- WebRTC signaling and video transport
-- Go VP8 processing
-- FFmpeg decoding
-- Frame selection
-- YOLO detection
-- Detection messages returned to Flutter
-- OCR model initialization
-- OCR image preprocessing
+Physically observed on the TECNO KF8 Android 11 device:
 
-Implemented but requiring device or integration testing:
-- Live video OCR
-- Flutter speech output
-- Flutter speech recognition service
-- Physical Android application deployment
-- GPS location feature
+- one-command automatic device selection, secure debug authentication, install,
+  launch and complete cleanup;
+- live Flutter camera to Go WebRTC, VP8/FFmpeg decode, real YOLO inference and
+  results returned to Flutter;
+- on-demand OCR transport through Go and Python (the uncontrolled dark frame
+  was not a recognition-accuracy test);
+- typed visual question through the unified data-channel assistant with a
+  truthful local answer while Gemini was unavailable;
+- immediate English partial STT text and guarded single final submission;
+- explicit Stop Assistant resource release followed by a successful restart;
+- honest Arabic STT failure guidance because this phone exposes no compatible
+  Arabic recognition locale.
 
-Still to implement or provision externally:
-- Multimedia memory persistence
-- Semantic image search
-- Evidence-grounded question answering
-- Complete voice question-and-answer workflow
-- Angular web dashboard
-- Automated evaluation
-- Production identity-provider integration
-- TLS reverse proxy and managed STUN/TURN credentials
-- Deployment target, monitoring and backup infrastructure
+Implemented and unit/integration tested, but not yet proven with controlled
+physical material or external credentials:
+
+- metadata-only visual memory, duplicate suppression, 30-day deletion, stable
+  local persistence, PostgreSQL/pgvector storage, RLS user isolation, search and
+  user-triggered clearing;
+- optional Gemini 768-dimensional multilingual embeddings and semantic ranking;
+- optional Gemini current-frame questions with bounded conversation context;
+- English/Arabic OCR models and bilingual response paths.
+
+Still blocked or not tested:
+
+- a human confirmation that English and Arabic speech was actually audible;
+- controlled English/Arabic printed-text OCR and multiple staged YOLO classes;
+- real Gemini question and embedding requests (no approved configured key);
+- PostgreSQL/Compose runtime validation on this disk-constrained laptop;
+- Wi-Fi interruption recovery, meaningful memory retrieval after a physical
+  restart, Angular dashboard, production identity/TLS/TURN, and signed iOS
+  device validation.
 
 ## Privacy and Accessibility
 
@@ -166,6 +300,8 @@ Still to implement or provision externally:
 - Provide deletion and retention controls.
 - Do not describe a scene as guaranteed safe.
 - Admit uncertainty when visual evidence is weak.
+- External scene analysis is disabled by default. Enabling it sends selected
+  camera JPEGs to the configured Gemini API and may incur provider charges.
 - The assistant does not replace a white cane,
   guide dog, or other mobility aid.
 
@@ -184,3 +320,17 @@ Still to implement or provision externally:
 
 Academic prototype. Not a certified navigation
 or safety system.
+
+The evidence, root causes, verification matrix and complete file-change report
+are in [`docs/release-audit-2026-11-11.md`](docs/release-audit-2026-11-11.md).
+The current launcher, unified-assistant and memory verification matrix is in
+[`docs/integration-status-2026-11-11.md`](docs/integration-status-2026-11-11.md).
+The versioned WebRTC data-channel messages and private AI-service endpoints are
+documented in [`docs/api-contracts.md`](docs/api-contracts.md).
+Detailed proactive-scene behavior is in
+[`docs/proactive-scene-announcements.md`](docs/proactive-scene-announcements.md).
+
+To verify the no-Gemini/no-PostgreSQL core fallback without launching Android
+or Docker, run `./tools/test_core_fallback.ps1`. It uses the existing local YOLO
+weights, generated in-memory credentials, isolated temporary logs, and cleans
+up both services and artifacts when finished.

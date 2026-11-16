@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import '../services/alert_coordinator.dart';
 import '../services/location_service.dart';
+import '../services/ocr_language.dart';
 import '../services/speech_service.dart';
+import '../services/voice_command_processor.dart';
 import '../services/webrtc_service.dart';
 
 class CameraScreen extends StatefulWidget {
@@ -17,11 +20,15 @@ class CameraScreen extends StatefulWidget {
 class _CameraScreenState extends State<CameraScreen>
     with WidgetsBindingObserver {
   static const detectionLifetime = Duration(seconds: 10);
+  static const clockSkewTolerance = Duration(seconds: 10);
 
   final WebRTCService webRTCService = WebRTCService();
   final LocationService locationService = LocationService();
   final SpeechService speechService = SpeechService();
   final RTCVideoRenderer _renderer = RTCVideoRenderer();
+  final TextEditingController _typedQuestionController =
+      TextEditingController();
+  late final SceneAlertCoordinator alertCoordinator;
 
   Timer? _freshnessTimer;
   Timer? _ocrTimeout;
@@ -33,6 +40,12 @@ class _CameraScreenState extends State<CameraScreen>
   bool _locationLoading = false;
   bool _ocrPending = false;
   bool _speakOCR = true;
+  bool _alertsMuted = false;
+  bool _speechMuted = false;
+  bool _cloudImageConsent = false;
+  bool _memoryEnabled = true;
+  bool _semanticMemoryConsent = false;
+  bool _memoryBusy = false;
 
   String _status = 'Ready to start';
   String? _errorMessage;
@@ -40,18 +53,47 @@ class _CameraScreenState extends State<CameraScreen>
   String? _ocrError;
   String? _ocrText;
   String? _ocrRequestId;
+  String? _voiceError;
+  String? _lastVoiceQuestion;
+  String? _lastVoiceAnswer;
+  String? _lastAnswerSource;
+  String? _assistantNotice;
+  String _memoryStatus = 'Observation metadata memory is on.';
+  String _liveTranscript = '';
+  String _voiceStatus = 'Ready for a spoken question';
   String _speechLanguage = 'en';
+  VoiceInteractionState _voiceState = VoiceInteractionState.idle;
 
   VisionResult? _latestResult;
+  SceneObservation? _latestScene;
+  VisualMemoryConfiguration? _memoryConfiguration;
+  VisualMemoryObservationSaved? _lastSavedMemory;
+  VisualMemorySearchResult? _lastMemorySearch;
   DeviceLocation? _currentLocation;
+  final List<AssistantContextTurn> _conversationContext = [];
 
   int _sessionId = 0;
+  int _voiceTurnId = 0;
+
+  bool get _voiceListening =>
+      _voiceState == VoiceInteractionState.listening ||
+      _voiceState == VoiceInteractionState.transcribing;
+
+  bool get _voiceUnderstanding =>
+      _voiceState == VoiceInteractionState.understanding;
+
+  bool get _voiceSpeaking => _voiceState == VoiceInteractionState.speaking;
 
   @override
   void initState() {
     super.initState();
 
     WidgetsBinding.instance.addObserver(this);
+    alertCoordinator = SceneAlertCoordinator(
+      speaker: (text, language) =>
+          speechService.speak(text, language: language),
+      cancelSpeech: speechService.stopSpeaking,
+    );
     _initializeRenderer();
 
     _freshnessTimer = Timer.periodic(
@@ -77,13 +119,26 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   void _checkDetectionFreshness() {
-    if (!mounted || _latestResult == null) return;
+    if (!mounted || (_latestResult == null && _latestScene == null)) return;
 
-    final age = DateTime.now().toUtc().difference(_latestResult!.capturedAt);
+    final now = DateTime.now().toUtc();
+    bool isStale(DateTime capturedAt) {
+      final age = now.difference(capturedAt);
+      return age > detectionLifetime || age < -clockSkewTolerance;
+    }
 
-    if (age > detectionLifetime || age < const Duration(seconds: -2)) {
-      setState(() => _latestResult = null);
+    final resultIsStale =
+        _latestResult != null && isStale(_latestResult!.capturedAt);
+    final sceneIsStale =
+        _latestScene != null && isStale(_latestScene!.capturedAt);
+
+    if (resultIsStale || sceneIsStale) {
+      setState(() {
+        if (resultIsStale) _latestResult = null;
+        if (sceneIsStale) _latestScene = null;
+      });
     } else {
+      // Refresh the visible frame-age counter while detections remain fresh.
       setState(() {});
     }
   }
@@ -95,16 +150,43 @@ class _CameraScreenState extends State<CameraScreen>
 
     final age = DateTime.now().toUtc().difference(result.capturedAt);
 
-    if (age > detectionLifetime || age < const Duration(seconds: -2)) {
+    if (age > detectionLifetime || age < -clockSkewTolerance) {
       return;
     }
 
     if (_latestResult != null &&
-        result.capturedAt.isBefore(_latestResult!.capturedAt)) {
+        !result.capturedAt.isAfter(_latestResult!.capturedAt)) {
       return;
     }
 
     setState(() => _latestResult = result);
+    alertCoordinator.processDetections(result);
+  }
+
+  void _receiveSceneObservation(SceneObservation result, int session) {
+    if (!mounted || session != _sessionId || !_assistantActive) return;
+
+    final age = DateTime.now().toUtc().difference(result.capturedAt);
+    if (age > detectionLifetime || age < -clockSkewTolerance) return;
+    if (_latestScene != null &&
+        !result.capturedAt.isAfter(_latestScene!.capturedAt)) {
+      return;
+    }
+
+    setState(() => _latestScene = result);
+    alertCoordinator.processScene(result);
+  }
+
+  void _receiveSavedMemory(
+    VisualMemoryObservationSaved observation,
+    int session,
+  ) {
+    if (!mounted || session != _sessionId) return;
+    setState(() {
+      _lastSavedMemory = observation;
+      _memoryStatus =
+          'Saved observation metadata (${observation.storage}); raw images were not saved.';
+    });
   }
 
   Future<void> _getLocation() async {
@@ -124,12 +206,17 @@ class _CameraScreenState extends State<CameraScreen>
     } catch (error) {
       if (!mounted) return;
 
-      setState(() => _locationError = error.toString());
+      setState(() => _locationError = _displayError(error));
     } finally {
       if (mounted) {
         setState(() => _locationLoading = false);
       }
     }
+  }
+
+  String _displayError(Object error) {
+    if (error is StateError) return error.message.toString();
+    return error.toString();
   }
 
   void _clearLocation() {
@@ -139,10 +226,504 @@ class _CameraScreenState extends State<CameraScreen>
     });
   }
 
+  Future<void> _startVoiceInput() async {
+    if (!_assistantActive || _voiceListening || _voiceUnderstanding) return;
+
+    final session = _sessionId;
+    final turn = ++_voiceTurnId;
+    await alertCoordinator.beginExplicitResponse();
+    if (!mounted ||
+        session != _sessionId ||
+        turn != _voiceTurnId ||
+        !_assistantActive) {
+      return;
+    }
+
+    setState(() {
+      _voiceState = VoiceInteractionState.listening;
+      _voiceStatus = 'Listening...';
+      _voiceError = null;
+      _liveTranscript = '';
+      _lastVoiceQuestion = null;
+    });
+
+    try {
+      await speechService.listen(
+        language: _speechLanguage,
+        onTranscript: (transcript, isFinal) {
+          if (!mounted || session != _sessionId || turn != _voiceTurnId) {
+            return;
+          }
+          setState(() {
+            _liveTranscript = transcript;
+            _voiceState = isFinal
+                ? VoiceInteractionState.understanding
+                : VoiceInteractionState.transcribing;
+            _voiceStatus = isFinal
+                ? 'Understanding question...'
+                : 'Transcribing...';
+          });
+        },
+        onStatus: (status) {
+          if (!mounted || session != _sessionId || turn != _voiceTurnId) {
+            return;
+          }
+          setState(() {
+            if (status == 'understanding') {
+              _voiceState = VoiceInteractionState.understanding;
+              _voiceStatus = 'Understanding question...';
+            } else if (status == 'transcribing') {
+              _voiceState = VoiceInteractionState.transcribing;
+              _voiceStatus = 'Transcribing...';
+            } else if (_liveTranscript.isEmpty) {
+              _voiceState = VoiceInteractionState.listening;
+              _voiceStatus = 'Listening...';
+            }
+          });
+        },
+        onError: (message) => _handleVoiceError(message, session, turn),
+        onQuestion: (question) {
+          unawaited(_handleVoiceQuestion(question, session, turn));
+        },
+      );
+    } catch (error) {
+      _handleVoiceError(_displayError(error), session, turn);
+    }
+  }
+
+  void _handleVoiceError(String message, int session, int turn) {
+    if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+    setState(() {
+      _voiceState = VoiceInteractionState.error;
+      _voiceStatus = 'Voice input unavailable — type your question below';
+      _voiceError = message;
+    });
+    unawaited(_announceVoiceError(message, session, turn));
+  }
+
+  Future<void> _announceVoiceError(
+    String message,
+    int session,
+    int turn,
+  ) async {
+    try {
+      await speechService.stopListening();
+      await speechService.speak(message, language: _speechLanguage);
+    } catch (error) {
+      debugPrint('Could not speak voice-input guidance: $error');
+    } finally {
+      if (mounted && session == _sessionId && turn == _voiceTurnId) {
+        setState(() {
+          _voiceState = VoiceInteractionState.idle;
+          _voiceStatus = 'Ready for a spoken or typed question';
+        });
+        alertCoordinator.endExplicitResponse();
+      }
+    }
+  }
+
+  Future<void> _cancelVoiceInput() async {
+    ++_voiceTurnId;
+    await speechService.stopListening();
+    if (!mounted) return;
+    setState(() {
+      _voiceState = VoiceInteractionState.idle;
+      _voiceStatus = 'Listening cancelled';
+      _liveTranscript = '';
+    });
+    alertCoordinator.endExplicitResponse();
+  }
+
+  Future<void> _submitTypedQuestion() async {
+    final question = _typedQuestionController.text.trim();
+    if (question.isEmpty || !_assistantActive || _voiceUnderstanding) return;
+
+    final session = _sessionId;
+    final turn = ++_voiceTurnId;
+    FocusManager.instance.primaryFocus?.unfocus();
+    _typedQuestionController.clear();
+    await speechService.stopListening();
+    await speechService.stopSpeaking();
+    await alertCoordinator.beginExplicitResponse();
+    if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+    await _handleVoiceQuestion(question, session, turn);
+  }
+
+  Future<void> _handleVoiceQuestion(
+    String question,
+    int session,
+    int turn,
+  ) async {
+    if (!mounted ||
+        session != _sessionId ||
+        turn != _voiceTurnId ||
+        !_assistantActive) {
+      return;
+    }
+
+    setState(() {
+      _voiceState = VoiceInteractionState.understanding;
+      _voiceStatus = 'Understanding question...';
+      _lastVoiceQuestion = question;
+      _liveTranscript = '';
+      _voiceError = null;
+      _lastAnswerSource = null;
+      _assistantNotice = null;
+    });
+
+    final command = VoiceCommandProcessor.process(
+      question: question,
+      language: _speechLanguage,
+    );
+
+    switch (command.action) {
+      case VoiceCommandAction.askVision:
+        await _answerVisualQuestion(question, session, turn);
+        return;
+
+      case VoiceCommandAction.searchMemory:
+        await _answerMemoryQuestion(question, session, turn);
+        return;
+
+      case VoiceCommandAction.readText:
+        setState(() {
+          _voiceState = VoiceInteractionState.understanding;
+          _voiceStatus = 'Reading visible text...';
+        });
+        alertCoordinator.endExplicitResponse();
+        await _readText();
+        return;
+
+      case VoiceCommandAction.getLocation:
+        await _answerVoiceLocation(session, turn);
+        return;
+
+      case VoiceCommandAction.repeatLastAnswer:
+        final previous = _lastVoiceAnswer;
+        final answer = previous == null || previous.trim().isEmpty
+            ? (_speechLanguage == 'ar'
+                  ? 'لا توجد إجابة سابقة لأكررها.'
+                  : 'There is no previous answer to repeat.')
+            : previous;
+        await _speakVoiceAnswer(answer, session, turn);
+        return;
+
+      case VoiceCommandAction.stopSpeaking:
+        await speechService.stopSpeaking();
+        if (mounted && session == _sessionId && turn == _voiceTurnId) {
+          setState(() {
+            _voiceState = VoiceInteractionState.idle;
+            _voiceStatus = 'Speech stopped';
+          });
+          alertCoordinator.endExplicitResponse();
+        }
+        return;
+
+      case VoiceCommandAction.stopAssistant:
+        final answer = _speechLanguage == 'ar'
+            ? 'سأوقف المساعد الآن.'
+            : 'Stopping the assistant now.';
+        await _speakVoiceAnswer(answer, session, turn);
+        if (mounted && session == _sessionId && turn == _voiceTurnId) {
+          await _stopAssistant();
+        }
+        return;
+    }
+  }
+
+  Future<void> _answerVisualQuestion(
+    String question,
+    int session,
+    int turn,
+  ) async {
+    try {
+      final result = await webRTCService.askAssistant(
+        question: question,
+        language: _speechLanguage,
+        allowCloud: _cloudImageConsent,
+        context: _conversationContext,
+      );
+      if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+
+      final age = DateTime.now().toUtc().difference(result.capturedAt);
+      if (age > detectionLifetime || age < -clockSkewTolerance) {
+        throw StateError('The camera evidence became stale. Please try again.');
+      }
+
+      setState(() {
+        _lastAnswerSource = result.source;
+        _assistantNotice = result.notice.isEmpty ? null : result.notice;
+        _conversationContext.add(
+          AssistantContextTurn(question: question, answer: result.answer),
+        );
+        if (_conversationContext.length > 4) {
+          _conversationContext.removeAt(0);
+        }
+      });
+      await _speakVoiceAnswer(result.answer, session, turn);
+    } catch (error) {
+      if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+      final message = _displayError(error);
+      final answer = _speechLanguage == 'ar'
+          ? 'تعذر تحليل إطار حديث للكاميرا. ثبّت الهاتف وحاول مرة أخرى.'
+          : 'I could not analyze a fresh camera frame. Hold the phone steady and try again.';
+      await _speakVoiceAnswer(answer, session, turn, error: message);
+    }
+  }
+
+  Future<void> _answerMemoryQuestion(
+    String question,
+    int session,
+    int turn,
+  ) async {
+    if (!_memoryEnabled) {
+      final answer = _speechLanguage == 'ar'
+          ? 'الذاكرة البصرية متوقفة. فعّل حفظ بيانات الملاحظات أولاً.'
+          : 'Visual memory is off. Enable observation metadata memory first.';
+      await _speakVoiceAnswer(answer, session, turn);
+      return;
+    }
+    setState(() {
+      _memoryBusy = true;
+      _memoryStatus = 'Searching past observations...';
+    });
+    try {
+      final result = await webRTCService.searchMemory(
+        query: question,
+        language: _speechLanguage,
+      );
+      if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+      setState(() {
+        _lastAnswerSource = 'memory:${result.mode}';
+        _lastMemorySearch = result;
+        _assistantNotice = result.mode == 'semantic' ? null : 'Memory search used text and object-label matching, not semantic vectors.';
+        _memoryStatus = result.items.isEmpty
+            ? 'No relevant memory found (${result.mode} search).'
+            : '${result.items.length} memory result(s), ${result.mode} search.';
+        _conversationContext.add(
+          AssistantContextTurn(question: question, answer: result.answer),
+        );
+        if (_conversationContext.length > 4) {
+          _conversationContext.removeAt(0);
+        }
+      });
+      await _speakVoiceAnswer(result.answer, session, turn);
+    } catch (error) {
+      if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+      await _speakVoiceAnswer(
+        _speechLanguage == 'ar'
+            ? 'تعذر البحث في الذاكرة البصرية.'
+            : 'Visual memory search is unavailable.',
+        session,
+        turn,
+        error: _displayError(error),
+      );
+    } finally {
+      if (mounted && session == _sessionId && turn == _voiceTurnId) {
+        setState(() => _memoryBusy = false);
+      }
+    }
+  }
+
+  String _memoryConfigurationStatus(VisualMemoryConfiguration configuration) {
+    if (!configuration.enabled) return 'Observation memory is off.';
+    if (configuration.storage == 'unavailable') {
+      return 'Observation memory is unavailable; live camera features continue.';
+    }
+    if (!configuration.semanticConsent) {
+      return 'Metadata memory is on (${configuration.storage}); search uses text and object labels.';
+    }
+    if (!configuration.semanticServerEnabled) {
+      return 'Metadata memory is on (${configuration.storage}); semantic consent is on, but the server provider is disabled, so search falls back to text.';
+    }
+    return 'Metadata memory is on (${configuration.storage}); semantic embeddings are enabled when provider requests succeed.';
+  }
+
+  Future<void> _configureMemoryPreferences() async {
+    if (_memoryBusy) return;
+    final session = _sessionId;
+    setState(() {
+      _memoryBusy = true;
+      _memoryStatus = 'Applying memory setting...';
+    });
+    try {
+      final configuration = await webRTCService.configureMemory(
+        enabled: _memoryEnabled,
+        semanticConsent: _semanticMemoryConsent,
+      );
+      if (!mounted || session != _sessionId) return;
+      setState(() {
+        _memoryConfiguration = configuration;
+        _memoryEnabled = configuration.enabled;
+        _semanticMemoryConsent = configuration.semanticConsent;
+        _memoryStatus = _memoryConfigurationStatus(configuration);
+      });
+    } catch (error) {
+      if (!mounted || session != _sessionId) return;
+      setState(
+        () => _memoryStatus =
+            'Memory setting unavailable: ${_displayError(error)}',
+      );
+    } finally {
+      if (mounted && session == _sessionId) {
+        setState(() => _memoryBusy = false);
+      }
+    }
+  }
+
+  Future<void> _confirmAndClearMemories() async {
+    if (!_assistantActive || _memoryBusy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Clear personal visual memories?'),
+        content: const Text(
+          'This permanently deletes all saved observation metadata for the current user. It does not affect the live camera.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Clear memories'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _memoryBusy = true;
+      _memoryStatus = 'Clearing personal memories...';
+    });
+    try {
+      final deleted = await webRTCService.clearMemories();
+      if (mounted) {
+        setState(() {
+          _lastSavedMemory = null;
+          _lastMemorySearch = null;
+          _memoryStatus = 'Cleared $deleted personal memories.';
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _memoryStatus =
+              'Could not clear memories: ${_displayError(error)}',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _memoryBusy = false);
+    }
+  }
+
+  Future<void> _answerVoiceLocation(int session, int turn) async {
+    try {
+      final location = await locationService.getCurrentLocation();
+      if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+      setState(() => _currentLocation = location);
+
+      final answer = _speechLanguage == 'ar'
+          ? 'إحداثيات الجهاز هي ${location.latitude.toStringAsFixed(5)}، '
+                '${location.longitude.toStringAsFixed(5)}، بدقة تقريبية '
+                '${location.accuracyMeters.toStringAsFixed(0)} متر. '
+                'لا تتوفر تسمية للمكان من دون خدمة خرائط خارجية.'
+          : 'The device coordinates are ${location.latitude.toStringAsFixed(5)}, '
+                '${location.longitude.toStringAsFixed(5)}, with estimated accuracy '
+                '${location.accuracyMeters.toStringAsFixed(0)} meters. '
+                'A place name is unavailable without an external map service.';
+      await _speakVoiceAnswer(answer, session, turn);
+    } catch (error) {
+      if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+      setState(() => _locationError = _displayError(error));
+      final answer = _speechLanguage == 'ar'
+          ? 'تعذر تحديد الموقع. تحقق من إذن الموقع وخدمة تحديد الموقع.'
+          : 'Location is unavailable. Check location permission and the device location service.';
+      await _speakVoiceAnswer(
+        answer,
+        session,
+        turn,
+        error: _displayError(error),
+      );
+    }
+  }
+
+  Future<void> _speakVoiceAnswer(
+    String answer,
+    int session,
+    int turn, {
+    String? error,
+  }) async {
+    if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+    setState(() {
+      _voiceState = VoiceInteractionState.speaking;
+      _voiceStatus = 'Speaking answer...';
+      _lastVoiceAnswer = answer;
+      _voiceError = error;
+    });
+
+    try {
+      await speechService.speak(answer, language: _speechLanguage);
+    } catch (speechError) {
+      if (mounted && session == _sessionId && turn == _voiceTurnId) {
+        setState(() {
+          _voiceError = 'Speech playback unavailable: $speechError';
+        });
+      }
+    } finally {
+      if (mounted && session == _sessionId && turn == _voiceTurnId) {
+        setState(() {
+          _voiceState = VoiceInteractionState.idle;
+          _voiceStatus = 'Ready for a spoken or typed question';
+        });
+        alertCoordinator.endExplicitResponse();
+      }
+    }
+  }
+
+  Future<void> _repeatLastAnswer() async {
+    final answer = _lastVoiceAnswer;
+    if (answer == null || answer.trim().isEmpty || !_assistantActive) return;
+
+    final session = _sessionId;
+    final turn = ++_voiceTurnId;
+    await alertCoordinator.beginExplicitResponse();
+    if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+    await _speakVoiceAnswer(answer, session, turn);
+  }
+
+  Future<void> _stopSpeech() async {
+    ++_voiceTurnId;
+    await speechService.stopSpeaking();
+    if (!mounted) return;
+    setState(() {
+      _voiceState = VoiceInteractionState.idle;
+      _voiceStatus = 'Speech stopped';
+    });
+    alertCoordinator.endExplicitResponse();
+  }
+
+  Future<void> _setSpeechMuted(bool value) async {
+    setState(() => _speechMuted = value);
+    if (value) ++_voiceTurnId;
+    await speechService.setMuted(value);
+    await alertCoordinator.setMuted(value || _alertsMuted);
+    if (mounted && value) {
+      setState(() {
+        _voiceState = VoiceInteractionState.idle;
+        _voiceStatus = 'Speech muted; answers remain visible';
+      });
+      alertCoordinator.endExplicitResponse();
+    }
+  }
+
   Future<void> _readText() async {
     if (!_assistantActive || _ocrPending) return;
 
     final session = _sessionId;
+    await alertCoordinator.beginExplicitResponse();
+    if (!mounted || session != _sessionId || !_assistantActive) return;
 
     setState(() {
       _ocrPending = true;
@@ -170,6 +751,7 @@ class _CameraScreenState extends State<CameraScreen>
           _ocrPending = false;
           _ocrError = 'Text recognition timed out. Please try again.';
         });
+        alertCoordinator.endExplicitResponse();
       });
     } catch (error) {
       if (!mounted || session != _sessionId) return;
@@ -178,6 +760,7 @@ class _CameraScreenState extends State<CameraScreen>
         _ocrPending = false;
         _ocrError = error.toString();
       });
+      alertCoordinator.endExplicitResponse();
     }
   }
 
@@ -203,7 +786,28 @@ class _CameraScreenState extends State<CameraScreen>
           : (_speechLanguage == 'ar'
                 ? 'لم أتمكن من قراءة أي نص. حاول تثبيت الهاتف والاقتراب من النص.'
                 : 'I could not read any text. Hold the phone steady and try again.');
-      unawaited(_speakText(spokenText));
+      final speechLanguage = result.text.trim().isEmpty
+          ? _speechLanguage
+          : selectOCRSpeechLanguage(result.text, fallback: _speechLanguage);
+      unawaited(
+        _speakExplicitText(spokenText, session, language: speechLanguage),
+      );
+    } else {
+      alertCoordinator.endExplicitResponse();
+    }
+  }
+
+  Future<void> _speakExplicitText(
+    String text,
+    int session, {
+    String? language,
+  }) async {
+    try {
+      await _speakText(text, language: language);
+    } finally {
+      if (mounted && session == _sessionId) {
+        alertCoordinator.endExplicitResponse();
+      }
     }
   }
 
@@ -218,11 +822,12 @@ class _CameraScreenState extends State<CameraScreen>
       _ocrPending = false;
       _ocrError = message;
     });
+    alertCoordinator.endExplicitResponse();
   }
 
-  Future<void> _speakText(String text) async {
+  Future<void> _speakText(String text, {String? language}) async {
     try {
-      await speechService.speak(text, language: _speechLanguage);
+      await speechService.speak(text, language: language ?? _speechLanguage);
     } catch (error) {
       debugPrint('Speech playback unavailable: $error');
       if (mounted) {
@@ -238,7 +843,12 @@ class _CameraScreenState extends State<CameraScreen>
     final message = _speechLanguage == 'ar'
         ? 'مرحباً. الصوت يعمل في تطبيق إم إم دي بي فيجن.'
         : 'Hello. MMDB Vision speech is working.';
-    await _speakText(message);
+    await alertCoordinator.beginExplicitResponse();
+    try {
+      await _speakText(message);
+    } finally {
+      alertCoordinator.endExplicitResponse();
+    }
   }
 
   Future<void> _startAssistant() async {
@@ -253,6 +863,13 @@ class _CameraScreenState extends State<CameraScreen>
       _status = 'Connecting...';
       _errorMessage = null;
       _latestResult = null;
+      _latestScene = null;
+      _conversationContext.clear();
+      _lastAnswerSource = null;
+      _assistantNotice = null;
+      _memoryConfiguration = null;
+      _lastSavedMemory = null;
+      _lastMemorySearch = null;
     });
 
     try {
@@ -273,17 +890,23 @@ class _CameraScreenState extends State<CameraScreen>
               case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
                 _status = 'Connection interrupted';
                 _latestResult = null;
+                _latestScene = null;
+                unawaited(alertCoordinator.cancelSession());
                 break;
 
               case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
                 _status = 'Connection failed';
                 _latestResult = null;
+                _latestScene = null;
                 _errorMessage = 'The live connection was lost.';
+                unawaited(alertCoordinator.cancelSession());
                 break;
 
               case RTCPeerConnectionState.RTCPeerConnectionStateClosed:
                 _status = 'Assistant stopped';
                 _latestResult = null;
+                _latestScene = null;
+                unawaited(alertCoordinator.cancelSession());
                 break;
 
               default:
@@ -292,17 +915,31 @@ class _CameraScreenState extends State<CameraScreen>
           });
         },
         onDetections: (result) => _receiveDetections(result, session),
+        onSceneObservation: (result) =>
+            _receiveSceneObservation(result, session),
         onOCRResult: (result) => _receiveOCR(result, session),
         onOCRError: (id, text) => _receiveOCRError(id, text, session),
+        onMemoryObservationSaved: (observation) =>
+            _receiveSavedMemory(observation, session),
       );
 
       if (!mounted || session != _sessionId) return;
 
+      final memoryConfiguration = webRTCService.lastMemoryConfiguration;
+
       _renderer.srcObject = webRTCService.localStream;
+      alertCoordinator.startSession(language: _speechLanguage);
+      await alertCoordinator.setMuted(_alertsMuted || _speechMuted);
 
       setState(() {
         _assistantActive = true;
         _isStarting = false;
+        if (memoryConfiguration != null) {
+          _memoryConfiguration = memoryConfiguration;
+          _memoryEnabled = memoryConfiguration.enabled;
+          _semanticMemoryConsent = memoryConfiguration.semanticConsent;
+          _memoryStatus = _memoryConfigurationStatus(memoryConfiguration);
+        }
       });
     } catch (error) {
       if (!mounted || session != _sessionId) return;
@@ -313,6 +950,7 @@ class _CameraScreenState extends State<CameraScreen>
         _status = 'Unable to connect';
         _errorMessage = error.toString();
         _latestResult = null;
+        _latestScene = null;
       });
     }
   }
@@ -321,7 +959,9 @@ class _CameraScreenState extends State<CameraScreen>
     if (_isStopping) return;
 
     ++_sessionId;
+    ++_voiceTurnId;
     _ocrTimeout?.cancel();
+    await alertCoordinator.cancelSession();
 
     setState(() {
       _isStopping = true;
@@ -329,15 +969,26 @@ class _CameraScreenState extends State<CameraScreen>
       _isStarting = false;
       _status = 'Stopping...';
       _latestResult = null;
+      _latestScene = null;
       _ocrPending = false;
       _ocrText = null;
       _ocrError = null;
       _ocrRequestId = null;
+      _memoryBusy = false;
+      _voiceState = VoiceInteractionState.idle;
+      _voiceStatus = 'Ready for a spoken or typed question';
+      _liveTranscript = '';
+      _conversationContext.clear();
+      _lastAnswerSource = null;
+      _assistantNotice = null;
+      _memoryConfiguration = null;
+      _lastMemorySearch = null;
     });
 
     try {
       _renderer.srcObject = null;
 
+      await speechService.stopListening();
       await speechService.stopSpeaking();
       await webRTCService.dispose();
 
@@ -377,8 +1028,11 @@ class _CameraScreenState extends State<CameraScreen>
 
     _freshnessTimer?.cancel();
     _ocrTimeout?.cancel();
+    _typedQuestionController.dispose();
 
     ++_sessionId;
+    ++_voiceTurnId;
+    unawaited(alertCoordinator.cancelSession());
     if (_rendererReady) {
       _renderer.srcObject = null;
     }
@@ -423,6 +1077,22 @@ class _CameraScreenState extends State<CameraScreen>
           style: const TextStyle(color: Colors.white60, fontSize: 12),
         ),
         const SizedBox(height: 8),
+        if (_latestScene == null) ...[
+          const Text(
+            'Door/path detail analysis is disabled, unavailable, or waiting. '
+            'Local object detection continues.',
+            style: TextStyle(color: Colors.white60, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (_latestScene != null) ...[
+          Text(
+            'Door: ${_latestScene!.doorState.replaceAll('_', ' ')} · '
+            'Path: ${_latestScene!.pathState.replaceAll('_', ' ')}',
+            style: const TextStyle(color: Colors.white70, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+        ],
         if (result.objects.isEmpty)
           const Text(
             'No supported objects identified.',
@@ -436,12 +1106,19 @@ class _CameraScreenState extends State<CameraScreen>
               final percent = (object.confidence * 100).toStringAsFixed(0);
 
               final tentative = object.confidence < 0.5;
+              final direction = object.box == null
+                  ? ''
+                  : object.box!.centerX < 1 / 3
+                  ? ' · left'
+                  : object.box!.centerX > 2 / 3
+                  ? ' · right'
+                  : ' · center';
 
               return Chip(
                 label: Text(
                   tentative
-                      ? 'Possible ${object.name} · $percent%'
-                      : '${object.name} · $percent%',
+                      ? 'Possible ${object.name} · $percent%$direction'
+                      : '${object.name} · $percent%$direction',
                 ),
                 backgroundColor: tentative
                     ? const Color(0xFF78350F)
@@ -501,6 +1178,22 @@ class _CameraScreenState extends State<CameraScreen>
               },
             ),
           ),
+          Material(
+            color: Colors.transparent,
+            child: SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text(
+                'Mute routine scene alerts',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              value: _alertsMuted,
+              onChanged: (value) {
+                setState(() => _alertsMuted = value);
+                unawaited(alertCoordinator.setMuted(value || _speechMuted));
+              },
+            ),
+          ),
           OutlinedButton.icon(
             onPressed: _testSpeech,
             icon: const Icon(Icons.volume_up_outlined),
@@ -526,10 +1219,213 @@ class _CameraScreenState extends State<CameraScreen>
                     setState(() {
                       _speechLanguage = value;
                     });
+                    alertCoordinator.setLanguage(value);
                   }
                 },
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVoicePanel() {
+    final rightToLeft = _speechLanguage == 'ar';
+    final visibleTranscript = _liveTranscript.isNotEmpty
+        ? _liveTranscript
+        : _lastVoiceQuestion;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E293B),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Ask about the current camera view',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              _voiceStatus,
+              style: const TextStyle(color: Color(0xFF93C5FD)),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 56,
+            child: ElevatedButton.icon(
+              onPressed: !_assistantActive || _voiceUnderstanding
+                  ? null
+                  : _voiceListening
+                  ? _cancelVoiceInput
+                  : _startVoiceInput,
+              icon: Icon(_voiceListening ? Icons.mic_off : Icons.mic),
+              label: Text(
+                _voiceListening
+                    ? 'Cancel listening'
+                    : _voiceSpeaking
+                    ? 'Interrupt and ask'
+                    : 'Ask a spoken question',
+              ),
+            ),
+          ),
+          if (visibleTranscript != null) ...[
+            const SizedBox(height: 8),
+            Directionality(
+              textDirection: rightToLeft
+                  ? TextDirection.rtl
+                  : TextDirection.ltr,
+              child: Semantics(
+                liveRegion: true,
+                label: 'Recognized question: $visibleTranscript',
+                child: Text(
+                  'Heard: $visibleTranscript',
+                  style: const TextStyle(color: Colors.white70),
+                ),
+              ),
+            ),
+          ],
+          if (_lastVoiceAnswer != null) ...[
+            const SizedBox(height: 4),
+            Directionality(
+              textDirection: rightToLeft
+                  ? TextDirection.rtl
+                  : TextDirection.ltr,
+              child: Semantics(
+                liveRegion: true,
+                label: 'Assistant answer: $_lastVoiceAnswer',
+                child: Text(
+                  'Answer: $_lastVoiceAnswer',
+                  style: const TextStyle(color: Colors.white70),
+                ),
+              ),
+            ),
+          ],
+          if (_lastAnswerSource != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              _lastAnswerSource!.startsWith('gemini:')
+                  ? 'Evidence: on-demand cloud image analysis'
+                  : _lastAnswerSource!.startsWith('memory:semantic')
+                  ? 'Evidence: semantically matched past observation'
+                  : _lastAnswerSource!.startsWith('memory:')
+                  ? 'Evidence: text-matched past observation'
+                  : 'Evidence: local camera object analysis',
+              style: const TextStyle(color: Colors.white54, fontSize: 11),
+            ),
+          ],
+          if (_assistantNotice != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              _assistantNotice!,
+              style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 11),
+            ),
+          ],
+          if (_voiceError != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              _voiceError!,
+              style: const TextStyle(color: Color(0xFFFCA5A5)),
+            ),
+          ],
+          const SizedBox(height: 10),
+          TextField(
+            controller: _typedQuestionController,
+            enabled: _assistantActive && !_voiceUnderstanding,
+            textDirection: rightToLeft ? TextDirection.rtl : TextDirection.ltr,
+            textInputAction: TextInputAction.send,
+            onSubmitted: (_) => unawaited(_submitTypedQuestion()),
+            style: const TextStyle(color: Colors.white),
+            decoration: InputDecoration(
+              labelText: 'Type a question',
+              hintText: rightToLeft
+                  ? 'مثال: ماذا ترى؟'
+                  : 'Example: What can you see?',
+              labelStyle: const TextStyle(color: Colors.white70),
+              hintStyle: const TextStyle(color: Colors.white38),
+              suffixIcon: IconButton(
+                tooltip: 'Send typed question',
+                onPressed: _assistantActive && !_voiceUnderstanding
+                    ? _submitTypedQuestion
+                    : null,
+                icon: const Icon(Icons.send),
+              ),
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          if (_lastVoiceAnswer != null) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed:
+                        _assistantActive &&
+                            !_speechMuted &&
+                            !_voiceUnderstanding
+                        ? _repeatLastAnswer
+                        : null,
+                    icon: const Icon(Icons.replay),
+                    label: const Text('Repeat answer'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _assistantActive ? _stopSpeech : null,
+                    icon: const Icon(Icons.stop_circle_outlined),
+                    label: const Text('Stop speech'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          Material(
+            color: Colors.transparent,
+            child: SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                'Mute all speech',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              subtitle: const Text(
+                'Answers remain visible while audio is muted.',
+                style: TextStyle(color: Colors.white54, fontSize: 11),
+              ),
+              value: _speechMuted,
+              onChanged: (value) => unawaited(_setSpeechMuted(value)),
+            ),
+          ),
+          Material(
+            color: Colors.transparent,
+            child: SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                'Allow on-demand cloud image questions',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              subtitle: const Text(
+                'Off by default. When configured, one current frame is sent only after you ask a visual question.',
+                style: TextStyle(color: Colors.white54, fontSize: 11),
+              ),
+              value: _cloudImageConsent,
+              onChanged: _assistantActive
+                  ? (value) => setState(() => _cloudImageConsent = value)
+                  : null,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Push to talk uses an installed Android speech service. '
+            'No always-listening wake word is enabled.',
+            style: TextStyle(color: Colors.white60, fontSize: 11),
           ),
         ],
       ),
@@ -582,6 +1478,18 @@ class _CameraScreenState extends State<CameraScreen>
               _locationLoading ? 'Getting location...' : 'Get My Location',
             ),
           ),
+          Row(
+            children: [
+              TextButton(
+                onPressed: locationService.openLocationSettings,
+                child: const Text('Location settings'),
+              ),
+              TextButton(
+                onPressed: locationService.openAppSettings,
+                child: const Text('App permissions'),
+              ),
+            ],
+          ),
           const Text(
             'Location is not uploaded or saved by this feature.',
             style: TextStyle(color: Colors.white60, fontSize: 11),
@@ -591,9 +1499,137 @@ class _CameraScreenState extends State<CameraScreen>
     );
   }
 
+  Widget _buildMemoryPanel() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E293B),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Visual memory',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _memoryStatus,
+            style: const TextStyle(color: Colors.white70, fontSize: 12),
+          ),
+          if (_memoryConfiguration != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Backend storage: ${_memoryConfiguration!.storage} · '
+              'semantic server: ${_memoryConfiguration!.semanticServerEnabled ? 'enabled' : 'disabled'}',
+              style: const TextStyle(color: Colors.white54, fontSize: 11),
+            ),
+          ],
+          if (_lastSavedMemory != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Last saved: ${_lastSavedMemory!.summary}\n'
+              '${_lastSavedMemory!.createdAt.toLocal()} · ${_lastSavedMemory!.source}',
+              style: const TextStyle(color: Color(0xFFA7F3D0), fontSize: 11),
+            ),
+          ],
+          if (_lastMemorySearch != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _lastMemorySearch!.items.isEmpty
+                  ? 'Last retrieval: no match (${_lastMemorySearch!.mode}).'
+                  : 'Last retrieval (${_lastMemorySearch!.mode}): '
+                        '${_lastMemorySearch!.items.first.summary}',
+              style: const TextStyle(color: Color(0xFFBFDBFE), fontSize: 11),
+            ),
+          ],
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Save observation metadata',
+              style: TextStyle(color: Colors.white70, fontSize: 13),
+            ),
+            subtitle: const Text(
+              'Stores labels, text and timestamps with 30-day retention. Raw camera images are not saved.',
+              style: TextStyle(color: Colors.white54, fontSize: 11),
+            ),
+            value: _memoryEnabled,
+            onChanged: _assistantActive && !_memoryBusy
+                ? (value) {
+                    setState(() {
+                      _memoryEnabled = value;
+                      if (!value) _semanticMemoryConsent = false;
+                    });
+                    unawaited(_configureMemoryPreferences());
+                  }
+                : null,
+          ),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Allow cloud semantic embeddings',
+              style: TextStyle(color: Colors.white70, fontSize: 13),
+            ),
+            subtitle: const Text(
+              'Off by default. Sends derived observation text and memory queries, never the camera image, to configured Gemini embeddings.',
+              style: TextStyle(color: Colors.white54, fontSize: 11),
+            ),
+            value: _semanticMemoryConsent,
+            onChanged: _assistantActive && _memoryEnabled && !_memoryBusy
+                ? (value) {
+                    setState(() => _semanticMemoryConsent = value);
+                    unawaited(_configureMemoryPreferences());
+                  }
+                : null,
+          ),
+          OutlinedButton.icon(
+            onPressed: _assistantActive && !_memoryBusy
+                ? _confirmAndClearMemories
+                : null,
+            icon: const Icon(Icons.delete_outline),
+            label: const Text('Clear personal memories'),
+          ),
+          const Text(
+            'Ask “What did I see earlier?” or “Where did I last see my backpack?” to search.',
+            style: TextStyle(color: Colors.white54, fontSize: 11),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAssistantControls() {
+    return SingleChildScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1E293B),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: _buildDetectionPanel(),
+          ),
+          const SizedBox(height: 10),
+          _buildVoicePanel(),
+          const SizedBox(height: 10),
+          _buildOCRPanel(),
+          const SizedBox(height: 10),
+          _buildMemoryPanel(),
+          const SizedBox(height: 10),
+          _buildLocationPanel(),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final busy = _isStarting || _isStopping;
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
 
     return Scaffold(
       backgroundColor: const Color(0xFF0F172A),
@@ -609,56 +1645,47 @@ class _CameraScreenState extends State<CameraScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                _status,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Color(0xFF93C5FD)),
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: Container(
-                    color: Colors.black,
-                    child: _assistantActive && _rendererReady
-                        ? RTCVideoView(
-                            _renderer,
-                            objectFit: RTCVideoViewObjectFit
-                                .RTCVideoViewObjectFitCover,
-                          )
-                        : const Center(
-                            child: Text(
-                              'Camera is off',
-                              style: TextStyle(color: Colors.white70),
+              if (!keyboardVisible) ...[
+                Text(
+                  _status,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Color(0xFF93C5FD)),
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      color: Colors.black,
+                      child: _assistantActive && _rendererReady
+                          ? RTCVideoView(
+                              _renderer,
+                              objectFit: RTCVideoViewObjectFit
+                                  .RTCVideoViewObjectFitCover,
+                            )
+                          : const Center(
+                              child: Text(
+                                'Camera is off',
+                                style: TextStyle(color: Colors.white70),
+                              ),
                             ),
-                          ),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 330),
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1E293B),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: _buildDetectionPanel(),
-                      ),
-                      const SizedBox(height: 10),
-                      _buildOCRPanel(),
-                      const SizedBox(height: 10),
-                      _buildLocationPanel(),
-                    ],
+                const SizedBox(height: 12),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 330),
+                  child: _buildAssistantControls(),
+                ),
+              ] else
+                Expanded(
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    child: _buildVoicePanel(),
                   ),
                 ),
-              ),
-              if (_errorMessage != null) ...[
+              if (!keyboardVisible && _errorMessage != null) ...[
                 const SizedBox(height: 8),
                 Text(
                   _errorMessage!,
@@ -666,46 +1693,48 @@ class _CameraScreenState extends State<CameraScreen>
                   style: const TextStyle(color: Color(0xFFFCA5A5)),
                 ),
               ],
-              const SizedBox(height: 12),
-              SizedBox(
-                height: 56,
-                child: ElevatedButton.icon(
-                  onPressed: busy || !_rendererReady
-                      ? null
-                      : _assistantActive
-                      ? _stopAssistant
-                      : _startAssistant,
-                  icon: Icon(
-                    _assistantActive
-                        ? Icons.stop_circle_outlined
-                        : Icons.play_circle_outline,
-                  ),
-                  label: Text(
-                    _isStarting
-                        ? 'Connecting...'
-                        : _isStopping
-                        ? 'Stopping...'
+              if (!keyboardVisible) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 56,
+                  child: ElevatedButton.icon(
+                    onPressed: busy || !_rendererReady
+                        ? null
                         : _assistantActive
-                        ? 'Stop Assistant'
-                        : 'Start Assistant',
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: _assistantActive
-                        ? const Color(0xFFB91C1C)
-                        : const Color(0xFF2563EB),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
+                        ? _stopAssistant
+                        : _startAssistant,
+                    icon: Icon(
+                      _assistantActive
+                          ? Icons.stop_circle_outlined
+                          : Icons.play_circle_outline,
+                    ),
+                    label: Text(
+                      _isStarting
+                          ? 'Connecting...'
+                          : _isStopping
+                          ? 'Stopping...'
+                          : _assistantActive
+                          ? 'Stop Assistant'
+                          : 'Start Assistant',
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _assistantActive
+                          ? const Color(0xFFB91C1C)
+                          : const Color(0xFF2563EB),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'AI predictions may be incorrect. Never rely on them for safety.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white60, fontSize: 11),
-              ),
+                const SizedBox(height: 8),
+                const Text(
+                  'AI predictions may be incorrect. Never rely on them for safety.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white60, fontSize: 11),
+                ),
+              ],
             ],
           ),
         ),

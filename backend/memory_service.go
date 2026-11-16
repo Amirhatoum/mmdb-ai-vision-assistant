@@ -1,0 +1,345 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type embeddingResponse struct {
+	Values     []float64 `json:"values"`
+	Model      string    `json:"model"`
+	Dimensions int       `json:"dimensions"`
+}
+
+func memoryEmbeddingsEnabled() bool {
+	enabled, err := strconv.ParseBool(
+		strings.TrimSpace(os.Getenv("MMDB_EMBEDDINGS_ENABLED")),
+	)
+	return err == nil && enabled
+}
+
+func requestMemoryEmbedding(
+	ctx context.Context,
+	text string,
+	purpose string,
+) (embeddingResponse, error) {
+	var result embeddingResponse
+	if !memoryEmbeddingsEnabled() {
+		return result, errors.New("memory embeddings are disabled")
+	}
+	payload, err := json.Marshal(map[string]string{
+		"text": text, "purpose": purpose,
+	})
+	if err != nil {
+		return result, err
+	}
+	url := strings.TrimSpace(os.Getenv("AI_EMBEDDING_URL"))
+	if url == "" {
+		url = "http://127.0.0.1:8000/embeddings/text"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		return result, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(os.Getenv("AI_SERVICE_TOKEN")))
+	client := &http.Client{
+		Timeout: 18 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		return result, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return result, remoteServiceError(response, "Embedding service")
+	}
+	const maxResponse = 256 * 1024
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxResponse+1))
+	if err != nil {
+		return result, err
+	}
+	if len(data) > maxResponse {
+		return result, errors.New("embedding response is too large")
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return result, err
+	}
+	if result.Dimensions != 768 || len(result.Values) != 768 || result.Model == "" {
+		return embeddingResponse{}, errors.New("embedding response is invalid")
+	}
+	return result, nil
+}
+
+func detectionMemoryObservation(
+	ownerID string,
+	result DetectionResult,
+	capturedAt time.Time,
+) (MemoryObservation, bool) {
+	items := make([]Detection, 0, 8)
+	labels := make([]string, 0, 8)
+	seen := make(map[string]bool)
+	for _, item := range result.Objects {
+		if item.Confidence < 0.6 {
+			continue
+		}
+		key := strings.ToLower(item.Name)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		items = append(items, item)
+		labels = append(labels, key)
+		if len(items) == 8 {
+			break
+		}
+	}
+	if len(items) == 0 {
+		return MemoryObservation{}, false
+	}
+	descriptions := make([]string, 0, len(items))
+	for _, item := range items {
+		descriptions = append(
+			descriptions,
+			item.Name+directionForBox(item.Box, false),
+		)
+	}
+	return MemoryObservation{
+		OwnerID:      ownerID,
+		CreatedAt:    capturedAt,
+		Summary:      "Observed " + strings.Join(descriptions, ", ") + ".",
+		ObjectLabels: labels,
+		Source:       "local:yolo",
+	}, true
+}
+
+func (s *VisionSession) configureMemory(enabled, semanticConsent bool) {
+	s.stateMu.Lock()
+	s.memoryEnabled = enabled
+	s.memorySemanticConsent = enabled && semanticConsent
+	s.stateMu.Unlock()
+}
+
+func (s *VisionSession) memoryPreferences() (bool, bool) {
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	return s.memoryEnabled, s.memorySemanticConsent
+}
+
+func (s *VisionSession) maybeRememberDetections(
+	result DetectionResult,
+	capturedAt time.Time,
+) {
+	enabled, semanticConsent := s.memoryPreferences()
+	if !enabled || activeMemoryStore == nil {
+		return
+	}
+	observation, meaningful := detectionMemoryObservation(s.userID, result, capturedAt)
+	if !meaningful {
+		return
+	}
+	s.rememberObservation(observation, semanticConsent)
+}
+
+func (s *VisionSession) maybeRememberOCR(text string, capturedAt time.Time) {
+	enabled, semanticConsent := s.memoryPreferences()
+	text = cleanAssistantText(text, 1800)
+	if !enabled || activeMemoryStore == nil || len([]rune(text)) < 3 {
+		return
+	}
+	snapshot := s.assistantSnapshot()
+	labels := make([]string, 0)
+	for _, item := range freshDetections(snapshot, time.Now().UTC()) {
+		labels = append(labels, strings.ToLower(item.Name))
+	}
+	s.rememberObservation(MemoryObservation{
+		OwnerID:       s.userID,
+		CreatedAt:     capturedAt,
+		Summary:       "Read visible text: " + text,
+		ObjectLabels:  labels,
+		ExtractedText: text,
+		Source:        "local:ocr",
+	}, semanticConsent)
+}
+
+func (s *VisionSession) rememberObservation(
+	observation MemoryObservation,
+	semanticConsent bool,
+) {
+	select {
+	case s.memorySlots <- struct{}{}:
+	default:
+		return
+	}
+	go func() {
+		defer func() { <-s.memorySlots }()
+		ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
+		defer cancel()
+		if semanticConsent && memoryEmbeddingsEnabled() {
+			embedding, err := requestMemoryEmbedding(ctx, observation.Summary, "document")
+			if err == nil {
+				observation.Embedding = embedding.Values
+				observation.EmbeddingModel = embedding.Model
+			} else if s.ctx.Err() == nil {
+				fmt.Println("Memory embedding unavailable; storing text metadata:", err)
+			}
+		}
+		saved, err := activeMemoryStore.Save(ctx, observation)
+		if err != nil {
+			if s.ctx.Err() == nil {
+				fmt.Println("Visual memory save failed:", err)
+			}
+			return
+		}
+		if saved {
+			fmt.Printf("Saved visual memory source=%s mode=%s\n", observation.Source, activeMemoryStore.Status())
+			_ = s.send(map[string]any{
+				"type":      "memory.observation_saved",
+				"version":   1,
+				"createdAt": observation.CreatedAt.UTC().Format(time.RFC3339Nano),
+				"summary":   observation.Summary,
+				"source":    observation.Source,
+				"storage":   activeMemoryStore.Status(),
+			})
+		}
+	}()
+}
+
+func memoryAnswer(language string, result MemorySearchResult) string {
+	arabic := strings.HasPrefix(language, "ar")
+	if len(result.Items) == 0 {
+		if arabic {
+			return "لم أجد ذكرى بصرية سابقة مرتبطة بهذا السؤال."
+		}
+		return "I found no relevant past visual memory for that question."
+	}
+	item := result.Items[0].Observation
+	when := item.CreatedAt.UTC().Format("2006-01-02 15:04 UTC")
+	if arabic {
+		return fmt.Sprintf(
+			"في %s، سُجلت الملاحظة التالية: %s هذه ملاحظة سابقة ولا تعني أن الشيء ما زال هناك.",
+			when,
+			item.Summary,
+		)
+	}
+	return fmt.Sprintf(
+		"At %s, I recorded: %s This is a past observation and does not mean it is still there.",
+		when,
+		item.Summary,
+	)
+}
+
+func (s *VisionSession) requestMemorySearch(
+	requestID, query, language string,
+	semanticConsent bool,
+) error {
+	if !validAssistantID(requestID) {
+		return errors.New("invalid request ID")
+	}
+	query = cleanAssistantText(query, 500)
+	if len([]rune(query)) < 2 {
+		return errors.New("memory query is required")
+	}
+	select {
+	case s.memoryRequestSlots <- struct{}{}:
+		go s.runMemorySearch(requestID, query, language, semanticConsent)
+		return nil
+	default:
+		return errors.New("a memory request is already pending")
+	}
+}
+
+func (s *VisionSession) runMemorySearch(
+	requestID, query, language string,
+	semanticConsent bool,
+) {
+	defer func() { <-s.memoryRequestSlots }()
+	if activeMemoryStore == nil {
+		_ = s.sendMemoryError(requestID, "Visual memory is unavailable.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
+	defer cancel()
+	var vector []float64
+	model := ""
+	_, sessionConsent := s.memoryPreferences()
+	if semanticConsent && sessionConsent && memoryEmbeddingsEnabled() {
+		embedding, err := requestMemoryEmbedding(ctx, query, "query")
+		if err == nil {
+			vector = embedding.Values
+			model = embedding.Model
+		} else if s.ctx.Err() == nil {
+			fmt.Println("Memory query embedding unavailable; using text search:", err)
+		}
+	}
+	result, err := activeMemoryStore.Search(ctx, s.userID, query, vector, model, 5)
+	if err != nil {
+		_ = s.sendMemoryError(requestID, "Visual memory search is unavailable.")
+		return
+	}
+	items := make([]map[string]any, 0, len(result.Items))
+	for _, match := range result.Items {
+		items = append(items, map[string]any{
+			"id":           match.Observation.ID,
+			"createdAt":    match.Observation.CreatedAt.Format(time.RFC3339Nano),
+			"summary":      match.Observation.Summary,
+			"objectLabels": match.Observation.ObjectLabels,
+			"source":       match.Observation.Source,
+			"score":        match.Score,
+		})
+	}
+	_ = s.send(map[string]any{
+		"type": "memory.search_result", "version": 1,
+		"requestId": requestID, "mode": result.Mode,
+		"answer": memoryAnswer(language, result), "items": items,
+	})
+}
+
+func (s *VisionSession) requestMemoryClear(requestID string) error {
+	if !validAssistantID(requestID) {
+		return errors.New("invalid request ID")
+	}
+	select {
+	case s.memoryRequestSlots <- struct{}{}:
+		go func() {
+			defer func() { <-s.memoryRequestSlots }()
+			if activeMemoryStore == nil {
+				_ = s.sendMemoryError(requestID, "Visual memory is unavailable.")
+				return
+			}
+			ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+			defer cancel()
+			deleted, err := activeMemoryStore.DeleteAll(ctx, s.userID)
+			if err != nil {
+				_ = s.sendMemoryError(requestID, "Could not clear visual memories.")
+				return
+			}
+			_ = s.send(map[string]any{
+				"type": "memory.clear_result", "version": 1,
+				"requestId": requestID, "deleted": deleted,
+			})
+		}()
+		return nil
+	default:
+		return errors.New("a memory request is already pending")
+	}
+}
+
+func (s *VisionSession) sendMemoryError(requestID, message string) error {
+	return s.send(map[string]any{
+		"type": "memory.error", "version": 1,
+		"requestId": requestID, "message": message,
+	})
+}

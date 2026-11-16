@@ -7,8 +7,11 @@
     <!-- Camera access for WebRTC live streaming -->
     <uses-permission android:name="android.permission.CAMERA" />
 
-<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Requested only when the user starts a spoken-question flow. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <!-- Network access for WebRTC -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -51,6 +54,13 @@
     </application>
 
     <queries>
+        <!-- Android 11+ package visibility for installed recognition/TTS engines. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />
             <data android:mimeType="text/plain" />

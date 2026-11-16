@@ -20,6 +20,8 @@ type contextKey string
 
 const userIDContextKey contextKey = "authenticated-user-id"
 
+var errAccessTokenExpired = errors.New("access token expired")
+
 type tokenClaims struct {
 	Subject   string          `json:"sub"`
 	ExpiresAt json.Number     `json:"exp"`
@@ -87,7 +89,7 @@ func verifyAccessToken(token string, now time.Time) (string, error) {
 
 	expiresAt, err := claims.ExpiresAt.Int64()
 	if err != nil || expiresAt <= now.Unix() {
-		return "", errors.New("token is expired")
+		return "", errAccessTokenExpired
 	}
 
 	if claims.NotBefore != "" {
@@ -151,18 +153,44 @@ func requireAuthentication(next http.Handler) http.Handler {
 		header := strings.TrimSpace(r.Header.Get("Authorization"))
 		const prefix = "Bearer "
 		if !strings.HasPrefix(header, prefix) {
-			writeJSONError(w, http.StatusUnauthorized, "authentication required")
+			writeAuthenticationError(
+				w,
+				"authentication_required",
+				"authentication required",
+			)
 			return
 		}
 
 		userID, err := verifyAccessToken(strings.TrimSpace(header[len(prefix):]), time.Now())
 		if err != nil {
-			writeJSONError(w, http.StatusUnauthorized, "invalid access token")
+			if errors.Is(err, errAccessTokenExpired) {
+				writeAuthenticationError(
+					w,
+					"token_expired",
+					"access token expired",
+				)
+				return
+			}
+			writeAuthenticationError(
+				w,
+				"invalid_token",
+				"invalid access token",
+			)
 			return
 		}
 
 		ctx := context.WithValue(r.Context(), userIDContextKey, userID)
 		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func writeAuthenticationError(w http.ResponseWriter, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	w.WriteHeader(http.StatusUnauthorized)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"error": message,
+		"code":  code,
 	})
 }
 

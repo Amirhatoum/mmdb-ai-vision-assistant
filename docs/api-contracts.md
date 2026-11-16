@@ -1,0 +1,81 @@
+# MMDB Vision API contracts
+
+This document describes the implemented version 1 application protocol. It is
+an integration contract, not a promise that every optional provider is enabled.
+All timestamps are RFC 3339 strings in UTC.
+
+## Mobile-to-backend signaling
+
+Flutter creates an authenticated WebRTC offer with `POST /offer`. The request
+uses `Authorization: Bearer <JWT>` and the backend binds the resulting session
+to the JWT subject. Android development credentials are delivered through the
+debug-only native bridge; they are not Dart defines or part of the APK.
+
+The WebRTC data channel label is `detections`. Messages are UTF-8 JSON, use
+`"version": 1`, and are capped at 8 KiB inbound and 12 KiB outbound. Unknown
+types or protocol versions are ignored.
+
+## Flutter-to-Go commands
+
+| Type | Required fields | Purpose |
+| --- | --- | --- |
+| `vision.read_text` | `requestId` | Run OCR against the next live frame. |
+| `assistant.ask` | `requestId`, `question`, `language`, `allowCloud`, `context` | Ask one grounded question about a fresh live frame. Context is limited to four prior turns. |
+| `memory.configure` | `requestId`, `memoryEnabled`, `semanticConsent` | Enable metadata capture and separately opt into cloud text embeddings for this session. |
+| `memory.search` | `requestId`, `query`, `language`, `semanticConsent` | Search only the authenticated user's retained observations. |
+| `memory.clear` | `requestId` | Delete all retained observations for the authenticated user. |
+
+Request IDs contain at most 64 ASCII letters, numbers, hyphens, or underscores.
+Only one OCR, assistant, or user memory operation of each kind may be pending in
+a session. `allowCloud` and `semanticConsent` are ignored unless the matching
+server feature flag and credential are also present.
+
+## Go-to-Flutter events
+
+| Type | Important fields | Meaning |
+| --- | --- | --- |
+| `vision.ready` | `message` | The data channel is open. |
+| `vision.detections` | `capturedAt`, `processedAt`, `objects` | Local YOLO observations. Boxes are normalized to the frame. |
+| `vision.scene_observation` | `capturedAt`, `doorState`, `pathState`, `dogContext`, evidence fields | Bounded structured scene evidence; uncertain states remain explicit. |
+| `vision.ocr_result` | `requestId`, `text`, `enhanced` | OCR result for the requested live frame. |
+| `vision.ocr_error` | `requestId`, `message` | OCR was rejected or unavailable. |
+| `assistant.answer` | `requestId`, `answer`, `source`, `capturedAt`, `usedCloud`, `notice` | One grounded answer. `source` identifies local or provider evidence. |
+| `assistant.error` | `requestId`, `message` | The question was invalid, busy, or lacked a frame fresh enough to answer. |
+| `memory.configured` | `requestId`, `enabled`, `semanticConsent`, `semanticServerEnabled`, `storage` | Correlated acknowledgment of the effective preferences, server feature flag, and storage mode. |
+| `memory.observation_saved` | `createdAt`, `summary`, `source`, `storage` | Confirms that metadata for a meaningful observation was durably saved. It contains no image. |
+| `memory.search_result` | `requestId`, `mode`, `answer`, `items` | Historical results. `mode` is `text` unless compatible real vectors were used. |
+| `memory.clear_result` | `requestId`, `deleted` | Number of this user's observations deleted. |
+| `memory.error` | `requestId`, `message` | Memory request failed or was rejected. |
+
+The app treats memory answers as historical observations and does not imply an
+object is still present. Memory records contain summaries, labels, optional OCR
+text, timestamps, hashes, and optional embeddings; this path does not persist
+camera images.
+
+## Private Python AI service
+
+All inference routes require `Authorization: Bearer <AI_SERVICE_TOKEN>`. They
+are intended for the Go backend, not direct mobile access.
+
+| Route | Input and bounds | Output |
+| --- | --- | --- |
+| `GET /health` | No body | Component readiness for detection, OCR, questions, and embeddings. |
+| `POST /detect` | JPEG upload, maximum 5 MiB | Up to 100 normalized local detections. |
+| `POST /vision/ocr` | Raw JPEG, PNG, or WebP body, maximum 6 MiB | Bounded recognized text and preprocessing metadata. |
+| `POST /vision/scene` | Raw JPEG body, maximum 5 MiB | Structured scene observation when the optional scene provider is enabled. |
+| `POST /vision/question` | JPEG up to 5 MiB plus JSON `metadata` up to 8 KiB | One bounded provider answer for one transient frame. |
+| `POST /embeddings/text` | JSON up to 8 KiB with `text` and `purpose` (`document` or `query`) | Normalized 768-dimensional multilingual vector and model name. |
+
+Question and embedding endpoints remain unavailable until their explicit
+feature flags are enabled and a provider credential is injected into the
+Python process. Failure falls back to local evidence or text memory search in
+the Go layer; it never silently labels fallback output as provider-backed or
+semantic.
+
+## Retention and isolation
+
+Local development memory uses a stable per-development-user UUID and a private
+file below the user's local application-data directory. Database mode sets the
+authenticated user ID transaction-locally and relies on PostgreSQL row-level
+security. Both stores apply owner filtering, duplicate suppression, expiry, and
+per-user clearing. The default retention period is 30 days.

@@ -24,18 +24,60 @@ type VisionSession struct {
 	mu      sync.Mutex
 	channel *webrtc.DataChannel
 
-	ocrRequests chan string
-	ocrSlots    chan struct{}
+	ocrRequests           chan string
+	ocrSlots              chan struct{}
+	assistantSlots        chan struct{}
+	memorySlots           chan struct{}
+	memoryRequestSlots    chan struct{}
+	userID                string
+	memoryEnabled         bool
+	memorySemanticConsent bool
+
+	stateMu           sync.RWMutex
+	latestFrame       RawFrame
+	latestFrameAt     time.Time
+	latestDetections  DetectionResult
+	latestDetectionAt time.Time
+	latestScene       *SceneObservation
+	latestSceneAt     time.Time
+	latestOCRText     string
+	latestOCRAt       time.Time
 }
 
-func newVisionSession() *VisionSession {
+func newVisionSession(userID string) *VisionSession {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	return &VisionSession{
-		ctx:         ctx,
-		cancel:      cancel,
-		ocrRequests: make(chan string, 1),
-		ocrSlots:    make(chan struct{}, 1),
+		ctx:                ctx,
+		cancel:             cancel,
+		ocrRequests:        make(chan string, 1),
+		ocrSlots:           make(chan struct{}, 1),
+		assistantSlots:     make(chan struct{}, 1),
+		memorySlots:        make(chan struct{}, 1),
+		memoryRequestSlots: make(chan struct{}, 1),
+		userID:             userID,
+	}
+}
+
+func (s *VisionSession) updateLatestFrame(frame RawFrame, capturedAt time.Time) {
+	s.stateMu.Lock()
+	s.latestFrame = frame
+	s.latestFrameAt = capturedAt
+	s.stateMu.Unlock()
+}
+
+func (s *VisionSession) assistantSnapshot() assistantSnapshot {
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
+	return assistantSnapshot{
+		frame:        s.latestFrame,
+		frameAt:      s.latestFrameAt,
+		detections:   s.latestDetections,
+		detectionsAt: s.latestDetectionAt,
+		scene:        s.latestScene,
+		sceneAt:      s.latestSceneAt,
+		ocrText:      s.latestOCRText,
+		ocrAt:        s.latestOCRAt,
 	}
 }
 
@@ -72,6 +114,11 @@ func (s *VisionSession) publishDetections(
 	result DetectionResult,
 	capturedAt, processedAt time.Time,
 ) {
+	s.stateMu.Lock()
+	s.latestDetections = result
+	s.latestDetectionAt = capturedAt
+	s.stateMu.Unlock()
+	s.maybeRememberDetections(result, capturedAt)
 	objects := result.Objects
 	if objects == nil {
 		objects = []Detection{}
@@ -96,6 +143,34 @@ func (s *VisionSession) publishDetections(
 			"Sent %d detections to Flutter\n",
 			len(objects),
 		)
+	}
+}
+
+func (s *VisionSession) publishSceneObservation(
+	result SceneObservation,
+	capturedAt, processedAt time.Time,
+) {
+	copyResult := result
+	s.stateMu.Lock()
+	s.latestScene = &copyResult
+	s.latestSceneAt = capturedAt
+	s.stateMu.Unlock()
+	err := s.send(struct {
+		Type        string `json:"type"`
+		Version     int    `json:"version"`
+		CapturedAt  string `json:"capturedAt"`
+		ProcessedAt string `json:"processedAt"`
+		SceneObservation
+	}{
+		Type:             "vision.scene_observation",
+		Version:          1,
+		CapturedAt:       capturedAt.Format(time.RFC3339Nano),
+		ProcessedAt:      processedAt.Format(time.RFC3339Nano),
+		SceneObservation: result,
+	})
+
+	if err == nil {
+		fmt.Println("Sent structured scene observation to Flutter")
 	}
 }
 
@@ -127,6 +202,18 @@ func (s *VisionSession) requestOCR(id string) error {
 	}
 }
 
+func (s *VisionSession) ocrInProgress() bool {
+	return len(s.ocrSlots) > 0
+}
+
+func ocrFailureMessage(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "Text recognition timed out. Please try again."
+	}
+
+	return "Text recognition unavailable. Please try again."
+}
+
 func (s *VisionSession) maybeRunOCR(frame RawFrame) {
 	if s.ctx.Err() != nil {
 		return
@@ -151,6 +238,7 @@ func (s *VisionSession) maybeRunOCR(frame RawFrame) {
 			)
 			defer cancel()
 
+			startedAt := time.Now()
 			fmt.Println("OCR analyzing live camera frame")
 
 			result, err := recognizeFrameText(ctx, frame)
@@ -166,10 +254,16 @@ func (s *VisionSession) maybeRunOCR(frame RawFrame) {
 					"type":      "vision.ocr_error",
 					"version":   1,
 					"requestId": id,
-					"message":   "Text recognition unavailable. Please try again.",
+					"message":   ocrFailureMessage(err),
 				})
 				return
 			}
+
+			s.stateMu.Lock()
+			s.latestOCRText = result.Text
+			s.latestOCRAt = time.Now().UTC()
+			s.stateMu.Unlock()
+			s.maybeRememberOCR(result.Text, time.Now().UTC())
 
 			err = s.send(map[string]any{
 				"type":         "vision.ocr_result",
@@ -191,8 +285,10 @@ func (s *VisionSession) maybeRunOCR(frame RawFrame) {
 			}
 
 			fmt.Printf(
-				"OCR finished: %d characters\n",
+				"OCR finished: %d characters, AI processing=%dms, total=%s\n",
 				len([]rune(result.Text)),
+				result.ProcessingMs,
+				time.Since(startedAt).Round(time.Millisecond),
 			)
 		}()
 
@@ -261,7 +357,13 @@ func webrtcOfferHandler(
 		return
 	}
 
-	session := newVisionSession()
+	userID, _ := r.Context().Value(userIDContextKey).(string)
+	if !validUUID(userID) {
+		_ = pc.Close()
+		http.Error(w, "Authenticated user is unavailable", http.StatusUnauthorized)
+		return
+	}
+	session := newVisionSession(userID)
 
 	peersMu.Lock()
 	if len(peers) >= maxPeerConnections {
@@ -332,14 +434,21 @@ func webrtcOfferHandler(
 		dc.OnMessage(
 			func(msg webrtc.DataChannelMessage) {
 				if !msg.IsString ||
-					len(msg.Data) > 1024 {
+					len(msg.Data) > 8192 {
 					return
 				}
 
 				var command struct {
-					Type      string `json:"type"`
-					Version   int    `json:"version"`
-					RequestID string `json:"requestId"`
+					Type            string                 `json:"type"`
+					Version         int                    `json:"version"`
+					RequestID       string                 `json:"requestId"`
+					Question        string                 `json:"question"`
+					Language        string                 `json:"language"`
+					AllowCloud      bool                   `json:"allowCloud"`
+					Context         []AssistantContextTurn `json:"context"`
+					MemoryEnabled   bool                   `json:"memoryEnabled"`
+					SemanticConsent bool                   `json:"semanticConsent"`
+					Query           string                 `json:"query"`
 				}
 
 				if err := json.Unmarshal(
@@ -349,20 +458,61 @@ func webrtcOfferHandler(
 					return
 				}
 
-				if command.Type != "vision.read_text" ||
-					command.Version != 1 {
+				if command.Version != 1 {
 					return
 				}
 
-				if err := session.requestOCR(
-					command.RequestID,
-				); err != nil {
-					_ = session.send(map[string]any{
-						"type":      "vision.ocr_error",
-						"version":   1,
-						"requestId": command.RequestID,
-						"message":   "Another text request is pending or the request is invalid.",
+				switch command.Type {
+				case "vision.read_text":
+					if err := session.requestOCR(command.RequestID); err != nil {
+						_ = session.send(map[string]any{
+							"type": "vision.ocr_error", "version": 1,
+							"requestId": command.RequestID,
+							"message":   "Another text request is pending or the request is invalid.",
+						})
+					}
+				case "assistant.ask":
+					err := session.requestAssistant(AssistantQuery{
+						RequestID:  command.RequestID,
+						Question:   command.Question,
+						Language:   command.Language,
+						AllowCloud: command.AllowCloud,
+						Context:    command.Context,
 					})
+					if err != nil {
+						_ = session.send(map[string]any{
+							"type":      "assistant.error",
+							"version":   1,
+							"requestId": command.RequestID,
+							"message":   "Another question is pending or the request is invalid.",
+						})
+					}
+				case "memory.configure":
+					if !validAssistantID(command.RequestID) {
+						_ = session.sendMemoryError(command.RequestID, "The memory configuration request is invalid.")
+						break
+					}
+					session.configureMemory(command.MemoryEnabled, command.SemanticConsent)
+					_ = session.send(map[string]any{
+						"type":                  "memory.configured",
+						"version":               1,
+						"requestId":             command.RequestID,
+						"enabled":               command.MemoryEnabled,
+						"semanticConsent":       command.MemoryEnabled && command.SemanticConsent,
+						"semanticServerEnabled": memoryEmbeddingsEnabled(),
+						"storage":               memoryStoreStatus(),
+					})
+				case "memory.search":
+					if err := session.requestMemorySearch(
+						command.RequestID, command.Query, command.Language,
+						command.SemanticConsent,
+					); err != nil {
+						_ = session.sendMemoryError(command.RequestID, "Another memory request is pending or the request is invalid.")
+					}
+				case "memory.clear":
+					if err := session.requestMemoryClear(command.RequestID); err != nil {
+						_ = session.sendMemoryError(command.RequestID, "Another memory request is pending or the request is invalid.")
+					}
 				}
 			},
 		)
@@ -382,6 +532,10 @@ func webrtcOfferHandler(
 		track *webrtc.TrackRemote,
 		receiver *webrtc.RTPReceiver,
 	) {
+		if track.Kind() != webrtc.RTPCodecTypeVideo {
+			fmt.Println("Ignoring non-video WebRTC track:", track.Kind().String())
+			return
+		}
 		fmt.Println("Video track received!")
 		fmt.Println("Track ID:", track.ID())
 		fmt.Println(

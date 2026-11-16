@@ -5,11 +5,21 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:http/http.dart' as http;
 
+import 'auth_service.dart';
+import 'development_config_service.dart';
+
 class VisionDetection {
   final String name;
   final double confidence;
+  final String source;
+  final NormalizedBox? box;
 
-  const VisionDetection({required this.name, required this.confidence});
+  const VisionDetection({
+    required this.name,
+    required this.confidence,
+    this.source = 'unknown',
+    this.box,
+  });
 
   factory VisionDetection.fromJson(Map<String, dynamic> json) {
     final name = json['name'];
@@ -25,8 +35,58 @@ class VisionDetection {
       throw const FormatException('Invalid confidence');
     }
 
-    return VisionDetection(name: name, confidence: value);
+    final rawBox = json['box'];
+    return VisionDetection(
+      name: name,
+      confidence: value,
+      source: json['source'] is String ? json['source'] as String : 'unknown',
+      box: rawBox is Map<String, dynamic>
+          ? NormalizedBox.fromJson(rawBox)
+          : null,
+    );
   }
+}
+
+class NormalizedBox {
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+
+  const NormalizedBox({
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+  });
+
+  factory NormalizedBox.fromJson(Map<String, dynamic> json) {
+    double coordinate(String name) {
+      final value = json[name];
+      if (value is! num || !value.toDouble().isFinite) {
+        throw const FormatException('Invalid bounding box');
+      }
+      return value.toDouble();
+    }
+
+    final box = NormalizedBox(
+      left: coordinate('left'),
+      top: coordinate('top'),
+      right: coordinate('right'),
+      bottom: coordinate('bottom'),
+    );
+    if (box.left < 0 ||
+        box.top < 0 ||
+        box.right > 1 ||
+        box.bottom > 1 ||
+        box.left >= box.right ||
+        box.top >= box.bottom) {
+      throw const FormatException('Invalid bounding box geometry');
+    }
+    return box;
+  }
+
+  double get centerX => (left + right) / 2;
 }
 
 class VisionResult {
@@ -96,13 +156,328 @@ class VisionOCRResult {
   }
 }
 
+class SceneObservation {
+  static const doorStates = {
+    'open',
+    'closed',
+    'partially_open',
+    'unclear',
+    'no_door',
+  };
+  static const pathStates = {'blocked', 'not_blocked', 'unclear'};
+  static const dogContexts = {'real_dog', 'depiction', 'unclear', 'no_dog'};
+
+  final DateTime capturedAt;
+  final DateTime processedAt;
+  final String doorState;
+  final String doorEvidence;
+  final String pathState;
+  final String pathEvidence;
+  final String dogContext;
+  final String roadClosureSignText;
+  final String source;
+
+  const SceneObservation({
+    required this.capturedAt,
+    required this.processedAt,
+    required this.doorState,
+    required this.doorEvidence,
+    required this.pathState,
+    required this.pathEvidence,
+    required this.dogContext,
+    required this.roadClosureSignText,
+    required this.source,
+  });
+
+  factory SceneObservation.fromJson(Map<String, dynamic> json) {
+    String text(String name, int maximum) {
+      final value = json[name];
+      if (value is! String || value.length > maximum) {
+        throw const FormatException('Invalid scene observation');
+      }
+      return value;
+    }
+
+    final doorState = text('doorState', 32);
+    final pathState = text('pathState', 32);
+    final dogContext = text('dogContext', 32);
+    if (!doorStates.contains(doorState) ||
+        !pathStates.contains(pathState) ||
+        !dogContexts.contains(dogContext)) {
+      throw const FormatException('Unsupported scene state');
+    }
+
+    return SceneObservation(
+      capturedAt: DateTime.parse(json['capturedAt'] as String).toUtc(),
+      processedAt: DateTime.parse(json['processedAt'] as String).toUtc(),
+      doorState: doorState,
+      doorEvidence: text('doorEvidence', 240),
+      pathState: pathState,
+      pathEvidence: text('pathEvidence', 240),
+      dogContext: dogContext,
+      roadClosureSignText: text('roadClosureSignText', 120),
+      source: text('source', 120),
+    );
+  }
+}
+
+class AssistantContextTurn {
+  final String question;
+  final String answer;
+
+  const AssistantContextTurn({required this.question, required this.answer});
+
+  Map<String, String> toJson() => {'question': question, 'answer': answer};
+}
+
+class AssistantAnswer {
+  final String requestId;
+  final String answer;
+  final String source;
+  final DateTime capturedAt;
+  final bool usedCloud;
+  final String notice;
+
+  const AssistantAnswer({
+    required this.requestId,
+    required this.answer,
+    required this.source,
+    required this.capturedAt,
+    required this.usedCloud,
+    required this.notice,
+  });
+
+  factory AssistantAnswer.fromJson(Map<String, dynamic> json) {
+    final requestId = json['requestId'];
+    final answer = json['answer'];
+    final source = json['source'];
+    final notice = json['notice'];
+    if (requestId is! String ||
+        answer is! String ||
+        answer.isEmpty ||
+        answer.length > 5000 ||
+        source is! String ||
+        source.isEmpty ||
+        source.length > 120 ||
+        notice is! String ||
+        notice.length > 500) {
+      throw const FormatException('Invalid assistant answer');
+    }
+    return AssistantAnswer(
+      requestId: requestId,
+      answer: answer,
+      source: source,
+      capturedAt: DateTime.parse(json['capturedAt'] as String).toUtc(),
+      usedCloud: json['usedCloud'] == true,
+      notice: notice,
+    );
+  }
+}
+
+class VisualMemoryItem {
+  final String id;
+  final DateTime createdAt;
+  final String summary;
+  final List<String> objectLabels;
+  final String source;
+  final double score;
+
+  const VisualMemoryItem({
+    required this.id,
+    required this.createdAt,
+    required this.summary,
+    required this.objectLabels,
+    required this.source,
+    required this.score,
+  });
+
+  factory VisualMemoryItem.fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final summary = json['summary'];
+    final labels = json['objectLabels'];
+    final source = json['source'];
+    final score = json['score'];
+    if (id is! String ||
+        summary is! String ||
+        summary.isEmpty ||
+        summary.length > 1200 ||
+        labels is! List ||
+        labels.length > 50 ||
+        source is! String ||
+        score is! num ||
+        !score.toDouble().isFinite) {
+      throw const FormatException('Invalid visual memory result');
+    }
+    return VisualMemoryItem(
+      id: id,
+      createdAt: DateTime.parse(json['createdAt'] as String).toUtc(),
+      summary: summary,
+      objectLabels: labels
+          .map((item) {
+            if (item is! String || item.length > 100) {
+              throw const FormatException('Invalid visual memory label');
+            }
+            return item;
+          })
+          .toList(growable: false),
+      source: source,
+      score: score.toDouble(),
+    );
+  }
+}
+
+class VisualMemorySearchResult {
+  final String requestId;
+  final String mode;
+  final String answer;
+  final List<VisualMemoryItem> items;
+
+  const VisualMemorySearchResult({
+    required this.requestId,
+    required this.mode,
+    required this.answer,
+    required this.items,
+  });
+
+  factory VisualMemorySearchResult.fromJson(Map<String, dynamic> json) {
+    final requestId = json['requestId'];
+    final mode = json['mode'];
+    final answer = json['answer'];
+    final items = json['items'];
+    if (requestId is! String ||
+        !const {'text', 'semantic'}.contains(mode) ||
+        answer is! String ||
+        answer.isEmpty ||
+        answer.length > 3000 ||
+        items is! List ||
+        items.length > 20) {
+      throw const FormatException('Invalid visual memory search response');
+    }
+    return VisualMemorySearchResult(
+      requestId: requestId,
+      mode: mode as String,
+      answer: answer,
+      items: items
+          .map((item) {
+            if (item is! Map<String, dynamic>) {
+              throw const FormatException('Invalid visual memory item');
+            }
+            return VisualMemoryItem.fromJson(item);
+          })
+          .toList(growable: false),
+    );
+  }
+}
+
+class VisualMemoryConfiguration {
+  final String requestId;
+  final bool enabled;
+  final bool semanticConsent;
+  final bool semanticServerEnabled;
+  final String storage;
+
+  const VisualMemoryConfiguration({
+    required this.requestId,
+    required this.enabled,
+    required this.semanticConsent,
+    required this.semanticServerEnabled,
+    required this.storage,
+  });
+
+  factory VisualMemoryConfiguration.fromJson(Map<String, dynamic> json) {
+    final requestId = json['requestId'];
+    final enabled = json['enabled'];
+    final semanticConsent = json['semanticConsent'];
+    final semanticServerEnabled = json['semanticServerEnabled'];
+    final storage = json['storage'];
+    if (requestId is! String ||
+        requestId.isEmpty ||
+        requestId.length > 64 ||
+        enabled is! bool ||
+        semanticConsent is! bool ||
+        semanticServerEnabled is! bool ||
+        storage is! String ||
+        storage.isEmpty ||
+        storage.length > 100) {
+      throw const FormatException('Invalid visual memory configuration');
+    }
+    return VisualMemoryConfiguration(
+      requestId: requestId,
+      enabled: enabled,
+      semanticConsent: semanticConsent,
+      semanticServerEnabled: semanticServerEnabled,
+      storage: storage,
+    );
+  }
+}
+
+class VisualMemoryObservationSaved {
+  final DateTime createdAt;
+  final String summary;
+  final String source;
+  final String storage;
+
+  const VisualMemoryObservationSaved({
+    required this.createdAt,
+    required this.summary,
+    required this.source,
+    required this.storage,
+  });
+
+  factory VisualMemoryObservationSaved.fromJson(Map<String, dynamic> json) {
+    final summary = json['summary'];
+    final source = json['source'];
+    final storage = json['storage'];
+    if (summary is! String ||
+        summary.isEmpty ||
+        summary.length > 1200 ||
+        source is! String ||
+        source.isEmpty ||
+        source.length > 120 ||
+        storage is! String ||
+        storage.isEmpty ||
+        storage.length > 100) {
+      throw const FormatException('Invalid saved visual memory');
+    }
+    return VisualMemoryObservationSaved(
+      createdAt: DateTime.parse(json['createdAt'] as String).toUtc(),
+      summary: summary,
+      source: source,
+      storage: storage,
+    );
+  }
+}
+
 class WebRTCService {
-  static const String signalingUrl = String.fromEnvironment(
+  final AuthService _authService;
+  final DevelopmentConfigService _developmentConfigService;
+
+  WebRTCService({
+    AuthService? authService,
+    DevelopmentConfigService? developmentConfigService,
+  }) : _authService = authService ?? AuthService(),
+       _developmentConfigService =
+           developmentConfigService ?? DevelopmentConfigService.instance;
+
+  static const String _configuredSignalingUrl = String.fromEnvironment(
     'MMDB_SIGNALING_URL',
-    defaultValue: 'http://10.0.2.2:8080/webrtc/offer',
   );
 
-  static const String accessToken = String.fromEnvironment('MMDB_ACCESS_TOKEN');
+  static String get signalingUrl {
+    if (_configuredSignalingUrl.trim().isNotEmpty) {
+      return _configuredSignalingUrl;
+    }
+    return '';
+  }
+
+  Future<String> _resolveSignalingUrl() async {
+    if (signalingUrl.isNotEmpty) return signalingUrl;
+    if (kDebugMode && defaultTargetPlatform == TargetPlatform.android) {
+      final development = await _developmentConfigService.load();
+      return development.signalingUrl;
+    }
+    return '';
+  }
 
   static const String iceUrls = String.fromEnvironment('MMDB_ICE_URLS');
 
@@ -122,8 +497,22 @@ class WebRTCService {
   RTCDataChannel? _detectionChannel;
 
   int _ocrSequence = 0;
+  int _assistantSequence = 0;
+  final Map<String, Completer<AssistantAnswer>> _assistantRequests = {};
+  final Map<String, Completer<VisualMemorySearchResult>> _memorySearchRequests =
+      {};
+  final Map<String, Completer<int>> _memoryClearRequests = {};
+  final Map<String, Completer<VisualMemoryConfiguration>>
+  _memoryConfigurationRequests = {};
+  int _memorySequence = 0;
+  bool _memoryEnabled = true;
+  bool _memorySemanticConsent = false;
+  Completer<void>? _dataChannelReady;
+  VisualMemoryConfiguration? _lastMemoryConfiguration;
 
   MediaStream? get localStream => _localStream;
+  VisualMemoryConfiguration? get lastMemoryConfiguration =>
+      _lastMemoryConfiguration;
 
   bool get canReadText =>
       _detectionChannel?.state == RTCDataChannelState.RTCDataChannelOpen;
@@ -131,15 +520,26 @@ class WebRTCService {
   Future<void> connect({
     required void Function(RTCPeerConnectionState) onStateChanged,
     required void Function(VisionResult) onDetections,
+    required void Function(SceneObservation) onSceneObservation,
     required void Function(VisionOCRResult) onOCRResult,
     required void Function(String requestId, String message) onOCRError,
+    required void Function(VisualMemoryObservationSaved)
+    onMemoryObservationSaved,
   }) async {
     await dispose();
-
-    debugPrint('WebRTC: Connecting to $signalingUrl');
+    _dataChannelReady = Completer<void>();
 
     try {
-      final uri = Uri.parse(signalingUrl);
+      final endpoint = await _resolveSignalingUrl();
+      if (endpoint.isEmpty) {
+        throw StateError(
+          'MMDB_SIGNALING_URL is required on iOS and other non-Android platforms',
+        );
+      }
+
+      debugPrint('WebRTC: Connecting to $endpoint');
+
+      final uri = Uri.parse(endpoint);
 
       if (uri.scheme != 'http' && uri.scheme != 'https') {
         throw StateError('Invalid signaling URL');
@@ -149,9 +549,8 @@ class WebRTCService {
         throw StateError('Release builds require HTTPS signaling');
       }
 
-      if (accessToken.trim().isEmpty) {
-        throw StateError('MMDB_ACCESS_TOKEN is required');
-      }
+      // Validate before requesting camera access or creating a peer connection.
+      final authorization = await _authService.authorizationHeaderAsync();
 
       final configuredIceUrls = iceUrls
           .split(',')
@@ -190,6 +589,10 @@ class WebRTCService {
 
       channel.onDataChannelState = (state) {
         debugPrint('WebRTC: Data channel = $state');
+        if (state == RTCDataChannelState.RTCDataChannelOpen) {
+          final ready = _dataChannelReady;
+          if (ready != null && !ready.isCompleted) ready.complete();
+        }
       };
 
       channel.onMessage = (message) {
@@ -213,6 +616,10 @@ class WebRTCService {
               onDetections(VisionResult.fromJson(decoded));
               break;
 
+            case 'vision.scene_observation':
+              onSceneObservation(SceneObservation.fromJson(decoded));
+              break;
+
             case 'vision.ocr_result':
               onOCRResult(VisionOCRResult.fromJson(decoded));
               break;
@@ -225,6 +632,58 @@ class WebRTCService {
                 onOCRError(id, text);
               }
               break;
+
+            case 'assistant.answer':
+              final answer = AssistantAnswer.fromJson(decoded);
+              _assistantRequests.remove(answer.requestId)?.complete(answer);
+              break;
+
+            case 'assistant.error':
+              final id = decoded['requestId'];
+              final text = decoded['message'];
+              if (id is String && text is String && text.length <= 500) {
+                _assistantRequests.remove(id)?.completeError(StateError(text));
+              }
+              break;
+
+            case 'memory.configured':
+              final configuration = VisualMemoryConfiguration.fromJson(decoded);
+              _lastMemoryConfiguration = configuration;
+              _memoryConfigurationRequests
+                  .remove(configuration.requestId)
+                  ?.complete(configuration);
+              debugPrint('WebRTC: Memory storage = ${configuration.storage}');
+              break;
+
+            case 'memory.observation_saved':
+              onMemoryObservationSaved(
+                VisualMemoryObservationSaved.fromJson(decoded),
+              );
+              break;
+
+            case 'memory.search_result':
+              final result = VisualMemorySearchResult.fromJson(decoded);
+              _memorySearchRequests.remove(result.requestId)?.complete(result);
+              break;
+
+            case 'memory.clear_result':
+              final id = decoded['requestId'];
+              final deleted = decoded['deleted'];
+              if (id is String && deleted is num && deleted >= 0) {
+                _memoryClearRequests.remove(id)?.complete(deleted.toInt());
+              }
+              break;
+
+            case 'memory.error':
+              final id = decoded['requestId'];
+              final text = decoded['message'];
+              if (id is String && text is String && text.length <= 500) {
+                final error = StateError(text);
+                _memorySearchRequests.remove(id)?.completeError(error);
+                _memoryClearRequests.remove(id)?.completeError(error);
+                _memoryConfigurationRequests.remove(id)?.completeError(error);
+              }
+              break;
           }
         } catch (error) {
           debugPrint('WebRTC: Invalid message: $error');
@@ -235,14 +694,19 @@ class WebRTCService {
         'audio': false,
         'video': {
           'facingMode': 'environment',
-          'width': {'ideal': 640},
-          'height': {'ideal': 480},
+          // Prefer enough source detail for printed text while allowing the
+          // device to fall back. Go still samples decoded video at 2 fps and
+          // keeps only one pending inference frame.
+          'width': {'ideal': 1280},
+          'height': {'ideal': 720},
+          'frameRate': {'ideal': 15, 'max': 20},
         },
       });
 
       _localStream = stream;
 
       for (final track in stream.getVideoTracks()) {
+        debugPrint('WebRTC: Camera settings = ${track.getSettings()}');
         await pc.addTrack(track, stream);
       }
 
@@ -264,7 +728,13 @@ class WebRTCService {
 
       debugPrint('WebRTC: Creating VP8 SDP offer');
 
-      final offer = await pc.createOffer();
+      // Speech recognition is a separate, push-to-talk platform service. Do
+      // not create an unused receive-only WebRTC audio m-line or take audio
+      // focus away from STT/TTS.
+      final offer = await pc.createOffer({
+        'offerToReceiveAudio': false,
+        'offerToReceiveVideo': false,
+      });
       await pc.setLocalDescription(offer);
 
       if (pc.iceGatheringState !=
@@ -281,6 +751,13 @@ class WebRTCService {
       if (!local.sdp!.toUpperCase().contains('VP8/90000')) {
         throw StateError('VP8 is missing from the local SDP offer');
       }
+      if (!local.sdp!.contains('m=video ')) {
+        throw StateError('Video is missing from the local SDP offer');
+      }
+      debugPrint(
+        'WebRTC: Offer media video=true '
+        'audio=${local.sdp!.contains('m=audio ')}',
+      );
 
       debugPrint('WebRTC: Sending VP8 offer to Go');
 
@@ -289,13 +766,17 @@ class WebRTCService {
             uri,
             headers: {
               'Content-Type': 'application/json',
-              'Authorization': 'Bearer $accessToken',
+              'Authorization': authorization,
             },
             body: jsonEncode(local.toMap()),
           )
           .timeout(const Duration(seconds: 20));
 
       debugPrint('WebRTC: Signaling HTTP ${response.statusCode}');
+
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        throw AuthService.responseError(response.body);
+      }
 
       if (response.statusCode != 200) {
         throw StateError(
@@ -320,6 +801,15 @@ class WebRTCService {
       await pc.setRemoteDescription(RTCSessionDescription(sdp, type));
 
       debugPrint('WebRTC: Remote SDP answer applied');
+      final ready = _dataChannelReady;
+      if (ready == null) {
+        throw StateError('Vision data channel initialization failed');
+      }
+      await ready.future.timeout(const Duration(seconds: 15));
+      await configureMemory(
+        enabled: _memoryEnabled,
+        semanticConsent: _memorySemanticConsent,
+      );
     } catch (error) {
       debugPrint('WebRTC: Connection failed: $error');
       await dispose();
@@ -373,6 +863,150 @@ class WebRTCService {
     return id;
   }
 
+  Future<AssistantAnswer> askAssistant({
+    required String question,
+    required String language,
+    required bool allowCloud,
+    List<AssistantContextTurn> context = const [],
+  }) async {
+    final channel = _detectionChannel;
+    final cleanQuestion = question.trim();
+    if (channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw StateError('Vision data channel is not connected');
+    }
+    if (cleanQuestion.length < 2 || cleanQuestion.length > 500) {
+      throw StateError('Question must contain between 2 and 500 characters');
+    }
+    if (_assistantRequests.isNotEmpty) {
+      throw StateError('Another assistant question is already pending');
+    }
+
+    final id = 'assistant-${++_assistantSequence}';
+    final completer = Completer<AssistantAnswer>();
+    _assistantRequests[id] = completer;
+    try {
+      await channel.send(
+        RTCDataChannelMessage(
+          jsonEncode({
+            'type': 'assistant.ask',
+            'version': 1,
+            'requestId': id,
+            'question': cleanQuestion,
+            'language': language.startsWith('ar') ? 'ar' : 'en',
+            'allowCloud': allowCloud,
+            'context': context
+                .take(4)
+                .map((turn) => turn.toJson())
+                .toList(growable: false),
+          }),
+        ),
+      );
+      return await completer.future.timeout(const Duration(seconds: 30));
+    } finally {
+      _assistantRequests.remove(id);
+    }
+  }
+
+  Future<VisualMemoryConfiguration> configureMemory({
+    required bool enabled,
+    required bool semanticConsent,
+  }) async {
+    _memoryEnabled = enabled;
+    _memorySemanticConsent = enabled && semanticConsent;
+    final channel = _detectionChannel;
+    if (channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw StateError('Vision data channel is not connected');
+    }
+    if (_memoryConfigurationRequests.isNotEmpty) {
+      throw StateError('Another memory configuration is already pending');
+    }
+    final id = 'memory-config-${++_memorySequence}';
+    final completer = Completer<VisualMemoryConfiguration>();
+    _memoryConfigurationRequests[id] = completer;
+    try {
+      await channel.send(
+        RTCDataChannelMessage(
+          jsonEncode({
+            'type': 'memory.configure',
+            'version': 1,
+            'requestId': id,
+            'memoryEnabled': _memoryEnabled,
+            'semanticConsent': _memorySemanticConsent,
+          }),
+        ),
+      );
+      return await completer.future.timeout(const Duration(seconds: 10));
+    } finally {
+      _memoryConfigurationRequests.remove(id);
+    }
+  }
+
+  Future<VisualMemorySearchResult> searchMemory({
+    required String query,
+    required String language,
+  }) async {
+    final channel = _detectionChannel;
+    final cleanQuery = query.trim();
+    if (channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw StateError('Vision data channel is not connected');
+    }
+    if (cleanQuery.length < 2 || cleanQuery.length > 500) {
+      throw StateError(
+        'Memory query must contain between 2 and 500 characters',
+      );
+    }
+    if (_memorySearchRequests.isNotEmpty || _memoryClearRequests.isNotEmpty) {
+      throw StateError('Another memory request is already pending');
+    }
+    final id = 'memory-${++_memorySequence}';
+    final completer = Completer<VisualMemorySearchResult>();
+    _memorySearchRequests[id] = completer;
+    try {
+      await channel.send(
+        RTCDataChannelMessage(
+          jsonEncode({
+            'type': 'memory.search',
+            'version': 1,
+            'requestId': id,
+            'query': cleanQuery,
+            'language': language.startsWith('ar') ? 'ar' : 'en',
+            'semanticConsent': _memorySemanticConsent,
+          }),
+        ),
+      );
+      return await completer.future.timeout(const Duration(seconds: 25));
+    } finally {
+      _memorySearchRequests.remove(id);
+    }
+  }
+
+  Future<int> clearMemories() async {
+    final channel = _detectionChannel;
+    if (channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw StateError('Vision data channel is not connected');
+    }
+    if (_memorySearchRequests.isNotEmpty || _memoryClearRequests.isNotEmpty) {
+      throw StateError('Another memory request is already pending');
+    }
+    final id = 'memory-${++_memorySequence}';
+    final completer = Completer<int>();
+    _memoryClearRequests[id] = completer;
+    try {
+      await channel.send(
+        RTCDataChannelMessage(
+          jsonEncode({'type': 'memory.clear', 'version': 1, 'requestId': id}),
+        ),
+      );
+      return await completer.future.timeout(const Duration(seconds: 15));
+    } finally {
+      _memoryClearRequests.remove(id);
+    }
+  }
+
   Future<void> dispose() async {
     final pc = _peerConnection;
     final stream = _localStream;
@@ -381,6 +1015,49 @@ class WebRTCService {
     _peerConnection = null;
     _localStream = null;
     _detectionChannel = null;
+
+    final dataChannelReady = _dataChannelReady;
+    _dataChannelReady = null;
+    if (dataChannelReady != null && !dataChannelReady.isCompleted) {
+      // Let an in-flight connect continue to its normal channel-state check;
+      // completing with an unobserved error here can surface as an unrelated
+      // asynchronous exception when setup failed before the wait was attached.
+      dataChannelReady.complete();
+    }
+
+    final pending = _assistantRequests.values.toList(growable: false);
+    _assistantRequests.clear();
+    for (final request in pending) {
+      if (!request.isCompleted) {
+        request.completeError(StateError('Assistant connection closed'));
+      }
+    }
+    final pendingMemorySearch = _memorySearchRequests.values.toList(
+      growable: false,
+    );
+    final pendingMemoryClear = _memoryClearRequests.values.toList(
+      growable: false,
+    );
+    final pendingMemoryConfiguration = _memoryConfigurationRequests.values
+        .toList(growable: false);
+    _memorySearchRequests.clear();
+    _memoryClearRequests.clear();
+    _memoryConfigurationRequests.clear();
+    for (final request in pendingMemorySearch) {
+      if (!request.isCompleted) {
+        request.completeError(StateError('Memory connection closed'));
+      }
+    }
+    for (final request in pendingMemoryClear) {
+      if (!request.isCompleted) {
+        request.completeError(StateError('Memory connection closed'));
+      }
+    }
+    for (final request in pendingMemoryConfiguration) {
+      if (!request.isCompleted) {
+        request.completeError(StateError('Memory connection closed'));
+      }
+    }
 
     if (channel != null) {
       channel.onMessage = null;

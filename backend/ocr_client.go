@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -69,10 +68,7 @@ func recognizeFrameText(
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return result, fmt.Errorf(
-			"OCR service returned HTTP %d",
-			resp.StatusCode,
-		)
+		return result, remoteServiceError(resp, "OCR service")
 	}
 
 	const maxResponse = 1 << 20

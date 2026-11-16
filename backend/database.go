@@ -52,8 +52,22 @@ func closeDatabase() {
 	}
 }
 
-func databaseHealthy(ctx context.Context) bool {
-	return databasePool == nil || databasePool.Ping(ctx) == nil
+func databaseConfigured() bool {
+	return strings.TrimSpace(os.Getenv("DATABASE_URL")) != "" ||
+		strings.TrimSpace(os.Getenv("PGHOST")) != ""
+}
+
+func databaseStatus(ctx context.Context) string {
+	if databasePool == nil {
+		if databaseConfigured() {
+			return "unavailable"
+		}
+		return "disabled"
+	}
+	if databasePool.Ping(ctx) != nil {
+		return "unavailable"
+	}
+	return "ready"
 }
 
 // withUserTransaction is the only supported path for user-owned database

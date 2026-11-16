@@ -5,33 +5,42 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
 
 type HealthResponse struct {
-	Status  string `json:"status"`
-	Service string `json:"service"`
+	Status   string `json:"status"`
+	Service  string `json:"service"`
+	Database string `json:"database"`
+	Memory   string `json:"memory"`
+}
+
+func listenAddress() string {
+	if value := strings.TrimSpace(os.Getenv("MMDB_LISTEN_ADDR")); value != "" {
+		return value
+	}
+	return ":8080"
 }
 
 func healthHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	checkContext, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	if !databaseHealthy(checkContext) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_ = json.NewEncoder(w).Encode(map[string]string{
-			"status":   "unavailable",
-			"service":  "MMDB Vision Backend",
-			"database": "unavailable",
-		})
-		return
+	database := databaseStatus(checkContext)
+	status := "ok"
+	if database == "unavailable" {
+		status = "degraded"
 	}
 
 	response := HealthResponse{
-		Status:  "ok",
-		Service: "MMDB Vision Backend",
+		Status:   status,
+		Service:  "MMDB Vision Backend",
+		Database: database,
+		Memory:   memoryStoreStatus(),
 	}
 
 	json.NewEncoder(w).Encode(response)
@@ -45,12 +54,17 @@ func main() {
 
 	databaseContext, databaseCancel := context.WithTimeout(context.Background(), 15*time.Second)
 	if err := connectDatabase(databaseContext); err != nil {
-		databaseCancel()
-		fmt.Println("Database startup error:", err)
-		return
+		fmt.Println(
+			"Database unavailable; local memory fallback will be attempted and core vision will continue:",
+			err,
+		)
 	}
 	databaseCancel()
 	defer closeDatabase()
+	if err := initializeMemoryStore(); err != nil {
+		fmt.Println("Visual memory unavailable; core vision will continue:", err)
+	}
+	defer closeMemoryStore()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
@@ -67,7 +81,7 @@ func main() {
 	mux.Handle("/webrtc/offer", protectedOffer)
 
 	server := &http.Server{
-		Addr:              ":8080",
+		Addr:              listenAddress(),
 		Handler:           securityHeaders(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -76,7 +90,7 @@ func main() {
 		MaxHeaderBytes:    16 * 1024,
 	}
 
-	fmt.Println("Starting server on port 8080...")
+	fmt.Println("Starting server on", server.Addr)
 
 	stopContext, stop := signal.NotifyContext(
 		context.Background(),

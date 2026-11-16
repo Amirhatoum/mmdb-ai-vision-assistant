@@ -340,8 +340,13 @@ func (d *VideoDecoder) readFrames(output io.Reader) {
 	aiPipeline := NewAIPipeline(
 		d.session.publishDetections,
 	)
+	scenePipeline := NewScenePipeline(
+		d.session.ctx,
+		d.session.publishSceneObservation,
+	)
 
 	defer aiPipeline.Stop()
+	defer scenePipeline.Stop()
 
 	for {
 		pixels := make([]byte, frameSize)
@@ -363,6 +368,7 @@ func (d *VideoDecoder) readFrames(output io.Reader) {
 			Height: d.height,
 			Pixels: pixels,
 		}
+		d.session.updateLatestFrame(frame, time.Now().UTC())
 
 		count++
 
@@ -379,6 +385,11 @@ func (d *VideoDecoder) readFrames(output io.Reader) {
 		// If Flutter requested OCR, analyze this frame.
 		// The HTTP request runs in another goroutine.
 		d.session.maybeRunOCR(frame)
+		if d.session.ocrInProgress() {
+			// Keep decoding live video, but do not compete with an explicit
+			// accessibility request for CPU in the shared AI service.
+			continue
+		}
 
 		// Normal YOLO frame selection remains unchanged.
 		selected, metrics := selector.Select(frame)
@@ -400,6 +411,7 @@ func (d *VideoDecoder) readFrames(output io.Reader) {
 		)
 
 		aiPipeline.Submit(frame)
+		scenePipeline.Submit(frame)
 	}
 }
 

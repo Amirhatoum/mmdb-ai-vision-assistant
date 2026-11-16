@@ -1,0 +1,383 @@
+import 'dart:async';
+
+import 'webrtc_service.dart';
+
+typedef AlertSpeaker = Future<void> Function(String text, String language);
+
+class AlertConfig {
+  final Duration maximumAge;
+  final Duration futureTolerance;
+  final Duration confirmationWindow;
+  final int confirmationsRequired;
+  final double dogConfidence;
+  final Duration dogCooldown;
+  final Duration doorCooldown;
+  final Duration barrierCooldown;
+
+  const AlertConfig({
+    this.maximumAge = const Duration(seconds: 8),
+    this.futureTolerance = const Duration(seconds: 10),
+    this.confirmationWindow = const Duration(seconds: 12),
+    this.confirmationsRequired = 2,
+    this.dogConfidence = 0.55,
+    this.dogCooldown = const Duration(seconds: 30),
+    this.doorCooldown = const Duration(seconds: 20),
+    this.barrierCooldown = const Duration(seconds: 30),
+  });
+}
+
+class SceneAlertCoordinator {
+  SceneAlertCoordinator({
+    required this.speaker,
+    required this.cancelSpeech,
+    this.config = const AlertConfig(),
+    DateTime Function()? now,
+  }) : _now = now ?? (() => DateTime.now().toUtc());
+
+  final AlertSpeaker speaker;
+  final Future<void> Function() cancelSpeech;
+  final AlertConfig config;
+  final DateTime Function() _now;
+
+  final Map<String, _Candidate> _candidates = {};
+  final Map<String, DateTime> _lastAnnouncedAt = {};
+  final Map<String, String> _lastAnnouncedState = {};
+  final List<_PendingAlert> _pending = [];
+
+  Future<void> _speechChain = Future.value();
+  SceneObservation? _latestScene;
+  bool _active = false;
+  bool _muted = false;
+  bool _explicitResponse = false;
+  bool _routineSpeaking = false;
+  String _language = 'en';
+  int _sessionGeneration = 0;
+  int _speechGeneration = 0;
+
+  Future<void> get idle => _speechChain;
+  bool get muted => _muted;
+
+  void startSession({String language = 'en'}) {
+    _sessionGeneration++;
+    _speechGeneration++;
+    _active = true;
+    _language = language.startsWith('ar') ? 'ar' : 'en';
+    _explicitResponse = false;
+    _routineSpeaking = false;
+    _resetObservations();
+  }
+
+  void setLanguage(String language) {
+    _language = language.startsWith('ar') ? 'ar' : 'en';
+  }
+
+  Future<void> setMuted(bool value) async {
+    _muted = value;
+    if (value) {
+      _pending.clear();
+      _speechGeneration++;
+      if (_routineSpeaking && !_explicitResponse) {
+        await cancelSpeech();
+      }
+    }
+  }
+
+  Future<void> beginExplicitResponse() async {
+    _explicitResponse = true;
+    _speechGeneration++;
+    if (_routineSpeaking) {
+      await cancelSpeech();
+    }
+  }
+
+  void endExplicitResponse() {
+    _explicitResponse = false;
+    if (!_active || _muted || _pending.isEmpty) return;
+
+    _pending.removeWhere((alert) => !_isFresh(alert.observedAt));
+    if (_pending.isEmpty) return;
+    _pending.sort((a, b) => b.priority.compareTo(a.priority));
+    final next = _pending.first;
+    _pending.clear();
+    _queueSpeech(next);
+  }
+
+  Future<void> cancelSession() async {
+    _active = false;
+    _sessionGeneration++;
+    _speechGeneration++;
+    _explicitResponse = false;
+    _resetObservations();
+    if (_routineSpeaking) {
+      await cancelSpeech();
+    }
+    _routineSpeaking = false;
+  }
+
+  void _resetObservations() {
+    _candidates.clear();
+    _lastAnnouncedAt.clear();
+    _lastAnnouncedState.clear();
+    _pending.clear();
+    _latestScene = null;
+  }
+
+  bool _isFresh(DateTime capturedAt) {
+    final age = _now().difference(capturedAt.toUtc());
+    return age <= config.maximumAge && age >= -config.futureTolerance;
+  }
+
+  void processDetections(VisionResult result) {
+    if (!_active || _muted || !_isFresh(result.capturedAt)) return;
+
+    final dogs = result.objects.where(
+      (item) =>
+          item.name.toLowerCase() == 'dog' &&
+          item.confidence >= config.dogConfidence &&
+          item.box != null,
+    );
+    if (dogs.isEmpty) return;
+
+    final dog = dogs.reduce(
+      (current, next) => next.confidence > current.confidence ? next : current,
+    );
+    if (_looksLikeScreenContent(dog, result.objects)) return;
+
+    final scene = _latestScene;
+    final sceneIsFresh = scene != null && _isFresh(scene.capturedAt);
+    if (sceneIsFresh &&
+        (scene.dogContext == 'depiction' || scene.dogContext == 'no_dog')) {
+      return;
+    }
+
+    final direction = _direction(dog.box!);
+    final tentative = sceneIsFresh && scene.dogContext == 'unclear';
+    _confirm(
+      feature: 'dog',
+      state: direction,
+      observedAt: result.capturedAt,
+      cooldown: config.dogCooldown,
+      priority: 1,
+      allowStateChangeDuringCooldown: false,
+      text: _dogMessage(direction, tentative: tentative),
+    );
+  }
+
+  void processScene(SceneObservation observation) {
+    if (!_active || _muted || !_isFresh(observation.capturedAt)) return;
+    _latestScene = observation;
+
+    if (const {
+      'open',
+      'closed',
+      'partially_open',
+    }.contains(observation.doorState)) {
+      _confirm(
+        feature: 'door',
+        state: observation.doorState,
+        observedAt: observation.capturedAt,
+        cooldown: config.doorCooldown,
+        priority: 2,
+        allowStateChangeDuringCooldown: true,
+        text: _doorMessage(observation.doorState),
+      );
+    } else {
+      _candidates.remove('door');
+    }
+
+    if (observation.pathState == 'blocked') {
+      _confirm(
+        feature: 'barrier',
+        state: 'blocked',
+        observedAt: observation.capturedAt,
+        cooldown: config.barrierCooldown,
+        priority: 3,
+        allowStateChangeDuringCooldown: false,
+        text: _barrierMessage(),
+      );
+    } else {
+      _candidates.remove('barrier');
+    }
+  }
+
+  void _confirm({
+    required String feature,
+    required String state,
+    required DateTime observedAt,
+    required Duration cooldown,
+    required int priority,
+    required bool allowStateChangeDuringCooldown,
+    required String text,
+  }) {
+    final timestamp = observedAt.toUtc();
+    final previous = _candidates[feature];
+    late final _Candidate candidate;
+    if (previous == null ||
+        previous.state != state ||
+        timestamp.difference(previous.lastSeen).abs() >
+            config.confirmationWindow) {
+      candidate = _Candidate(state: state, count: 1, lastSeen: timestamp);
+    } else if (previous.lastSeen == timestamp) {
+      return;
+    } else {
+      candidate = _Candidate(
+        state: state,
+        count: previous.count + 1,
+        lastSeen: timestamp,
+      );
+    }
+    _candidates[feature] = candidate;
+
+    if (candidate.count < config.confirmationsRequired) return;
+    _candidates[feature] = _Candidate(
+      state: state,
+      count: 0,
+      lastSeen: timestamp,
+    );
+
+    final lastAt = _lastAnnouncedAt[feature];
+    final stateChanged = _lastAnnouncedState[feature] != state;
+    if (lastAt != null &&
+        _now().difference(lastAt) < cooldown &&
+        !(allowStateChangeDuringCooldown && stateChanged)) {
+      return;
+    }
+
+    _lastAnnouncedAt[feature] = _now();
+    _lastAnnouncedState[feature] = state;
+    final alert = _PendingAlert(
+      feature: feature,
+      text: text,
+      language: _language,
+      observedAt: timestamp,
+      priority: priority,
+    );
+    if (_explicitResponse) {
+      _pending.removeWhere((item) => item.feature == feature);
+      _pending.add(alert);
+      return;
+    }
+    _queueSpeech(alert);
+  }
+
+  void _queueSpeech(_PendingAlert alert) {
+    final session = _sessionGeneration;
+    final speech = _speechGeneration;
+    _speechChain = _speechChain
+        .then((_) async {
+          if (!_active ||
+              _muted ||
+              _explicitResponse ||
+              session != _sessionGeneration ||
+              speech != _speechGeneration ||
+              !_isFresh(alert.observedAt)) {
+            return;
+          }
+          _routineSpeaking = true;
+          try {
+            await speaker(alert.text, alert.language);
+          } finally {
+            _routineSpeaking = false;
+          }
+        })
+        .catchError((_) {
+          _routineSpeaking = false;
+        });
+  }
+
+  bool _looksLikeScreenContent(
+    VisionDetection dog,
+    List<VisionDetection> objects,
+  ) {
+    const containers = {'tv', 'laptop', 'cell phone', 'book'};
+    final dogBox = dog.box!;
+    for (final object in objects) {
+      if (!containers.contains(object.name.toLowerCase()) ||
+          object.box == null) {
+        continue;
+      }
+      final box = object.box!;
+      if (dogBox.centerX >= box.left &&
+          dogBox.centerX <= box.right &&
+          (dogBox.top + dogBox.bottom) / 2 >= box.top &&
+          (dogBox.top + dogBox.bottom) / 2 <= box.bottom) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  String _direction(NormalizedBox box) {
+    if (box.centerX < 1 / 3) return 'left';
+    if (box.centerX > 2 / 3) return 'right';
+    return 'center';
+  }
+
+  String _dogMessage(String direction, {required bool tentative}) {
+    if (_language == 'ar') {
+      final where = switch (direction) {
+        'left' => 'إلى اليسار',
+        'right' => 'إلى اليمين',
+        _ => 'في الوسط',
+      };
+      return tentative
+          ? 'قد يكون هناك كلب ظاهر في مجال الكاميرا أمامك $where.'
+          : 'يظهر كلب في مجال الكاميرا أمامك $where.';
+    }
+    final where = switch (direction) {
+      'left' => 'on the left',
+      'right' => 'on the right',
+      _ => 'in the center',
+    };
+    return tentative
+        ? 'Something that may be a dog is visible ahead, $where.'
+        : 'A dog is visible ahead, $where.';
+  }
+
+  String _doorMessage(String state) {
+    if (_language == 'ar') {
+      return switch (state) {
+        'open' => 'يبدو أن باباً أمامك مفتوح.',
+        'closed' => 'يبدو أن باباً أمامك مغلق.',
+        _ => 'يبدو أن باباً أمامك مفتوح جزئياً.',
+      };
+    }
+    return switch (state) {
+      'open' => 'A door ahead appears open.',
+      'closed' => 'A door ahead appears closed.',
+      _ => 'A door ahead appears partially open.',
+    };
+  }
+
+  String _barrierMessage() => _language == 'ar'
+      ? 'يبدو أن حاجزاً يسد الطريق أمامك.'
+      : 'A barrier appears to block the path ahead.';
+}
+
+class _Candidate {
+  final String state;
+  final int count;
+  final DateTime lastSeen;
+
+  const _Candidate({
+    required this.state,
+    required this.count,
+    required this.lastSeen,
+  });
+}
+
+class _PendingAlert {
+  final String feature;
+  final String text;
+  final String language;
+  final DateTime observedAt;
+  final int priority;
+
+  const _PendingAlert({
+    required this.feature,
+    required this.text,
+    required this.language,
+    required this.observedAt,
+    required this.priority,
+  });
+}

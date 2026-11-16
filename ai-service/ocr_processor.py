@@ -1,7 +1,10 @@
 """English/Arabic OCR for live frames; images remain in memory."""
 
 import logging
+import os
+import unicodedata
 from io import BytesIO
+from pathlib import Path
 from threading import Lock
 from time import perf_counter
 
@@ -12,10 +15,35 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 MAX_IMAGE_BYTES = 6 * 1024 * 1024
 MAX_IMAGE_PIXELS = 16_000_000
 MAX_OCR_SIDE = 1600
+MIN_OCR_SHORT_SIDE = 600
+OCR_BINARY_FALLBACK_BUDGET_SECONDS = 7.0
 
 _reader = None
 _reader_lock = Lock()
 _log = logging.getLogger(__name__)
+_open_image = Image.open
+
+
+def ocr_runtime_status() -> dict:
+    """Report honest lazy-loading state without triggering a model download."""
+    model_directory = Path(
+        os.getenv("EASYOCR_MODEL_DIR", "~/.EasyOCR/model")
+    ).expanduser()
+    assets = [model_directory / "craft_mlt_25k.pth", model_directory / "arabic.pth"]
+    assets_present = all(path.is_file() for path in assets)
+    return {
+        "status": (
+            "ready"
+            if _reader is not None
+            else "available"
+            if assets_present
+            else "unavailable"
+        ),
+        "languages": ["ar", "en"],
+        "device": "cpu",
+        "assetsPresent": assets_present,
+        "downloadEnabled": False,
+    }
 
 
 def get_reader():
@@ -26,7 +54,16 @@ def get_reader():
         with _reader_lock:
             if _reader is None:
                 import easyocr
-                _reader = easyocr.Reader(["ar", "en"], gpu=False)
+
+                model_directory = Path(
+                    os.getenv("EASYOCR_MODEL_DIR", "~/.EasyOCR/model")
+                ).expanduser()
+                _reader = easyocr.Reader(
+                    ["ar", "en"],
+                    gpu=False,
+                    model_storage_directory=str(model_directory),
+                    download_enabled=False,
+                )
 
     return _reader
 
@@ -37,7 +74,10 @@ def prepare_image(data: bytes) -> tuple[np.ndarray, bool]:
         raise ValueError("Image must be between 1 byte and 6 MiB")
 
     try:
-        with Image.open(BytesIO(data)) as source:
+        # Ultralytics may patch Image.open to auto-install optional HEIF
+        # support. OCR accepts only already-supported formats and must fail
+        # closed instead of attempting package installation during a request.
+        with _open_image(BytesIO(data)) as source:
             if source.width * source.height > MAX_IMAGE_PIXELS:
                 raise ValueError("Image exceeds 16 megapixels")
 
@@ -70,14 +110,17 @@ def prepare_image(data: bytes) -> tuple[np.ndarray, bool]:
 
 
 def _enlarge_for_ocr(image: np.ndarray) -> np.ndarray:
-    """Enlarge low-resolution WebRTC frames within the processing cap."""
+    """Enlarge only genuinely small WebRTC frames within the processing cap."""
     height, width = image.shape[:2]
     shortest = min(height, width)
 
-    if shortest >= 700:
+    if shortest >= MIN_OCR_SHORT_SIDE:
         return image
 
-    scale = min(700 / shortest, MAX_OCR_SIDE / max(height, width))
+    scale = min(
+        MIN_OCR_SHORT_SIDE / shortest,
+        MAX_OCR_SIDE / max(height, width),
+    )
     if scale <= 1.0:
         return image
 
@@ -119,6 +162,72 @@ def _extract_lines(reader, image: np.ndarray) -> list[dict]:
     return lines
 
 
+def _order_lines_for_reading(lines: list[dict]) -> list[dict]:
+    """Order OCR fragments by visual row and the row's writing direction."""
+    if len(lines) < 2:
+        return lines
+
+    fragments = []
+    for line in lines:
+        xs = [point[0] for point in line["box"]]
+        ys = [point[1] for point in line["box"]]
+        top, bottom = min(ys), max(ys)
+        fragments.append({
+            "line": line,
+            "left": min(xs),
+            "right": max(xs),
+            "top": top,
+            "bottom": bottom,
+            "center_y": (top + bottom) / 2,
+            "height": max(1, bottom - top),
+        })
+
+    rows = []
+    for fragment in sorted(fragments, key=lambda item: item["center_y"]):
+        matching_row = None
+        for row in rows:
+            overlap = min(fragment["bottom"], row["bottom"]) - max(
+                fragment["top"], row["top"],
+            )
+            if overlap > 0 and overlap / min(fragment["height"], row["height"]) >= 0.4:
+                matching_row = row
+                break
+
+        if matching_row is None:
+            rows.append({
+                "fragments": [fragment],
+                "top": fragment["top"],
+                "bottom": fragment["bottom"],
+                "height": fragment["height"],
+            })
+            continue
+
+        matching_row["fragments"].append(fragment)
+        matching_row["top"] = min(matching_row["top"], fragment["top"])
+        matching_row["bottom"] = max(matching_row["bottom"], fragment["bottom"])
+        matching_row["height"] = max(1, matching_row["bottom"] - matching_row["top"])
+
+    ordered = []
+    for row in rows:
+        text = " ".join(item["line"]["text"] for item in row["fragments"])
+        rtl_letters = sum(
+            unicodedata.bidirectional(character) in {"R", "AL"}
+            for character in text
+        )
+        ltr_letters = sum(
+            unicodedata.bidirectional(character) == "L"
+            for character in text
+        )
+        right_to_left = rtl_letters > ltr_letters
+        row["fragments"].sort(
+            key=lambda item: item["right"] if right_to_left else item["left"],
+            reverse=right_to_left,
+        )
+        ordered.extend(item["line"] for item in row["fragments"])
+
+    return ordered
+
+
 def recognize_text(data: bytes) -> dict:
     """Recognize live text with a fallback for screen and sign lettering."""
     started = perf_counter()
@@ -129,16 +238,24 @@ def recognize_text(data: bytes) -> dict:
     reader = get_reader()
     lines = _extract_lines(reader, enlarged)
     used_binary_fallback = False
+    skipped_binary_fallback = False
 
     if not lines:
         # White-on-black signs, glare, and phone screens can benefit from
-        # a black/white pass. Do it only when the first pass finds no text.
-        gray = cv2.cvtColor(enlarged, cv2.COLOR_BGR2GRAY)
-        _, binary = cv2.threshold(
-            gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU,
-        )
-        lines = _extract_lines(reader, binary)
-        used_binary_fallback = True
+        # a black/white pass. Keep it optional: a slow first pass must return
+        # a normal empty result before the caller's fixed request deadline.
+        first_pass_seconds = perf_counter() - started
+        if first_pass_seconds < OCR_BINARY_FALLBACK_BUDGET_SECONDS:
+            gray = cv2.cvtColor(enlarged, cv2.COLOR_BGR2GRAY)
+            _, binary = cv2.threshold(
+                gray, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU,
+            )
+            lines = _extract_lines(reader, binary)
+            used_binary_fallback = True
+        else:
+            skipped_binary_fallback = True
+
+    lines = _order_lines_for_reading(lines)
 
     # Keep boxes in the original input image's coordinate system.
     factor_x = original_width / enlarged.shape[1]
@@ -151,17 +268,19 @@ def recognize_text(data: bytes) -> dict:
 
     elapsed_ms = round((perf_counter() - started) * 1000)
     _log.info(
-        "OCR frame=%dx%d, recognized_lines=%d, binary_fallback=%s, processing_ms=%d",
+        "OCR frame=%dx%d, recognized_lines=%d, binary_fallback=%s, "
+        "fallback_skipped_budget=%s, processing_ms=%d",
         original_width,
         original_height,
         len(lines),
         used_binary_fallback,
+        skipped_binary_fallback,
         elapsed_ms,
     )
 
     return {
         "languageHints": ["ar", "en"],
-        "text": "\n".join(line["text"] for line in lines),
+        "text": " ".join(line["text"] for line in lines),
         "lines": lines,
         "enhanced": enhanced or used_binary_fallback,
         "processingMs": elapsed_ms,

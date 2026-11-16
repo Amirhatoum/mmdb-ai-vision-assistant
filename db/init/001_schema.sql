@@ -1,8 +1,8 @@
 
 CREATE EXTENSION IF NOT EXISTS vector;
 
--- Future records must belong to an authenticated user.
--- No memory is automatically saved by this schema.
+-- Future records must belong to an authenticated user. Searchable observation
+-- metadata is the privacy-preserving default; image references are optional.
 
 CREATE TABLE IF NOT EXISTS visual_memories (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -55,8 +55,63 @@ CREATE TABLE IF NOT EXISTS visual_memories (
     )
 );
 
+-- Migrate the original image-required scaffold to metadata-first observations.
+-- Existing image rows remain valid and continue to require redaction metadata.
+ALTER TABLE visual_memories
+    ALTER COLUMN media_storage_key DROP NOT NULL,
+    ALTER COLUMN media_content_type DROP NOT NULL,
+    ALTER COLUMN face_redacted_at DROP NOT NULL,
+    ALTER COLUMN redaction_version DROP NOT NULL;
+
+ALTER TABLE visual_memories
+    ADD COLUMN IF NOT EXISTS summary text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS scene_description text,
+    ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'legacy',
+    ADD COLUMN IF NOT EXISTS observation_hash text,
+    ADD COLUMN IF NOT EXISTS embedding_model text,
+    ADD COLUMN IF NOT EXISTS expires_at timestamptz NOT NULL
+        DEFAULT (now() + interval '30 days');
+
+ALTER TABLE visual_memories
+    DROP CONSTRAINT IF EXISTS visual_memories_media_metadata_consistent;
+ALTER TABLE visual_memories
+    ADD CONSTRAINT visual_memories_media_metadata_consistent CHECK (
+        (
+            media_storage_key IS NULL
+            AND media_content_type IS NULL
+            AND face_redacted_at IS NULL
+            AND redaction_version IS NULL
+        )
+        OR
+        (
+            media_storage_key IS NOT NULL
+            AND media_content_type IS NOT NULL
+            AND face_redacted_at IS NOT NULL
+            AND redaction_version IS NOT NULL
+        )
+    );
+
+ALTER TABLE visual_memories
+    DROP CONSTRAINT IF EXISTS visual_memories_embedding_consistent;
+ALTER TABLE visual_memories
+    ADD CONSTRAINT visual_memories_embedding_consistent CHECK (
+        (embedding IS NULL AND embedding_model IS NULL)
+        OR
+        (
+            embedding IS NOT NULL
+            AND embedding_model IS NOT NULL
+            AND vector_dims(embedding) = 768
+        )
+    );
+
 CREATE INDEX IF NOT EXISTS visual_memories_owner_created_idx
     ON visual_memories (owner_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS visual_memories_owner_hash_idx
+    ON visual_memories (owner_id, observation_hash, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS visual_memories_expires_idx
+    ON visual_memories (expires_at);
 
 -- The application connects as mmdb_app and sets app.current_user_id inside
 -- every transaction after validating the caller's signed JWT. The table owner

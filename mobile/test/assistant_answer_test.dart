@@ -1,0 +1,88 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/services/webrtc_service.dart';
+
+void main() {
+  test('parses a bounded assistant answer with evidence metadata', () {
+    final answer = AssistantAnswer.fromJson({
+      'requestId': 'assistant-1',
+      'answer': 'A chair is visible on the left.',
+      'source': 'local:yolo',
+      'capturedAt': '2026-11-11T05:00:00Z',
+      'usedCloud': false,
+      'notice': '',
+    });
+
+    expect(answer.requestId, 'assistant-1');
+    expect(answer.source, 'local:yolo');
+    expect(answer.usedCloud, isFalse);
+    expect(answer.capturedAt.isUtc, isTrue);
+  });
+
+  test('rejects an empty or unlabelled assistant answer', () {
+    expect(
+      () => AssistantAnswer.fromJson({
+        'requestId': 'assistant-1',
+        'answer': '',
+        'source': '',
+        'capturedAt': '2026-11-11T05:00:00Z',
+        'usedCloud': false,
+        'notice': '',
+      }),
+      throwsFormatException,
+    );
+  });
+
+  test('parses text-labelled memory results without calling them semantic', () {
+    final result = VisualMemorySearchResult.fromJson({
+      'requestId': 'memory-1',
+      'mode': 'text',
+      'answer': 'At an earlier time, I recorded a backpack.',
+      'items': [
+        {
+          'id': '11111111-1111-4111-8111-111111111111',
+          'createdAt': '2026-11-11T05:00:00Z',
+          'summary': 'Observed backpack on the left.',
+          'objectLabels': ['backpack'],
+          'source': 'local:yolo',
+          'score': 0.5,
+        },
+      ],
+    });
+
+    expect(result.mode, 'text');
+    expect(result.items.single.objectLabels, contains('backpack'));
+  });
+
+  test('parses acknowledged memory configuration and saved observation', () {
+    final configuration = VisualMemoryConfiguration.fromJson({
+      'requestId': 'memory-config-1',
+      'enabled': true,
+      'semanticConsent': false,
+      'semanticServerEnabled': false,
+      'storage': 'local-text',
+    });
+    final saved = VisualMemoryObservationSaved.fromJson({
+      'createdAt': '2026-11-11T05:00:00Z',
+      'summary': 'Observed backpack on the left.',
+      'source': 'local:yolo',
+      'storage': 'local-text',
+    });
+
+    expect(configuration.storage, 'local-text');
+    expect(configuration.semanticServerEnabled, isFalse);
+    expect(saved.createdAt.isUtc, isTrue);
+    expect(saved.summary, contains('backpack'));
+  });
+
+  test('rejects an uncorrelated memory configuration response', () {
+    expect(
+      () => VisualMemoryConfiguration.fromJson({
+        'enabled': true,
+        'semanticConsent': false,
+        'semanticServerEnabled': false,
+        'storage': 'local-text',
+      }),
+      throwsFormatException,
+    );
+  });
+}

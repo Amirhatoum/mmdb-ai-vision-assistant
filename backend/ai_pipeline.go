@@ -19,8 +19,17 @@ import (
 )
 
 type Detection struct {
-	Name       string  `json:"name"`
-	Confidence float64 `json:"confidence"`
+	Name       string       `json:"name"`
+	Confidence float64      `json:"confidence"`
+	Source     string       `json:"source"`
+	Box        *BoundingBox `json:"box,omitempty"`
+}
+
+type BoundingBox struct {
+	Left   float64 `json:"left"`
+	Top    float64 `json:"top"`
+	Right  float64 `json:"right"`
+	Bottom float64 `json:"bottom"`
 }
 
 type DetectionResult struct {
@@ -225,10 +234,7 @@ func (p *AIPipeline) detect(
 	defer response.Body.Close()
 
 	if response.StatusCode != http.StatusOK {
-		return result, fmt.Errorf(
-			"Python AI returned HTTP %d",
-			response.StatusCode,
-		)
+		return result, remoteServiceError(response, "Python AI")
 	}
 
 	// Allow one extra byte to detect an oversized response.
@@ -249,6 +255,32 @@ func (p *AIPipeline) detect(
 	}
 
 	return result, nil
+}
+
+func remoteServiceError(response *http.Response, service string) error {
+	const maxErrorBody = 4096
+
+	data, _ := io.ReadAll(io.LimitReader(response.Body, maxErrorBody))
+	var payload struct {
+		Detail string `json:"detail"`
+	}
+	detail := ""
+	if json.Unmarshal(data, &payload) == nil {
+		detail = strings.TrimSpace(payload.Detail)
+	}
+	if len(detail) > 500 {
+		detail = detail[:500]
+	}
+	if detail == "" {
+		detail = http.StatusText(response.StatusCode)
+	}
+
+	return fmt.Errorf(
+		"%s returned HTTP %d: %s",
+		service,
+		response.StatusCode,
+		detail,
+	)
 }
 
 func (p *AIPipeline) run() {

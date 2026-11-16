@@ -1,20 +1,12 @@
-
-"""MMDB Vision: YOLO and OCR FastAPI application."""
+"""Compatibility entry point for the complete MMDB Vision FastAPI app."""
 
 import sys
 
-# On Windows, use the operating system's trusted
-# certificate authorities for HTTPS downloads.
-# SSL certificate verification remains enabled.
+# On Windows, use the operating system's trusted certificate authorities for
+# optional provider HTTPS calls. Certificate verification remains enabled.
 if sys.platform == "win32":
     import truststore
 
     truststore.inject_into_ssl()
 
-# Preserve the existing YOLO application.
-from main import app
-
-# Register the English/Arabic OCR endpoint.
-from ocr_routes import router as ocr_router
-
-app.include_router(ocr_router)
+from main import app as app

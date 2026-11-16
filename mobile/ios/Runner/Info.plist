@@ -2,14 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-<key>NSLocationWhenInUseUsageDescription</key>
-<string>MMDB Vision uses your location when you request it to help provide location-aware assistance.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Mobile</string>
+	<string>MMDB Vision</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -28,6 +26,21 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>MMDB Vision uses the camera to recognize objects, read text and describe surroundings.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>MMDB Vision connects to the MMDB Vision development service on your local network.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>MMDB Vision uses location only when requested for location-aware assistance.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>MMDB Vision uses the microphone to receive spoken questions.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>MMDB Vision uses speech recognition to understand spoken questions.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -4,7 +4,11 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -47,8 +51,77 @@ func TestVerifyAccessTokenRejectsExpiredToken(t *testing.T) {
 		"123e4567-e89b-12d3-a456-426614174000",
 		now.Add(-time.Minute).Unix(),
 	)
-	if _, err := verifyAccessToken(token, now); err == nil {
-		t.Fatal("expected an expired token to be rejected")
+	if _, err := verifyAccessToken(token, now); !errors.Is(err, errAccessTokenExpired) {
+		t.Fatalf("expected an expired-token error, got %v", err)
+	}
+}
+
+func TestRequireAuthentication(t *testing.T) {
+	secret := "test-secret-that-is-at-least-32-characters-long"
+	t.Setenv("MMDB_JWT_SECRET", secret)
+	t.Setenv("MMDB_JWT_ISSUER", "test")
+	t.Setenv("MMDB_JWT_AUDIENCE", "mmdb-mobile")
+	subject := "123e4567-e89b-12d3-a456-426614174000"
+
+	handler := requireAuthentication(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if actual, _ := r.Context().Value(userIDContextKey).(string); actual != subject {
+			t.Fatalf("expected authenticated subject %q, got %q", subject, actual)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	t.Run("valid bearer token reaches protected handler", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodPost, "/webrtc/offer", nil)
+		request.Header.Set(
+			"Authorization",
+			"Bearer "+signedTestToken(secret, subject, time.Now().Add(time.Hour).Unix()),
+		)
+		response := httptest.NewRecorder()
+
+		handler.ServeHTTP(response, request)
+
+		if response.Code != http.StatusNoContent {
+			t.Fatalf("expected HTTP 204, got %d: %s", response.Code, response.Body.String())
+		}
+	})
+
+	t.Run("missing bearer token is rejected", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodPost, "/webrtc/offer", nil)
+		response := httptest.NewRecorder()
+
+		handler.ServeHTTP(response, request)
+
+		assertAuthenticationError(t, response, "authentication_required")
+	})
+
+	t.Run("expired bearer token is rejected distinctly", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodPost, "/webrtc/offer", nil)
+		request.Header.Set(
+			"Authorization",
+			"Bearer "+signedTestToken(secret, subject, time.Now().Add(-time.Minute).Unix()),
+		)
+		response := httptest.NewRecorder()
+
+		handler.ServeHTTP(response, request)
+
+		assertAuthenticationError(t, response, "token_expired")
+	})
+}
+
+func assertAuthenticationError(t *testing.T, response *httptest.ResponseRecorder, expectedCode string) {
+	t.Helper()
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("expected HTTP 401, got %d", response.Code)
+	}
+	if response.Header().Get("WWW-Authenticate") != "Bearer" {
+		t.Fatal("expected a Bearer authentication challenge")
+	}
+	var body map[string]string
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode authentication response: %v", err)
+	}
+	if body["code"] != expectedCode {
+		t.Fatalf("expected code %q, got %q", expectedCode, body["code"])
 	}
 }
 

@@ -11,7 +11,20 @@ services:
       PYTHONUNBUFFERED: "1"
       OMP_NUM_THREADS: "2"
       YOLO_CONFIG_DIR: /tmp/ultralytics
+      EASYOCR_MODEL_DIR: /home/mmdb/.EasyOCR/model
+      EASYOCR_MODULE_PATH: /tmp/easyocr
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
+      GEMINI_QUESTION_MODEL: ${GEMINI_QUESTION_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-2}
+      MMDB_VLM_ENABLED: ${MMDB_VLM_ENABLED:-false}
+      MMDB_EMBEDDINGS_ENABLED: ${MMDB_EMBEDDINGS_ENABLED:-false}
+    volumes:
+      - type: bind
+        source: ${USERPROFILE}/.EasyOCR/model
+        target: /home/mmdb/.EasyOCR/model
+        read_only: true
     healthcheck:
       test:
         - CMD
@@ -42,6 +55,9 @@ services:
     environment:
       AI_DETECT_URL: http://ai-service:8000/detect
       AI_OCR_URL: http://ai-service:8000/vision/ocr
+      AI_SCENE_URL: http://ai-service:8000/vision/scene
+      AI_QUESTION_URL: http://ai-service:8000/vision/question
+      AI_EMBEDDING_URL: http://ai-service:8000/embeddings/text
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env}
       PGHOST: database
       PGPORT: "5432"
@@ -58,6 +74,11 @@ services:
       MMDB_MAX_DECODERS: ${MMDB_MAX_DECODERS:-2}
       MMDB_MAX_PEERS: ${MMDB_MAX_PEERS:-8}
       MMDB_DB_MAX_CONNECTIONS: ${MMDB_DB_MAX_CONNECTIONS:-8}
+      MMDB_SCENE_ANALYSIS_ENABLED: ${MMDB_SCENE_ANALYSIS_ENABLED:-false}
+      MMDB_SCENE_INTERVAL_SECONDS: ${MMDB_SCENE_INTERVAL_SECONDS:-5}
+      MMDB_VLM_ENABLED: ${MMDB_VLM_ENABLED:-false}
+      MMDB_EMBEDDINGS_ENABLED: ${MMDB_EMBEDDINGS_ENABLED:-false}
+      MMDB_MEMORY_RETENTION_DAYS: ${MMDB_MEMORY_RETENTION_DAYS:-30}
       MMDB_ICE_URLS: ${MMDB_ICE_URLS:-}
       MMDB_ICE_USERNAME: ${MMDB_ICE_USERNAME:-}
       MMDB_ICE_CREDENTIAL: ${MMDB_ICE_CREDENTIAL:-}
@@ -66,6 +87,8 @@ services:
         condition: service_healthy
       database:
         condition: service_healthy
+      database-migrate:
+        condition: service_completed_successfully
     healthcheck:
       test:
         - CMD
@@ -114,6 +137,29 @@ services:
         limits:
           cpus: "2.0"
           memory: 2G
+
+  database-migrate:
+    image: pgvector/pgvector:0.8.7-pg17-bookworm
+    environment:
+      PGHOST: database
+      PGPORT: "5432"
+      PGDATABASE: mmdb
+      PGUSER: mmdb
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ./db/init/001_schema.sql:/schema/001_schema.sql:ro
+    command:
+      - psql
+      - --set=ON_ERROR_STOP=1
+      - --file=/schema/001_schema.sql
+    depends_on:
+      database:
+        condition: service_healthy
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
 
 volumes:
   postgres_data:

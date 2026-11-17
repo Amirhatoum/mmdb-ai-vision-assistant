@@ -14,7 +14,7 @@ WORKDIR /app
 
 RUN useradd --create-home --uid 10001 mmdb
 
-COPY requirements.txt requirements-ocr.txt ./
+COPY requirements.txt requirements-ocr.txt requirements-depth.txt ./
 
 RUN python -m pip install --no-cache-dir \
         "torch==${TORCH_VERSION}" "torchvision==${TORCHVISION_VERSION}" \
@@ -22,6 +22,8 @@ RUN python -m pip install --no-cache-dir \
     && python -m pip install --no-cache-dir -r requirements.txt
 
 RUN python -m pip install --no-cache-dir -r requirements-ocr.txt
+
+RUN python -m pip install --no-cache-dir -r requirements-depth.txt
 
 COPY --chown=mmdb:mmdb . .
 

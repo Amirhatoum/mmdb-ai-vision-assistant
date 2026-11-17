@@ -1,6 +1,6 @@
 # MMDB Vision completion progress
 
-Last updated: 2026-11-17
+Last updated: 2026-11-18
 Branch: `beast-mode-upgrade`
 
 This file is the continuity ledger for the full-product implementation. A
@@ -61,6 +61,22 @@ than represented by mocks or configuration alone.
   in-memory privacy-redaction responses without disturbing the default stack.
 - [x] Tear down only the named isolated acceptance containers, network and
   test volumes after validation; confirm the original stack remains healthy.
+- [x] Acquire the official Apache-2.0 Depth Anything V2 Small Transformers
+  checkpoint, pin all four local artifacts by SHA-256, install its local
+  runtime, and enable the verified directory in Compose while retaining
+  graceful degradation.
+- [x] Run actual Depth Anything inference on `ai-service/test.jpg`: output
+  922x564 relative-depth map, 924.8 ms median over five measured CPU runs
+  (907.7-955.3 ms), 734.4 MiB process RSS peak. No metric-distance claim is
+  emitted.
+- [x] Acquire and checksum official YOLO11n/YOLO26n checkpoints, COCO8,
+  COCO128 and OpenCV's pedestrian video; extend the benchmark to labeled
+  precision/recall/mAP plus sparse video-frame timing.
+- [x] Validate both general detectors on 128 labeled images and a 795-frame
+  video. YOLO26n is integrated/selectable but remains behind YOLO11n because
+  the local gate found lower recall (0.5547 vs 0.5982), mAP50-95 (0.4870 vs
+  0.5076), and higher image-loop RSS/latency despite slightly better video
+  latency.
 
 ## Active implementation work
 
@@ -75,8 +91,8 @@ than represented by mocks or configuration alone.
   spend API credits.
 - No approved labeled hazard/traffic-sign/segmentation dataset or validated
   specialized checkpoint is currently present.
-- No local Paddle inference engine/model directories, Depth Anything V2 model,
-  sherpa-onnx keyword model or whisper.cpp model/native build is present.
+- No local Paddle inference engine/model directories, sherpa-onnx keyword
+  model or whisper.cpp model/native build is present.
 - No physical Android/iOS device is connected in the current environment.
 - Production TLS/TURN, signing, deployment identity and secret-manager values
   are not available.
@@ -95,6 +111,52 @@ than represented by mocks or configuration alone.
 
 ## Exact next actions
 
-1. Re-run the clean AI image build when the PyTorch CDN is stable.
-2. Run physical-device acceptance and licensed-model qualification after the
-   listed hardware, assets and credentials are supplied.
+1. Acquire and validate PaddleOCR, sherpa-onnx and whisper.cpp assets and
+   integrate their proven paths while retaining current fallbacks.
+2. Qualify only specialized hazard/sign/segmentation checkpoints whose exact
+   classes, training provenance and use license are sufficient; do not turn a
+   generic detector into an unsupported safety claim.
+3. Re-run the clean AI image build when the PyTorch CDN is stable.
+4. Keep physical-device acceptance paused until the user resumes it.
+
+## Acquired model ledger
+
+### General YOLO detectors and qualification corpus
+
+- Sources: official Ultralytics release assets for YOLO11n/YOLO26n and
+  COCO8/COCO128; official OpenCV 4.x sample repository for `vtest.avi`.
+- License: Ultralytics code/weights are supplied under AGPL-3.0 with a
+  separate enterprise option. This project must preserve the applicable AGPL
+  obligations unless a different Ultralytics license is obtained. COCO sample
+  annotations/images retain COCO terms. The OpenCV repository is Apache-2.0.
+- `yolo11n.pt`: 5,613,764 bytes,
+  `0EBBC80D4A7680D14987A577CD21342B65ECFD94632BD9A8DA63AE6417644EE1`.
+- `yolo26n.pt`: 5,544,453 bytes,
+  `9B09CC8BF347F0FC8A5F7657480587F25DB09B34BF33B0652110FB03A8AD4FEF`.
+- `coco8.zip`:
+  `54C67FE9EF88313E021EC0E92B73C200167BB0A86633E8DF8658D832CCA828C9`.
+- `coco128.zip`:
+  `61E5E3028863D8FFC3B81D6A514603954889F0EDD5E4B44C4CE60B2DA99AEB8E`.
+- `vtest.avi`:
+  `45CDDC9490BE69345CBDAB64CA583BE65987E864CA408038E648DB99E10516CF`.
+- Local gate: YOLO11n remains default. YOLO26n is a real, compatible rollback
+  option but did not outperform the default under the documented host gate.
+
+### Depth Anything V2 Small
+
+- Source: official `depth-anything/Depth-Anything-V2-Small-hf` repository on
+  Hugging Face; local snapshot downloaded 2026-11-18.
+- License: Apache-2.0 for the Small checkpoint, as declared by the repository
+  model card.
+- Local directory: `ai-service/models/depth-anything-v2-small` (Git ignored).
+- `model.safetensors`: 99,173,660 bytes,
+  `3152477CE0D8D6978D76B995120DE97CB5B928701FD0F817769F59E249A16B70`.
+- `config.json`:
+  `C56698D3643DDE1F83EA2212759E6B31A22B8F827246A36DD007EE8A22B3FF75`.
+- `preprocessor_config.json`:
+  `D41175C0D889477CA8FC67191E540FAEF14BAF6275157B3FDECF78469E6BBF84`.
+- `README.md`:
+  `319566441DAAAC0C5ED83E75A8FD19BAE0863F3275E23F147C06FE0906EDF6FB`.
+- Runtime: local-only Transformers adapter on CPU. The service schedules it
+  every third selected frame in balanced mode and degrades without invented
+  output if loading or inference fails.

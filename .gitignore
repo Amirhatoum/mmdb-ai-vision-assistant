@@ -17,6 +17,7 @@ __pycache__/
 # AI models and datasets
 *.pt
 *.onnx
+ai-service/models/
 datasets/
 data/
 

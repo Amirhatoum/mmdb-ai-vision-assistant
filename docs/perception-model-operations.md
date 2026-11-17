@@ -35,18 +35,49 @@ read-only and sets the internal path automatically.
 
 ## Re-run the YOLO comparison
 
-From `ai-service` in the project virtual environment:
+Acquire the two pinned checkpoints, COCO smoke-test subsets and the official
+OpenCV pedestrian video sample:
 
 ```powershell
-.\.venv\Scripts\python.exe .\benchmark_perception.py `
-  --models .\yolo11n.pt .\yolo26n.pt `
-  --images .\test.jpg `
-  --warmups 1 --runs 8
+.\tools\download_yolo_benchmark_assets.ps1
 ```
 
-The script refuses missing checkpoints instead of triggering an Ultralytics
-download. Its detection list is diagnostic, not an accuracy score. A default
-change requires labeled images and false-positive/false-negative review.
+Then run the labeled multi-image comparison:
+
+```powershell
+$all = Get-ChildItem .\datasets\coco128\images\train2017\*.jpg | Sort-Object Name
+$images = 0..15 | ForEach-Object { $all[$_ * 8].FullName }
+.\ai-service\.venv\Scripts\python.exe .\ai-service\benchmark_perception.py `
+  --models .\ai-service\yolo11n.pt .\ai-service\yolo26n.pt `
+  --images $images --labeled-dataset .\datasets\coco128 `
+  --warmups 1 --runs 3
+```
+
+The 2026-11-18 host result was:
+
+| Metric | YOLO11n | YOLO26n |
+| --- | ---: | ---: |
+| 16-image median PyTorch latency (48 samples) | 65.2 ms | 72.2 ms |
+| 16-image mean latency | 63.6 ms | 73.9 ms |
+| Process RSS peak | 428.0 MiB | 454.5 MiB |
+| COCO128 precision | 0.6677 | 0.7312 |
+| COCO128 recall | 0.5982 | 0.5547 |
+| COCO128 mAP50 | 0.6748 | 0.6513 |
+| COCO128 mAP50-95 | 0.5076 | 0.4870 |
+
+COCO128 reuses a tiny train2017 subset as validation, so these are regression
+and compatibility measurements, not production accuracy estimates. YOLO26n
+also passed a 16-frame uniformly sampled check over OpenCV's 795-frame
+`vtest.avi`: 67.6 ms median versus YOLO11n's 70.0 ms; its process RSS peak was
+439.6 MiB versus 427.8 MiB. Run that path with `--video
+.\datasets\vtest.avi --video-frames 16`.
+
+Both checkpoints load and run correctly, so YOLO26n is available by setting
+`YOLO_MODEL_FILE=yolo26n.pt`. The default remains YOLO11n because YOLO26n did
+not pass this local labeled accuracy/recall and image-latency gate. The official
+full-COCO YOLO26 results are stronger, but they do not override a failed local
+application-runtime gate. The script refuses missing checkpoints rather than
+triggering an implicit model download.
 
 ## Specialized detection
 
@@ -77,12 +108,36 @@ new checkpoint passes class-by-class evaluation and end-to-end alert tests.
 
 ## Relative depth
 
-Depth Anything V2 Small is the suitable first candidate because its repository
-documents Apache-2.0 terms for the Small model; larger variants have different
-restrictions. Install `requirements-depth.txt`, provision a complete local
-Transformers model directory and set `MMDB_DEPTH_MODEL_PATH`. The app converts
-the current frame to coarse `near`/`mid`/`far` ranks. These are scene-relative,
-not calibrated meters and not permission to state that a path is safe.
+Depth Anything V2 Small is enabled in the balanced and high-performance
+profiles. The official Hugging Face repository identifies the Small checkpoint
+as Apache-2.0; larger variants have different restrictions. Download and verify
+the exact pinned assets without putting weights in Git:
+
+```powershell
+.\tools\download_depth_anything_v2_small.ps1
+```
+
+The deployment path is
+`ai-service/models/depth-anything-v2-small`; Compose exposes it as
+`/models/models/depth-anything-v2-small`. The checkpoint SHA-256 is
+`3152477CE0D8D6978D76B995120DE97CB5B928701FD0F817769F59E249A16B70`.
+Install `requirements-depth.txt` for direct host execution. The container image
+installs the same optional runtime during its build.
+
+Re-run the measured host benchmark with:
+
+```powershell
+.\ai-service\.venv\Scripts\python.exe .\ai-service\benchmark_depth.py `
+  --model .\ai-service\models\depth-anything-v2-small `
+  --image .\ai-service\test.jpg --warmups 1 --runs 5
+```
+
+On the development i7-1260P CPU, the 922x564 sample produced a 922x564 map at
+924.8 ms median (907.7-955.3 ms) with a 734.4 MiB process RSS peak. That measured
+cost is why balanced mode runs depth only every third selected frame and the
+low-resource profile disables it. The app converts the current frame to coarse
+`near`/`mid`/`far` ranks. These are scene-relative, not calibrated meters and
+not permission to state that a path is safe.
 
 ## PaddleOCR candidate
 

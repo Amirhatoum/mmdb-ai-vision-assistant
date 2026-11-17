@@ -3,7 +3,12 @@ FROM python:3.12-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    YOLO_CONFIG_DIR=/tmp/ultralytics
+    YOLO_CONFIG_DIR=/tmp/ultralytics \
+    PIP_DEFAULT_TIMEOUT=300 \
+    PIP_RETRIES=8
+
+ARG TORCH_VERSION=2.15.0
+ARG TORCHVISION_VERSION=0.29.2
 
 WORKDIR /app
 
@@ -12,7 +17,7 @@ RUN useradd --create-home --uid 10001 mmdb
 COPY requirements.txt requirements-ocr.txt ./
 
 RUN python -m pip install --no-cache-dir \
-        torch torchvision \
+        "torch==${TORCH_VERSION}" "torchvision==${TORCHVISION_VERSION}" \
         --index-url https://download.pytorch.org/whl/cpu \
     && python -m pip install --no-cache-dir -r requirements.txt
 

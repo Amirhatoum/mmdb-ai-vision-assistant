@@ -39,6 +39,11 @@ type MemoryObservation struct {
 	ObservationHash  string    `json:"observationHash"`
 	Embedding        []float64 `json:"embedding,omitempty"`
 	EmbeddingModel   string    `json:"embeddingModel,omitempty"`
+	MediaStorageKey  string    `json:"mediaStorageKey,omitempty"`
+	MediaContentType string    `json:"mediaContentType,omitempty"`
+	FaceRedactedAt   time.Time `json:"faceRedactedAt,omitempty"`
+	RedactionVersion string    `json:"redactionVersion,omitempty"`
+	ProtectedMedia   []byte    `json:"-"`
 }
 
 type MemoryMatch struct {
@@ -53,7 +58,10 @@ type MemorySearchResult struct {
 
 type MemoryStore interface {
 	Save(context.Context, MemoryObservation) (bool, error)
+	List(context.Context, string, int, int) ([]MemoryObservation, error)
+	Get(context.Context, string, string) (MemoryObservation, bool, error)
 	Search(context.Context, string, string, []float64, string, int) (MemorySearchResult, error)
+	Delete(context.Context, string, string) (bool, error)
 	DeleteAll(context.Context, string) (int64, error)
 	Status() string
 	Close()
@@ -174,6 +182,20 @@ func prepareMemory(observation MemoryObservation) (MemoryObservation, error) {
 	} else if observation.EmbeddingModel == "" {
 		return observation, errors.New("embedding model is required")
 	}
+	if len(observation.ProtectedMedia) > 5*1024*1024 {
+		return observation, errors.New("protected memory image exceeds 5 MiB")
+	}
+	if len(observation.ProtectedMedia) > 0 {
+		if observation.MediaContentType != "image/jpeg" ||
+			observation.FaceRedactedAt.IsZero() || observation.RedactionVersion == "" {
+			return observation, errors.New("protected memory image is missing privacy metadata")
+		}
+	}
+	if observation.MediaStorageKey != "" &&
+		(observation.MediaContentType != "image/jpeg" ||
+			observation.FaceRedactedAt.IsZero() || observation.RedactionVersion == "") {
+		return observation, errors.New("stored memory image is missing privacy metadata")
+	}
 	hashInput := strings.ToLower(strings.Join([]string{
 		observation.Summary,
 		strings.Join(observation.ObjectLabels, ","),
@@ -231,13 +253,19 @@ func (s *localMemoryStore) load() error {
 	}
 	now := time.Now().UTC()
 	loaded := len(file.Observations)
+	expiredMediaKeys := make([]string, 0)
 	for _, item := range file.Observations {
 		if validUUID(item.OwnerID) && item.ExpiresAt.After(now) {
 			s.observations = append(s.observations, item)
+		} else {
+			expiredMediaKeys = append(expiredMediaKeys, item.MediaStorageKey)
 		}
 	}
 	if len(s.observations) != loaded {
-		return s.persistLocked()
+		if err := s.persistLocked(); err != nil {
+			return err
+		}
+		removeProtectedMediaKeys(expiredMediaKeys)
 	}
 	return nil
 }
@@ -284,16 +312,18 @@ func (s *localMemoryStore) persistLocked() error {
 	return nil
 }
 
-func (s *localMemoryStore) purgeExpiredLocked(now time.Time) bool {
+func (s *localMemoryStore) purgeExpiredLocked(now time.Time) []string {
 	kept := s.observations[:0]
+	mediaKeys := make([]string, 0)
 	for _, item := range s.observations {
 		if item.ExpiresAt.After(now) {
 			kept = append(kept, item)
+		} else {
+			mediaKeys = append(mediaKeys, item.MediaStorageKey)
 		}
 	}
-	changed := len(kept) != len(s.observations)
 	s.observations = kept
-	return changed
+	return mediaKeys
 }
 
 func (s *localMemoryStore) Save(
@@ -306,18 +336,21 @@ func (s *localMemoryStore) Save(
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	original := append([]MemoryObservation(nil), s.observations...)
 	now := time.Now().UTC()
-	purgedExpired := s.purgeExpiredLocked(now)
+	removedMediaKeys := s.purgeExpiredLocked(now)
 	ownerCount := 0
 	for _, item := range s.observations {
 		if item.OwnerID == prepared.OwnerID {
 			ownerCount++
 			if item.ObservationHash == prepared.ObservationHash &&
 				now.Sub(item.CreatedAt) < 10*time.Minute {
-				if purgedExpired {
+				if len(removedMediaKeys) > 0 {
 					if err := s.persistLocked(); err != nil {
+						s.observations = original
 						return false, err
 					}
+					removeProtectedMediaKeys(removedMediaKeys)
 				}
 				return false, nil
 			}
@@ -326,18 +359,31 @@ func (s *localMemoryStore) Save(
 	if ownerCount >= maximumOwnerMemories {
 		for index, item := range s.observations {
 			if item.OwnerID == prepared.OwnerID {
+				removedMediaKeys = append(removedMediaKeys, item.MediaStorageKey)
 				s.observations = append(s.observations[:index], s.observations[index+1:]...)
 				break
 			}
 		}
 	}
+	prepared, mediaCreated, err := persistProtectedMedia(prepared)
+	if err != nil {
+		return false, err
+	}
 	s.observations = append(s.observations, prepared)
 	if len(s.observations) > maximumLocalMemories {
+		for _, item := range s.observations[:len(s.observations)-maximumLocalMemories] {
+			removedMediaKeys = append(removedMediaKeys, item.MediaStorageKey)
+		}
 		s.observations = s.observations[len(s.observations)-maximumLocalMemories:]
 	}
 	if err := s.persistLocked(); err != nil {
+		s.observations = original
+		if mediaCreated {
+			removeProtectedMedia(prepared.MediaStorageKey)
+		}
 		return false, err
 	}
+	removeProtectedMediaKeys(removedMediaKeys)
 	return true, nil
 }
 
@@ -469,11 +515,14 @@ func (s *localMemoryStore) Search(
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	changed := s.purgeExpiredLocked(time.Now().UTC())
-	if changed {
+	original := append([]MemoryObservation(nil), s.observations...)
+	removedMediaKeys := s.purgeExpiredLocked(time.Now().UTC())
+	if len(removedMediaKeys) > 0 {
 		if err := s.persistLocked(); err != nil {
+			s.observations = original
 			return MemorySearchResult{}, err
 		}
+		removeProtectedMediaKeys(removedMediaKeys)
 	}
 	items := make([]MemoryObservation, 0)
 	for _, item := range s.observations {
@@ -482,6 +531,92 @@ func (s *localMemoryStore) Search(
 		}
 	}
 	return rankMemoryItems(items, query, embedding, embeddingModel, limit), nil
+}
+
+func (s *localMemoryStore) List(
+	_ context.Context,
+	ownerID string,
+	limit int,
+	offset int,
+) ([]MemoryObservation, error) {
+	if !validUUID(ownerID) {
+		return nil, errors.New("invalid memory owner")
+	}
+	if limit < 1 || limit > 100 {
+		limit = 50
+	}
+	if offset < 0 || offset > maximumOwnerMemories {
+		offset = 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	original := append([]MemoryObservation(nil), s.observations...)
+	removedMediaKeys := s.purgeExpiredLocked(time.Now().UTC())
+	if len(removedMediaKeys) > 0 {
+		if err := s.persistLocked(); err != nil {
+			s.observations = original
+			return nil, err
+		}
+		removeProtectedMediaKeys(removedMediaKeys)
+	}
+	items := make([]MemoryObservation, 0)
+	for index := len(s.observations) - 1; index >= 0; index-- {
+		item := s.observations[index]
+		if item.OwnerID == ownerID {
+			items = append(items, item)
+		}
+	}
+	if offset >= len(items) {
+		return []MemoryObservation{}, nil
+	}
+	end := offset + limit
+	if end > len(items) {
+		end = len(items)
+	}
+	return append([]MemoryObservation(nil), items[offset:end]...), nil
+}
+
+func (s *localMemoryStore) Get(
+	_ context.Context,
+	ownerID string,
+	memoryID string,
+) (MemoryObservation, bool, error) {
+	if !validUUID(ownerID) || !validUUID(memoryID) {
+		return MemoryObservation{}, false, errors.New("invalid memory owner or ID")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, item := range s.observations {
+		if item.OwnerID == ownerID && item.ID == memoryID && item.ExpiresAt.After(time.Now().UTC()) {
+			return item, true, nil
+		}
+	}
+	return MemoryObservation{}, false, nil
+}
+
+func (s *localMemoryStore) Delete(
+	_ context.Context,
+	ownerID string,
+	memoryID string,
+) (bool, error) {
+	if !validUUID(ownerID) || !validUUID(memoryID) {
+		return false, errors.New("invalid memory owner or ID")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for index, item := range s.observations {
+		if item.OwnerID == ownerID && item.ID == memoryID {
+			original := append([]MemoryObservation(nil), s.observations...)
+			s.observations = append(s.observations[:index], s.observations[index+1:]...)
+			if err := s.persistLocked(); err != nil {
+				s.observations = original
+				return false, err
+			}
+			removeProtectedMedia(item.MediaStorageKey)
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (s *localMemoryStore) DeleteAll(
@@ -493,11 +628,14 @@ func (s *localMemoryStore) DeleteAll(
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	original := append([]MemoryObservation(nil), s.observations...)
 	kept := s.observations[:0]
+	mediaKeys := make([]string, 0)
 	var deleted int64
 	for _, item := range s.observations {
 		if item.OwnerID == ownerID {
 			deleted++
+			mediaKeys = append(mediaKeys, item.MediaStorageKey)
 		} else {
 			kept = append(kept, item)
 		}
@@ -505,8 +643,10 @@ func (s *localMemoryStore) DeleteAll(
 	s.observations = kept
 	if deleted > 0 {
 		if err := s.persistLocked(); err != nil {
+			s.observations = original
 			return 0, err
 		}
+		removeProtectedMediaKeys(mediaKeys)
 	}
 	return deleted, nil
 }
@@ -527,6 +667,53 @@ func embeddingLiteral(values []float64) string {
 	return "[" + strings.Join(parts, ",") + "]"
 }
 
+type memoryScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanMemory(scanner memoryScanner, item *MemoryObservation, extras ...any) error {
+	var faceRedactedAt *time.Time
+	destinations := []any{
+		&item.ID, &item.OwnerID, &item.CreatedAt, &item.ExpiresAt,
+		&item.Summary, &item.ObjectLabels, &item.ExtractedText,
+		&item.SceneDescription, &item.Source, &item.ObservationHash,
+		&item.EmbeddingModel, &item.MediaStorageKey, &item.MediaContentType,
+		&faceRedactedAt, &item.RedactionVersion,
+	}
+	destinations = append(destinations, extras...)
+	if err := scanner.Scan(destinations...); err != nil {
+		return err
+	}
+	if faceRedactedAt != nil {
+		item.FaceRedactedAt = faceRedactedAt.UTC()
+	}
+	return nil
+}
+
+func deleteExpiredPostgresMemories(
+	ctx context.Context,
+	tx pgx.Tx,
+	ownerID string,
+) ([]string, error) {
+	rows, err := tx.Query(ctx, `
+		DELETE FROM visual_memories
+		WHERE owner_id = $1 AND expires_at <= now()
+		RETURNING COALESCE(media_storage_key, '')`, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := make([]string, 0)
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return keys, rows.Err()
+}
+
 func (s *postgresMemoryStore) Save(
 	ctx context.Context,
 	observation MemoryObservation,
@@ -536,14 +723,14 @@ func (s *postgresMemoryStore) Save(
 		return false, err
 	}
 	saved := false
+	mediaCreated := false
+	removedMediaKeys := make([]string, 0)
 	err = withUserTransaction(ctx, prepared.OwnerID, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(
-			ctx,
-			`DELETE FROM visual_memories WHERE owner_id = $1 AND expires_at <= now()`,
-			prepared.OwnerID,
-		); err != nil {
+		expiredKeys, err := deleteExpiredPostgresMemories(ctx, tx, prepared.OwnerID)
+		if err != nil {
 			return err
 		}
+		removedMediaKeys = append(removedMediaKeys, expiredKeys...)
 		var duplicate bool
 		if err := tx.QueryRow(ctx, `
 			SELECT EXISTS (
@@ -556,22 +743,35 @@ func (s *postgresMemoryStore) Save(
 		if duplicate {
 			return nil
 		}
-		_, err := tx.Exec(ctx, `
+		prepared, mediaCreated, err = persistProtectedMedia(prepared)
+		if err != nil {
+			return err
+		}
+		var faceRedactedAt any
+		if !prepared.FaceRedactedAt.IsZero() {
+			faceRedactedAt = prepared.FaceRedactedAt
+		}
+		_, err = tx.Exec(ctx, `
 			INSERT INTO visual_memories (
 				id, owner_id, created_at, expires_at, summary,
 				object_labels, extracted_text, scene_description, source,
-				observation_hash, embedding, embedding_model
+				observation_hash, embedding, embedding_model,
+				media_storage_key, media_content_type, face_redacted_at,
+				redaction_version
 			) VALUES (
 				$1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''),
-				$9, $10, NULLIF($11, '')::vector, NULLIF($12, '')
+				$9, $10, NULLIF($11, '')::vector, NULLIF($12, ''),
+				NULLIF($13, ''), NULLIF($14, ''), $15, NULLIF($16, '')
 			)`,
 			prepared.ID, prepared.OwnerID, prepared.CreatedAt, prepared.ExpiresAt,
 			prepared.Summary, prepared.ObjectLabels, prepared.ExtractedText,
 			prepared.SceneDescription, prepared.Source, prepared.ObservationHash,
 			embeddingLiteral(prepared.Embedding), prepared.EmbeddingModel,
+			prepared.MediaStorageKey, prepared.MediaContentType,
+			faceRedactedAt, prepared.RedactionVersion,
 		)
 		if err == nil {
-			_, err = tx.Exec(ctx, `
+			rows, queryErr := tx.Query(ctx, `
 				WITH excess AS (
 					SELECT id
 					FROM visual_memories
@@ -580,15 +780,35 @@ func (s *postgresMemoryStore) Save(
 					OFFSET $2
 				)
 				DELETE FROM visual_memories
-				WHERE owner_id = $1 AND id IN (SELECT id FROM excess)`,
+				WHERE owner_id = $1 AND id IN (SELECT id FROM excess)
+				RETURNING COALESCE(media_storage_key, '')`,
 				prepared.OwnerID, maximumOwnerMemories,
 			)
-			if err == nil {
-				saved = true
+			if queryErr != nil {
+				return queryErr
 			}
+			for rows.Next() {
+				var key string
+				if scanErr := rows.Scan(&key); scanErr != nil {
+					rows.Close()
+					return scanErr
+				}
+				removedMediaKeys = append(removedMediaKeys, key)
+			}
+			rows.Close()
+			if rows.Err() != nil {
+				return rows.Err()
+			}
+			saved = true
 		}
 		return err
 	})
+	if err != nil && mediaCreated {
+		removeProtectedMedia(prepared.MediaStorageKey)
+	}
+	if err == nil {
+		removeProtectedMediaKeys(removedMediaKeys)
+	}
 	return saved, err
 }
 
@@ -601,19 +821,20 @@ func (s *postgresMemoryStore) Search(
 	limit int,
 ) (MemorySearchResult, error) {
 	items := make([]MemoryObservation, 0, 200)
+	removedMediaKeys := make([]string, 0)
 	err := withUserTransaction(ctx, ownerID, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(
-			ctx,
-			`DELETE FROM visual_memories WHERE owner_id = $1 AND expires_at <= now()`,
-			ownerID,
-		); err != nil {
+		expiredKeys, err := deleteExpiredPostgresMemories(ctx, tx, ownerID)
+		if err != nil {
 			return err
 		}
+		removedMediaKeys = append(removedMediaKeys, expiredKeys...)
 		rows, err := tx.Query(ctx, `
 			SELECT id::text, owner_id::text, created_at, expires_at, summary,
 			       object_labels, COALESCE(extracted_text, ''),
 			       COALESCE(scene_description, ''), source, observation_hash,
-			       COALESCE(embedding_model, '')
+			       COALESCE(embedding_model, ''), COALESCE(media_storage_key, ''),
+			       COALESCE(media_content_type, ''), face_redacted_at,
+			       COALESCE(redaction_version, '')
 			FROM visual_memories
 			WHERE owner_id = $1 AND expires_at > now()
 			ORDER BY created_at DESC
@@ -624,12 +845,7 @@ func (s *postgresMemoryStore) Search(
 		defer rows.Close()
 		for rows.Next() {
 			var item MemoryObservation
-			if err := rows.Scan(
-				&item.ID, &item.OwnerID, &item.CreatedAt, &item.ExpiresAt,
-				&item.Summary, &item.ObjectLabels, &item.ExtractedText,
-				&item.SceneDescription, &item.Source, &item.ObservationHash,
-				&item.EmbeddingModel,
-			); err != nil {
+			if err := scanMemory(rows, &item); err != nil {
 				return err
 			}
 			items = append(items, item)
@@ -639,6 +855,7 @@ func (s *postgresMemoryStore) Search(
 	if err != nil {
 		return MemorySearchResult{}, err
 	}
+	removeProtectedMediaKeys(removedMediaKeys)
 
 	// pgvector performs the semantic ranking when a query embedding exists.
 	if len(embedding) == 768 && embeddingModel != "" {
@@ -648,7 +865,9 @@ func (s *postgresMemoryStore) Search(
 				SELECT id::text, owner_id::text, created_at, expires_at, summary,
 				       object_labels, COALESCE(extracted_text, ''),
 				       COALESCE(scene_description, ''), source, observation_hash,
-				       COALESCE(embedding_model, ''),
+				       COALESCE(embedding_model, ''), COALESCE(media_storage_key, ''),
+				       COALESCE(media_content_type, ''), face_redacted_at,
+				       COALESCE(redaction_version, ''),
 				       1 - (embedding <=> $2::vector) AS score
 				FROM visual_memories
 				WHERE owner_id = $1 AND expires_at > now()
@@ -662,12 +881,7 @@ func (s *postgresMemoryStore) Search(
 			for rows.Next() {
 				var item MemoryObservation
 				var score float64
-				if err := rows.Scan(
-					&item.ID, &item.OwnerID, &item.CreatedAt, &item.ExpiresAt,
-					&item.Summary, &item.ObjectLabels, &item.ExtractedText,
-					&item.SceneDescription, &item.Source, &item.ObservationHash,
-					&item.EmbeddingModel, &score,
-				); err != nil {
+				if err := scanMemory(rows, &item, &score); err != nil {
 					return err
 				}
 				if score >= 0.35 {
@@ -686,17 +900,153 @@ func (s *postgresMemoryStore) Search(
 	return rankMemoryItems(items, query, nil, "", limit), nil
 }
 
+func (s *postgresMemoryStore) List(
+	ctx context.Context,
+	ownerID string,
+	limit int,
+	offset int,
+) ([]MemoryObservation, error) {
+	if limit < 1 || limit > 100 {
+		limit = 50
+	}
+	if offset < 0 || offset > maximumOwnerMemories {
+		offset = 0
+	}
+	items := make([]MemoryObservation, 0, limit)
+	removedMediaKeys := make([]string, 0)
+	err := withUserTransaction(ctx, ownerID, func(tx pgx.Tx) error {
+		expiredKeys, err := deleteExpiredPostgresMemories(ctx, tx, ownerID)
+		if err != nil {
+			return err
+		}
+		removedMediaKeys = append(removedMediaKeys, expiredKeys...)
+		rows, err := tx.Query(ctx, `
+			SELECT id::text, owner_id::text, created_at, expires_at, summary,
+			       object_labels, COALESCE(extracted_text, ''),
+			       COALESCE(scene_description, ''), source, observation_hash,
+			       COALESCE(embedding_model, ''), COALESCE(media_storage_key, ''),
+			       COALESCE(media_content_type, ''), face_redacted_at,
+			       COALESCE(redaction_version, '')
+			FROM visual_memories
+			WHERE owner_id = $1 AND expires_at > now()
+			ORDER BY created_at DESC, id DESC
+			LIMIT $2 OFFSET $3`, ownerID, limit, offset)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var item MemoryObservation
+			if err := scanMemory(rows, &item); err != nil {
+				return err
+			}
+			items = append(items, item)
+		}
+		return rows.Err()
+	})
+	if err == nil {
+		removeProtectedMediaKeys(removedMediaKeys)
+	}
+	return items, err
+}
+
+func (s *postgresMemoryStore) Get(
+	ctx context.Context,
+	ownerID string,
+	memoryID string,
+) (MemoryObservation, bool, error) {
+	if !validUUID(memoryID) {
+		return MemoryObservation{}, false, errors.New("invalid memory ID")
+	}
+	var item MemoryObservation
+	found := false
+	err := withUserTransaction(ctx, ownerID, func(tx pgx.Tx) error {
+		row := tx.QueryRow(ctx, `
+			SELECT id::text, owner_id::text, created_at, expires_at, summary,
+			       object_labels, COALESCE(extracted_text, ''),
+			       COALESCE(scene_description, ''), source, observation_hash,
+			       COALESCE(embedding_model, ''), COALESCE(media_storage_key, ''),
+			       COALESCE(media_content_type, ''), face_redacted_at,
+			       COALESCE(redaction_version, '')
+			FROM visual_memories
+			WHERE owner_id = $1 AND id = $2 AND expires_at > now()`, ownerID, memoryID)
+		if err := scanMemory(row, &item); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		found = true
+		return nil
+	})
+	return item, found, err
+}
+
+func (s *postgresMemoryStore) Delete(
+	ctx context.Context,
+	ownerID string,
+	memoryID string,
+) (bool, error) {
+	if !validUUID(memoryID) {
+		return false, errors.New("invalid memory ID")
+	}
+	deleted := false
+	mediaKey := ""
+	err := withUserTransaction(ctx, ownerID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(
+			ctx,
+			`DELETE FROM visual_memories
+			 WHERE owner_id = $1 AND id = $2
+			 RETURNING COALESCE(media_storage_key, '')`,
+			ownerID,
+			memoryID,
+		).Scan(&mediaKey)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		deleted = err == nil
+		return err
+	})
+	if err == nil && deleted {
+		removeProtectedMedia(mediaKey)
+	}
+	return deleted, err
+}
+
 func (s *postgresMemoryStore) DeleteAll(
 	ctx context.Context,
 	ownerID string,
 ) (int64, error) {
 	var deleted int64
+	mediaKeys := make([]string, 0)
 	err := withUserTransaction(ctx, ownerID, func(tx pgx.Tx) error {
-		result, err := tx.Exec(ctx, `DELETE FROM visual_memories WHERE owner_id = $1`, ownerID)
-		if err == nil {
-			deleted = result.RowsAffected()
+		rows, err := tx.Query(
+			ctx,
+			`DELETE FROM visual_memories
+			 WHERE owner_id = $1
+			 RETURNING COALESCE(media_storage_key, '')`,
+			ownerID,
+		)
+		if err != nil {
+			return err
 		}
-		return err
+		for rows.Next() {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				rows.Close()
+				return err
+			}
+			mediaKeys = append(mediaKeys, key)
+			deleted++
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return nil
 	})
+	if err == nil {
+		removeProtectedMediaKeys(mediaKeys)
+	}
 	return deleted, err
 }

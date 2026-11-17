@@ -9,11 +9,14 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from perception_engine import ModelUnavailableError, PerceptionEngine
+from privacy_processor import PrivacyProcessor
+from privacy_routes import configure_privacy_processor
 from security import require_service_token
 
 _log = logging.getLogger(__name__)
 _detection_slots = asyncio.Semaphore(1)
 _perception_engine = PerceptionEngine()
+configure_privacy_processor(PrivacyProcessor(_perception_engine.modules["general"]))
 
 
 def load_detection_model():
@@ -118,6 +121,7 @@ async def detect(file: UploadFile = File(...)):
 # compatibility entry point, but starting main:app can no longer omit OCR.
 from embedding_routes import router as embedding_router  # noqa: E402
 from ocr_routes import router as ocr_router  # noqa: E402
+from privacy_routes import router as privacy_router  # noqa: E402
 from question_routes import router as question_router  # noqa: E402
 from scene_routes import router as scene_router  # noqa: E402
 
@@ -125,3 +129,4 @@ app.include_router(ocr_router)
 app.include_router(scene_router)
 app.include_router(question_router)
 app.include_router(embedding_router)
+app.include_router(privacy_router)

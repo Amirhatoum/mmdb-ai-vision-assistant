@@ -179,3 +179,51 @@ CREATE POLICY visual_memories_delete_own
 
 -- Application code must actually perform face redaction.
 -- A timestamp alone cannot prove that an image was redacted.
+
+CREATE TABLE IF NOT EXISTS conversation_turns (
+    id uuid PRIMARY KEY,
+    owner_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    question text NOT NULL CHECK (length(question) BETWEEN 1 AND 500),
+    answer text NOT NULL CHECK (length(answer) BETWEEN 1 AND 1200),
+    language text NOT NULL CHECK (language IN ('en', 'ar')),
+    source text NOT NULL CHECK (length(source) BETWEEN 1 AND 120),
+    used_cloud boolean NOT NULL DEFAULT false,
+    captured_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS conversation_turns_owner_created_idx
+    ON conversation_turns (owner_id, created_at DESC);
+
+REVOKE ALL ON TABLE conversation_turns FROM PUBLIC;
+GRANT SELECT, INSERT, DELETE ON TABLE conversation_turns TO mmdb_app;
+
+ALTER TABLE conversation_turns ENABLE ROW LEVEL SECURITY;
+ALTER TABLE conversation_turns FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS conversation_turns_select_own ON conversation_turns;
+CREATE POLICY conversation_turns_select_own
+    ON conversation_turns
+    FOR SELECT
+    TO mmdb_app
+    USING (
+        owner_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid
+    );
+
+DROP POLICY IF EXISTS conversation_turns_insert_own ON conversation_turns;
+CREATE POLICY conversation_turns_insert_own
+    ON conversation_turns
+    FOR INSERT
+    TO mmdb_app
+    WITH CHECK (
+        owner_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid
+    );
+
+DROP POLICY IF EXISTS conversation_turns_delete_own ON conversation_turns;
+CREATE POLICY conversation_turns_delete_own
+    ON conversation_turns
+    FOR DELETE
+    TO mmdb_app
+    USING (
+        owner_id = NULLIF(current_setting('app.current_user_id', true), '')::uuid
+    );

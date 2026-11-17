@@ -1,0 +1,31 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiError, DashboardApi } from './api'
+
+describe('DashboardApi', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('sends the access token and parses a real session contract', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      authenticated: true,
+      userId: '11111111-1111-4111-8111-111111111111',
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+
+    const result = await new DashboardApi('signed-token').session()
+
+    expect(result.authenticated).toBe(true)
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/session', expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Bearer signed-token' }),
+    }))
+  })
+
+  it('surfaces backend errors without treating them as data', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      JSON.stringify({ error: 'visual memory is unavailable' }),
+      { status: 503, headers: { 'Content-Type': 'application/json' } },
+    ))
+
+    await expect(new DashboardApi('signed-token').memories()).rejects.toEqual(
+      new ApiError('visual memory is unavailable', 503),
+    )
+  })
+})

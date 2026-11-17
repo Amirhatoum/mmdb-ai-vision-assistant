@@ -18,8 +18,11 @@ var (
 )
 
 type VisionSession struct {
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx       context.Context
+	cancel    context.CancelFunc
+	closeOnce sync.Once
+	sessionID string
+	startedAt time.Time
 
 	mu      sync.Mutex
 	channel *webrtc.DataChannel
@@ -32,6 +35,8 @@ type VisionSession struct {
 	userID                string
 	memoryEnabled         bool
 	memorySemanticConsent bool
+	memoryMediaConsent    bool
+	liveViewConsent       bool
 
 	stateMu           sync.RWMutex
 	latestFrame       RawFrame
@@ -46,10 +51,12 @@ type VisionSession struct {
 
 func newVisionSession(userID string) *VisionSession {
 	ctx, cancel := context.WithCancel(context.Background())
-
-	return &VisionSession{
+	sessionID, _ := newMemoryID()
+	session := &VisionSession{
 		ctx:                ctx,
 		cancel:             cancel,
+		sessionID:          sessionID,
+		startedAt:          time.Now().UTC(),
 		ocrRequests:        make(chan string, 1),
 		ocrSlots:           make(chan struct{}, 1),
 		assistantSlots:     make(chan struct{}, 1),
@@ -57,6 +64,8 @@ func newVisionSession(userID string) *VisionSession {
 		memoryRequestSlots: make(chan struct{}, 1),
 		userID:             userID,
 	}
+	registerVisionSession(session)
+	return session
 }
 
 func (s *VisionSession) updateLatestFrame(frame RawFrame, capturedAt time.Time) {
@@ -82,7 +91,10 @@ func (s *VisionSession) assistantSnapshot() assistantSnapshot {
 }
 
 func (s *VisionSession) close() {
-	s.cancel()
+	s.closeOnce.Do(func() {
+		s.cancel()
+		unregisterVisionSession(s)
+	})
 }
 
 func (s *VisionSession) send(message any) error {
@@ -125,17 +137,19 @@ func (s *VisionSession) publishDetections(
 	}
 
 	err := s.send(struct {
-		Type        string      `json:"type"`
-		Version     int         `json:"version"`
-		CapturedAt  string      `json:"capturedAt"`
-		ProcessedAt string      `json:"processedAt"`
-		Objects     []Detection `json:"objects"`
+		Type               string              `json:"type"`
+		Version            int                 `json:"version"`
+		CapturedAt         string              `json:"capturedAt"`
+		ProcessedAt        string              `json:"processedAt"`
+		Objects            []Detection         `json:"objects"`
+		GroundSegmentation *GroundSegmentation `json:"groundSegmentation,omitempty"`
 	}{
-		Type:        "vision.detections",
-		Version:     1,
-		CapturedAt:  capturedAt.Format(time.RFC3339Nano),
-		ProcessedAt: processedAt.Format(time.RFC3339Nano),
-		Objects:     objects,
+		Type:               "vision.detections",
+		Version:            1,
+		CapturedAt:         capturedAt.Format(time.RFC3339Nano),
+		ProcessedAt:        processedAt.Format(time.RFC3339Nano),
+		Objects:            objects,
+		GroundSegmentation: result.GroundSegmentation,
 	})
 
 	if err == nil {
@@ -450,6 +464,8 @@ func webrtcOfferHandler(
 					Context         []AssistantContextTurn `json:"context"`
 					MemoryEnabled   bool                   `json:"memoryEnabled"`
 					SemanticConsent bool                   `json:"semanticConsent"`
+					MediaConsent    bool                   `json:"mediaConsent"`
+					LiveViewConsent bool                   `json:"liveViewConsent"`
 					Query           string                 `json:"query"`
 				}
 
@@ -494,7 +510,11 @@ func webrtcOfferHandler(
 						_ = session.sendMemoryError(command.RequestID, "The memory configuration request is invalid.")
 						break
 					}
-					session.configureMemory(command.MemoryEnabled, command.SemanticConsent)
+					session.configureMemory(
+						command.MemoryEnabled,
+						command.SemanticConsent,
+						command.MediaConsent,
+					)
 					_ = session.send(map[string]any{
 						"type":                  "memory.configured",
 						"version":               1,
@@ -502,7 +522,19 @@ func webrtcOfferHandler(
 						"enabled":               command.MemoryEnabled,
 						"semanticConsent":       command.MemoryEnabled && command.SemanticConsent,
 						"semanticServerEnabled": memoryEmbeddingsEnabled(),
+						"mediaConsent":          command.MemoryEnabled && command.MediaConsent && protectedMemoryMediaEnabled(),
+						"mediaServerEnabled":    protectedMemoryMediaEnabled(),
 						"storage":               memoryStoreStatus(),
+					})
+				case "dashboard.live.configure":
+					if !validAssistantID(command.RequestID) {
+						break
+					}
+					session.setLiveViewConsent(command.LiveViewConsent)
+					_ = session.send(map[string]any{
+						"type": "dashboard.live.configured", "version": 1,
+						"requestId": command.RequestID,
+						"enabled":   command.LiveViewConsent,
 					})
 				case "memory.search":
 					if err := session.requestMemorySearch(

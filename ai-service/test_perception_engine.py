@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from perception_engine import serialize_result
+from perception_engine import serialize_ground_segmentation, serialize_result
 from relative_depth import relative_proximity_for_boxes
 
 
@@ -58,6 +58,37 @@ class PerceptionContractTests(unittest.TestCase):
         depth = np.ones((10, 10), dtype=np.float32)
         boxes = [{"left": 0.0, "top": 0.0, "right": 1.0, "bottom": 1.0}]
         self.assertEqual(relative_proximity_for_boxes(depth, boxes), ["unknown"])
+
+    def test_ground_segmentation_reports_coverage_without_a_safety_claim(self):
+        class _SidewalkBox:
+            cls = _TensorValue(0)
+            conf = _TensorValue(0.91)
+
+        class _PersonBox:
+            cls = _TensorValue(1)
+            conf = _TensorValue(0.99)
+
+        class _Masks:
+            data = np.stack(
+                [
+                    np.ones((4, 4), dtype=np.float32),
+                    np.ones((4, 4), dtype=np.float32),
+                ]
+            )
+
+        class _SegmentationResult:
+            masks = _Masks()
+            boxes = [_SidewalkBox(), _PersonBox()]
+            names = {0: "sidewalk", 1: "person"}
+
+        result = serialize_ground_segmentation(
+            _SegmentationResult(), 8, 8, source="licensed-sidewalk-model"
+        )
+        self.assertEqual(result["status"], "observed")
+        self.assertEqual(len(result["regions"]), 1)
+        self.assertEqual(result["regions"][0]["name"], "sidewalk")
+        self.assertEqual(result["centerPathCoverage"], 1.0)
+        self.assertNotIn("safe", result)
 
 
 if __name__ == "__main__":

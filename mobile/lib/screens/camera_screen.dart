@@ -32,6 +32,7 @@ class _CameraScreenState extends State<CameraScreen>
 
   Timer? _freshnessTimer;
   Timer? _ocrTimeout;
+  Timer? _handsFreeTimer;
 
   bool _rendererReady = false;
   bool _isStarting = false;
@@ -45,7 +46,13 @@ class _CameraScreenState extends State<CameraScreen>
   bool _cloudImageConsent = false;
   bool _memoryEnabled = true;
   bool _semanticMemoryConsent = false;
+  bool _protectedMediaConsent = false;
   bool _memoryBusy = false;
+  bool _dashboardLiveConsent = false;
+  bool _dashboardLiveBusy = false;
+  bool _handsFreeEnabled = true;
+  bool _handsFreeArming = false;
+  bool _naturalVoiceEnabled = false;
 
   String _status = 'Ready to start';
   String? _errorMessage;
@@ -90,8 +97,7 @@ class _CameraScreenState extends State<CameraScreen>
 
     WidgetsBinding.instance.addObserver(this);
     alertCoordinator = SceneAlertCoordinator(
-      speaker: (text, language) =>
-          speechService.speak(text, language: language),
+      speaker: _speakAlertAndRearm,
       cancelSpeech: speechService.stopSpeaking,
     );
     _initializeRenderer();
@@ -109,12 +115,97 @@ class _CameraScreenState extends State<CameraScreen>
       if (!mounted) return;
 
       setState(() => _rendererReady = true);
+      _scheduleHandsFreeListening(const Duration(milliseconds: 800));
     } catch (error) {
       if (!mounted) return;
 
       setState(() {
         _errorMessage = 'Camera preview unavailable: $error';
       });
+    }
+  }
+
+  Future<void> _speakAlertAndRearm(String text, String language) async {
+    _handsFreeTimer?.cancel();
+    await speechService.speak(text, language: language);
+    _scheduleHandsFreeListening(const Duration(milliseconds: 500));
+  }
+
+  void _scheduleHandsFreeListening([
+    Duration delay = const Duration(milliseconds: 400),
+  ]) {
+    _handsFreeTimer?.cancel();
+    if (!mounted ||
+        !_handsFreeEnabled ||
+        _speechMuted ||
+        _isStopping ||
+        _voiceUnderstanding ||
+        _voiceSpeaking) {
+      return;
+    }
+    _handsFreeTimer = Timer(delay, () {
+      if (!mounted || !_handsFreeEnabled || _handsFreeArming) return;
+      if (_assistantActive) {
+        unawaited(_startVoiceInput(automatic: true));
+      } else if (!_isStarting) {
+        unawaited(_listenForStartCommand());
+      }
+    });
+  }
+
+  Future<void> _listenForStartCommand() async {
+    if (!_handsFreeEnabled ||
+        _assistantActive ||
+        _isStarting ||
+        _isStopping ||
+        _handsFreeArming) {
+      return;
+    }
+    _handsFreeArming = true;
+    final session = _sessionId;
+    try {
+      await speechService.listen(
+        language: _speechLanguage,
+        onTranscript: (transcript, _) {
+          if (!mounted || session != _sessionId || _assistantActive) return;
+          setState(() {
+            _liveTranscript = transcript;
+            _voiceStatus = 'Listening for Start Assistant...';
+          });
+        },
+        onQuestion: (question) async {
+          if (!mounted || session != _sessionId || _assistantActive) return;
+          final command = VoiceCommandProcessor.process(
+            question: question,
+            language: _speechLanguage,
+          );
+          if (command.action == VoiceCommandAction.startAssistant) {
+            setState(() {
+              _voiceStatus = 'Starting assistant...';
+              _liveTranscript = '';
+            });
+            await _startAssistant();
+          } else {
+            _scheduleHandsFreeListening(const Duration(milliseconds: 500));
+          }
+        },
+        onError: (message) {
+          if (!mounted || session != _sessionId) return;
+          setState(() {
+            _voiceStatus = 'Say Start Assistant or use the start button';
+            _voiceError = message;
+          });
+          if (!message.toLowerCase().contains('permission')) {
+            _scheduleHandsFreeListening(const Duration(seconds: 2));
+          }
+        },
+      );
+    } catch (error) {
+      if (mounted && session == _sessionId) {
+        setState(() => _voiceError = _displayError(error));
+      }
+    } finally {
+      _handsFreeArming = false;
     }
   }
 
@@ -226,12 +317,14 @@ class _CameraScreenState extends State<CameraScreen>
     });
   }
 
-  Future<void> _startVoiceInput() async {
+  Future<void> _startVoiceInput({bool automatic = false}) async {
     if (!_assistantActive || _voiceListening || _voiceUnderstanding) return;
 
     final session = _sessionId;
     final turn = ++_voiceTurnId;
-    await alertCoordinator.beginExplicitResponse();
+    if (!automatic) {
+      await alertCoordinator.beginExplicitResponse();
+    }
     if (!mounted ||
         session != _sessionId ||
         turn != _voiceTurnId ||
@@ -281,13 +374,36 @@ class _CameraScreenState extends State<CameraScreen>
             }
           });
         },
-        onError: (message) => _handleVoiceError(message, session, turn),
+        onError: (message) => automatic
+            ? _handleAutomaticVoiceError(message, session, turn)
+            : _handleVoiceError(message, session, turn),
         onQuestion: (question) {
-          unawaited(_handleVoiceQuestion(question, session, turn));
+          unawaited(() async {
+            if (automatic) {
+              await alertCoordinator.beginExplicitResponse();
+            }
+            await _handleVoiceQuestion(question, session, turn);
+          }());
         },
       );
     } catch (error) {
-      _handleVoiceError(_displayError(error), session, turn);
+      if (automatic) {
+        _handleAutomaticVoiceError(_displayError(error), session, turn);
+      } else {
+        _handleVoiceError(_displayError(error), session, turn);
+      }
+    }
+  }
+
+  void _handleAutomaticVoiceError(String message, int session, int turn) {
+    if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+    setState(() {
+      _voiceState = VoiceInteractionState.idle;
+      _voiceStatus = 'Ready for a spoken or typed question';
+      _voiceError = message;
+    });
+    if (!message.toLowerCase().contains('permission')) {
+      _scheduleHandsFreeListening(const Duration(seconds: 2));
     }
   }
 
@@ -318,6 +434,7 @@ class _CameraScreenState extends State<CameraScreen>
           _voiceStatus = 'Ready for a spoken or typed question';
         });
         alertCoordinator.endExplicitResponse();
+        _scheduleHandsFreeListening();
       }
     }
   }
@@ -332,6 +449,7 @@ class _CameraScreenState extends State<CameraScreen>
       _liveTranscript = '';
     });
     alertCoordinator.endExplicitResponse();
+    _scheduleHandsFreeListening();
   }
 
   Future<void> _submitTypedQuestion() async {
@@ -377,6 +495,16 @@ class _CameraScreenState extends State<CameraScreen>
     );
 
     switch (command.action) {
+      case VoiceCommandAction.startAssistant:
+        setState(() {
+          _voiceState = VoiceInteractionState.idle;
+          _voiceStatus = 'Assistant is already active';
+        });
+        alertCoordinator.endExplicitResponse();
+        _scheduleHandsFreeListening();
+        _scheduleHandsFreeListening();
+        return;
+
       case VoiceCommandAction.askVision:
         await _answerVisualQuestion(question, session, turn);
         return;
@@ -416,6 +544,7 @@ class _CameraScreenState extends State<CameraScreen>
             _voiceStatus = 'Speech stopped';
           });
           alertCoordinator.endExplicitResponse();
+          _scheduleHandsFreeListening();
         }
         return;
 
@@ -550,12 +679,14 @@ class _CameraScreenState extends State<CameraScreen>
       final configuration = await webRTCService.configureMemory(
         enabled: _memoryEnabled,
         semanticConsent: _semanticMemoryConsent,
+        mediaConsent: _protectedMediaConsent,
       );
       if (!mounted || session != _sessionId) return;
       setState(() {
         _memoryConfiguration = configuration;
         _memoryEnabled = configuration.enabled;
         _semanticMemoryConsent = configuration.semanticConsent;
+        _protectedMediaConsent = configuration.mediaConsent;
         _memoryStatus = _memoryConfigurationStatus(configuration);
       });
     } catch (error) {
@@ -618,6 +749,30 @@ class _CameraScreenState extends State<CameraScreen>
     }
   }
 
+  Future<void> _configureDashboardLiveView(bool enabled) async {
+    if (!_assistantActive || _dashboardLiveBusy) return;
+    final session = _sessionId;
+    setState(() => _dashboardLiveBusy = true);
+    try {
+      final confirmed = await webRTCService.configureDashboardLiveView(
+        enabled: enabled,
+      );
+      if (!mounted || session != _sessionId) return;
+      setState(() => _dashboardLiveConsent = confirmed);
+    } catch (error) {
+      if (!mounted || session != _sessionId) return;
+      setState(() {
+        _dashboardLiveConsent = false;
+        _errorMessage =
+            'Dashboard live view unavailable: ${_displayError(error)}';
+      });
+    } finally {
+      if (mounted && session == _sessionId) {
+        setState(() => _dashboardLiveBusy = false);
+      }
+    }
+  }
+
   Future<void> _answerVoiceLocation(int session, int turn) async {
     try {
       final location = await locationService.getCurrentLocation();
@@ -664,7 +819,11 @@ class _CameraScreenState extends State<CameraScreen>
     });
 
     try {
-      await speechService.speak(answer, language: _speechLanguage);
+      await speechService.speak(
+        answer,
+        language: _speechLanguage,
+        preferNatural: _naturalVoiceEnabled,
+      );
     } catch (speechError) {
       if (mounted && session == _sessionId && turn == _voiceTurnId) {
         setState(() {
@@ -678,6 +837,7 @@ class _CameraScreenState extends State<CameraScreen>
           _voiceStatus = 'Ready for a spoken or typed question';
         });
         alertCoordinator.endExplicitResponse();
+        _scheduleHandsFreeListening();
       }
     }
   }
@@ -702,6 +862,7 @@ class _CameraScreenState extends State<CameraScreen>
       _voiceStatus = 'Speech stopped';
     });
     alertCoordinator.endExplicitResponse();
+    _scheduleHandsFreeListening();
   }
 
   Future<void> _setSpeechMuted(bool value) async {
@@ -715,7 +876,30 @@ class _CameraScreenState extends State<CameraScreen>
         _voiceStatus = 'Speech muted; answers remain visible';
       });
       alertCoordinator.endExplicitResponse();
+      _scheduleHandsFreeListening();
+    } else if (mounted) {
+      _scheduleHandsFreeListening();
     }
+  }
+
+  Future<void> _setHandsFreeEnabled(bool value) async {
+    _handsFreeTimer?.cancel();
+    setState(() {
+      _handsFreeEnabled = value;
+      _voiceError = null;
+      _voiceStatus = value
+          ? (_assistantActive
+                ? 'Ready for a spoken question'
+                : 'Listening for Start Assistant')
+          : 'Hands-free foreground listening is off';
+    });
+    if (!value) {
+      ++_voiceTurnId;
+      await speechService.stopListening();
+      if (mounted) setState(() => _voiceState = VoiceInteractionState.idle);
+      return;
+    }
+    _scheduleHandsFreeListening();
   }
 
   Future<void> _readText() async {
@@ -794,6 +978,7 @@ class _CameraScreenState extends State<CameraScreen>
       );
     } else {
       alertCoordinator.endExplicitResponse();
+      _scheduleHandsFreeListening();
     }
   }
 
@@ -807,6 +992,7 @@ class _CameraScreenState extends State<CameraScreen>
     } finally {
       if (mounted && session == _sessionId) {
         alertCoordinator.endExplicitResponse();
+        _scheduleHandsFreeListening();
       }
     }
   }
@@ -823,11 +1009,16 @@ class _CameraScreenState extends State<CameraScreen>
       _ocrError = message;
     });
     alertCoordinator.endExplicitResponse();
+    _scheduleHandsFreeListening();
   }
 
   Future<void> _speakText(String text, {String? language}) async {
     try {
-      await speechService.speak(text, language: language ?? _speechLanguage);
+      await speechService.speak(
+        text,
+        language: language ?? _speechLanguage,
+        preferNatural: _naturalVoiceEnabled,
+      );
     } catch (error) {
       debugPrint('Speech playback unavailable: $error');
       if (mounted) {
@@ -938,9 +1129,11 @@ class _CameraScreenState extends State<CameraScreen>
           _memoryConfiguration = memoryConfiguration;
           _memoryEnabled = memoryConfiguration.enabled;
           _semanticMemoryConsent = memoryConfiguration.semanticConsent;
+          _protectedMediaConsent = memoryConfiguration.mediaConsent;
           _memoryStatus = _memoryConfigurationStatus(memoryConfiguration);
         }
       });
+      _scheduleHandsFreeListening(const Duration(milliseconds: 600));
     } catch (error) {
       if (!mounted || session != _sessionId) return;
 
@@ -958,6 +1151,7 @@ class _CameraScreenState extends State<CameraScreen>
   Future<void> _stopAssistant() async {
     if (_isStopping) return;
 
+    _handsFreeTimer?.cancel();
     ++_sessionId;
     ++_voiceTurnId;
     _ocrTimeout?.cancel();
@@ -975,6 +1169,8 @@ class _CameraScreenState extends State<CameraScreen>
       _ocrError = null;
       _ocrRequestId = null;
       _memoryBusy = false;
+      _dashboardLiveBusy = false;
+      _dashboardLiveConsent = false;
       _voiceState = VoiceInteractionState.idle;
       _voiceStatus = 'Ready for a spoken or typed question';
       _liveTranscript = '';
@@ -1008,6 +1204,7 @@ class _CameraScreenState extends State<CameraScreen>
     } finally {
       if (mounted) {
         setState(() => _isStopping = false);
+        _scheduleHandsFreeListening(const Duration(milliseconds: 700));
       }
     }
   }
@@ -1019,6 +1216,10 @@ class _CameraScreenState extends State<CameraScreen>
       if (_assistantActive || _isStarting) {
         unawaited(_stopAssistant());
       }
+      _handsFreeTimer?.cancel();
+      unawaited(speechService.stopListening());
+    } else if (state == AppLifecycleState.resumed) {
+      _scheduleHandsFreeListening(const Duration(milliseconds: 800));
     }
   }
 
@@ -1028,6 +1229,7 @@ class _CameraScreenState extends State<CameraScreen>
 
     _freshnessTimer?.cancel();
     _ocrTimeout?.cancel();
+    _handsFreeTimer?.cancel();
     _typedQuestionController.dispose();
 
     ++_sessionId;
@@ -1090,6 +1292,17 @@ class _CameraScreenState extends State<CameraScreen>
             'Door: ${_latestScene!.doorState.replaceAll('_', ' ')} · '
             'Path: ${_latestScene!.pathState.replaceAll('_', ' ')}',
             style: const TextStyle(color: Colors.white70, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (result.groundSegmentation case final ground?) ...[
+          Text(
+            ground.status == 'observed' && ground.regions.isNotEmpty
+                ? 'Model-labeled ground: ${ground.regions.map((region) => region.name).join(', ')} · '
+                      'center-frame mask coverage ${(ground.centerPathCoverage * 100).round()}%. '
+                      'This is not a crossing-safety assessment.'
+                : 'No supported road or sidewalk surface was identified by the configured segmentation model.',
+            style: const TextStyle(color: Colors.white60, fontSize: 12),
           ),
           const SizedBox(height: 8),
         ],
@@ -1167,6 +1380,22 @@ class _CameraScreenState extends State<CameraScreen>
             color: Colors.transparent,
             child: SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
+              title: const Text(
+                'Hands-free foreground listening',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              subtitle: const Text(
+                'Listen for Start Assistant, Stop Assistant, and spoken questions while this screen is in the foreground.',
+                style: TextStyle(color: Colors.white54, fontSize: 11),
+              ),
+              value: _handsFreeEnabled,
+              onChanged: (value) => unawaited(_setHandsFreeEnabled(value)),
+            ),
+          ),
+          Material(
+            color: Colors.transparent,
+            child: SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
               dense: true,
               title: const Text(
                 'Read recognized text aloud',
@@ -1191,6 +1420,25 @@ class _CameraScreenState extends State<CameraScreen>
               onChanged: (value) {
                 setState(() => _alertsMuted = value);
                 unawaited(alertCoordinator.setMuted(value || _speechMuted));
+              },
+            ),
+          ),
+          Material(
+            color: Colors.transparent,
+            child: SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text(
+                'Natural cloud voice for requested answers',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              subtitle: const Text(
+                'Off by default. Requires server-side ElevenLabs credentials and paid-use approval. Hazard warnings always use immediate phone speech.',
+                style: TextStyle(color: Colors.white54, fontSize: 11),
+              ),
+              value: _naturalVoiceEnabled,
+              onChanged: (value) {
+                setState(() => _naturalVoiceEnabled = value);
               },
             ),
           ),
@@ -1423,8 +1671,7 @@ class _CameraScreenState extends State<CameraScreen>
           ),
           const SizedBox(height: 6),
           const Text(
-            'Push to talk uses an installed Android speech service. '
-            'No always-listening wake word is enabled.',
+            'Foreground control uses the installed phone speech service. It pauses during assistant speech to prevent self-triggering and does not claim background activation.',
             style: TextStyle(color: Colors.white60, fontSize: 11),
           ),
         ],
@@ -1559,8 +1806,29 @@ class _CameraScreenState extends State<CameraScreen>
                 ? (value) {
                     setState(() {
                       _memoryEnabled = value;
-                      if (!value) _semanticMemoryConsent = false;
+                      if (!value) {
+                        _semanticMemoryConsent = false;
+                        _protectedMediaConsent = false;
+                      }
                     });
+                    unawaited(_configureMemoryPreferences());
+                  }
+                : null,
+          ),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Save privacy-protected snapshots',
+              style: TextStyle(color: Colors.white70, fontSize: 13),
+            ),
+            subtitle: const Text(
+              'Off by default. Faces and detected people are anonymized before an image can be stored. Failed privacy processing stores no image.',
+              style: TextStyle(color: Colors.white54, fontSize: 11),
+            ),
+            value: _protectedMediaConsent,
+            onChanged: _assistantActive && _memoryEnabled && !_memoryBusy
+                ? (value) {
+                    setState(() => _protectedMediaConsent = value);
                     unawaited(_configureMemoryPreferences());
                   }
                 : null,
@@ -1581,6 +1849,21 @@ class _CameraScreenState extends State<CameraScreen>
                     setState(() => _semanticMemoryConsent = value);
                     unawaited(_configureMemoryPreferences());
                   }
+                : null,
+          ),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Share live view with my dashboard',
+              style: TextStyle(color: Colors.white70, fontSize: 13),
+            ),
+            subtitle: const Text(
+              'Off by default. While enabled, your authenticated dashboard can fetch recent frames. Frames are not saved by the dashboard.',
+              style: TextStyle(color: Colors.white54, fontSize: 11),
+            ),
+            value: _dashboardLiveConsent,
+            onChanged: _assistantActive && !_dashboardLiveBusy
+                ? (value) => unawaited(_configureDashboardLiveView(value))
                 : null,
           ),
           OutlinedButton.icon(

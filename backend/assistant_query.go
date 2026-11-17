@@ -403,6 +403,15 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 		"usedCloud":  usedCloud,
 		"notice":     notice,
 	})
+	saveConversationTurn(s.ctx, ConversationTurn{
+		OwnerID:    s.userID,
+		Question:   query.Question,
+		Answer:     answer.Answer,
+		Language:   query.Language,
+		Source:     answer.Source,
+		UsedCloud:  usedCloud,
+		CapturedAt: snapshot.frameAt,
+	})
 	fmt.Printf(
 		"Assistant answer source=%s cloud=%t latency=%s\n",
 		answer.Source,

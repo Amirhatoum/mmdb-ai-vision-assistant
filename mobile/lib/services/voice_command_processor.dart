@@ -1,4 +1,5 @@
 enum VoiceCommandAction {
+  startAssistant,
   askVision,
   searchMemory,
   readText,
@@ -20,6 +21,16 @@ class VoiceCommandProcessor {
     required String language,
   }) {
     final normalized = question.trim().toLowerCase();
+
+    if (_containsAny(normalized, const [
+      'start assistant',
+      'start the assistant',
+      'activate assistant',
+      'ابدأ المساعد',
+      'شغل المساعد',
+    ])) {
+      return const VoiceCommandResult(VoiceCommandAction.startAssistant);
+    }
 
     if (_containsAny(normalized, const [
       'what did i see',

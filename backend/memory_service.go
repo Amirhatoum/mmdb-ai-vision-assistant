@@ -125,24 +125,25 @@ func detectionMemoryObservation(
 	}, true
 }
 
-func (s *VisionSession) configureMemory(enabled, semanticConsent bool) {
+func (s *VisionSession) configureMemory(enabled, semanticConsent, mediaConsent bool) {
 	s.stateMu.Lock()
 	s.memoryEnabled = enabled
 	s.memorySemanticConsent = enabled && semanticConsent
+	s.memoryMediaConsent = enabled && mediaConsent && protectedMemoryMediaEnabled()
 	s.stateMu.Unlock()
 }
 
-func (s *VisionSession) memoryPreferences() (bool, bool) {
+func (s *VisionSession) memoryPreferences() (bool, bool, bool) {
 	s.stateMu.RLock()
 	defer s.stateMu.RUnlock()
-	return s.memoryEnabled, s.memorySemanticConsent
+	return s.memoryEnabled, s.memorySemanticConsent, s.memoryMediaConsent
 }
 
 func (s *VisionSession) maybeRememberDetections(
 	result DetectionResult,
 	capturedAt time.Time,
 ) {
-	enabled, semanticConsent := s.memoryPreferences()
+	enabled, semanticConsent, mediaConsent := s.memoryPreferences()
 	if !enabled || activeMemoryStore == nil {
 		return
 	}
@@ -150,11 +151,18 @@ func (s *VisionSession) maybeRememberDetections(
 	if !meaningful {
 		return
 	}
-	s.rememberObservation(observation, semanticConsent)
+	snapshot := s.assistantSnapshot()
+	var frame *RawFrame
+	if mediaConsent && !snapshot.frameAt.IsZero() &&
+		capturedAt.Sub(snapshot.frameAt).Abs() <= 5*time.Second {
+		frameCopy := snapshot.frame
+		frame = &frameCopy
+	}
+	s.rememberObservation(observation, semanticConsent, mediaConsent, frame)
 }
 
 func (s *VisionSession) maybeRememberOCR(text string, capturedAt time.Time) {
-	enabled, semanticConsent := s.memoryPreferences()
+	enabled, semanticConsent, mediaConsent := s.memoryPreferences()
 	text = cleanAssistantText(text, 1800)
 	if !enabled || activeMemoryStore == nil || len([]rune(text)) < 3 {
 		return
@@ -164,6 +172,12 @@ func (s *VisionSession) maybeRememberOCR(text string, capturedAt time.Time) {
 	for _, item := range freshDetections(snapshot, time.Now().UTC()) {
 		labels = append(labels, strings.ToLower(item.Name))
 	}
+	var frame *RawFrame
+	if mediaConsent && !snapshot.frameAt.IsZero() &&
+		capturedAt.Sub(snapshot.frameAt).Abs() <= 5*time.Second {
+		frameCopy := snapshot.frame
+		frame = &frameCopy
+	}
 	s.rememberObservation(MemoryObservation{
 		OwnerID:       s.userID,
 		CreatedAt:     capturedAt,
@@ -171,12 +185,14 @@ func (s *VisionSession) maybeRememberOCR(text string, capturedAt time.Time) {
 		ObjectLabels:  labels,
 		ExtractedText: text,
 		Source:        "local:ocr",
-	}, semanticConsent)
+	}, semanticConsent, mediaConsent, frame)
 }
 
 func (s *VisionSession) rememberObservation(
 	observation MemoryObservation,
 	semanticConsent bool,
+	mediaConsent bool,
+	frame *RawFrame,
 ) {
 	select {
 	case s.memorySlots <- struct{}{}:
@@ -187,6 +203,17 @@ func (s *VisionSession) rememberObservation(
 		defer func() { <-s.memorySlots }()
 		ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
 		defer cancel()
+		if mediaConsent && frame != nil {
+			protected, err := protectMemoryFrame(ctx, *frame)
+			if err == nil {
+				observation.ProtectedMedia = protected.JPEG
+				observation.MediaContentType = "image/jpeg"
+				observation.FaceRedactedAt = protected.RedactedAt
+				observation.RedactionVersion = protected.RedactionVersion
+			} else if s.ctx.Err() == nil {
+				fmt.Println("Privacy processing failed closed; no image persisted:", err)
+			}
+		}
 		if semanticConsent && memoryEmbeddingsEnabled() {
 			embedding, err := requestMemoryEmbedding(ctx, observation.Summary, "document")
 			if err == nil {
@@ -206,12 +233,13 @@ func (s *VisionSession) rememberObservation(
 		if saved {
 			fmt.Printf("Saved visual memory source=%s mode=%s\n", observation.Source, activeMemoryStore.Status())
 			_ = s.send(map[string]any{
-				"type":      "memory.observation_saved",
-				"version":   1,
-				"createdAt": observation.CreatedAt.UTC().Format(time.RFC3339Nano),
-				"summary":   observation.Summary,
-				"source":    observation.Source,
-				"storage":   activeMemoryStore.Status(),
+				"type":           "memory.observation_saved",
+				"version":        1,
+				"createdAt":      observation.CreatedAt.UTC().Format(time.RFC3339Nano),
+				"summary":        observation.Summary,
+				"source":         observation.Source,
+				"storage":        activeMemoryStore.Status(),
+				"mediaProtected": saved && observation.RedactionVersion != "",
 			})
 		}
 	}()
@@ -274,7 +302,7 @@ func (s *VisionSession) runMemorySearch(
 	defer cancel()
 	var vector []float64
 	model := ""
-	_, sessionConsent := s.memoryPreferences()
+	_, sessionConsent, _ := s.memoryPreferences()
 	if semanticConsent && sessionConsent && memoryEmbeddingsEnabled() {
 		embedding, err := requestMemoryEmbedding(ctx, query, "query")
 		if err == nil {
@@ -300,10 +328,22 @@ func (s *VisionSession) runMemorySearch(
 			"score":        match.Score,
 		})
 	}
+	answer := memoryAnswer(language, result)
 	_ = s.send(map[string]any{
 		"type": "memory.search_result", "version": 1,
 		"requestId": requestID, "mode": result.Mode,
-		"answer": memoryAnswer(language, result), "items": items,
+		"answer": answer, "items": items,
+	})
+	languageCode := "en"
+	if strings.HasPrefix(language, "ar") {
+		languageCode = "ar"
+	}
+	saveConversationTurn(s.ctx, ConversationTurn{
+		OwnerID:  s.userID,
+		Question: query,
+		Answer:   answer,
+		Language: languageCode,
+		Source:   "memory:" + result.Mode,
 	})
 }
 

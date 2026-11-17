@@ -1,0 +1,14 @@
+# Safe local acceptance-test overlay. Always combine this file with compose.yml
+# and a unique --project-name so it cannot replace the normal MMDB stack.
+services:
+  ai-service:
+    ports: !override
+      - "127.0.0.1:18000:8000"
+
+  backend:
+    ports: !override
+      - "127.0.0.1:18080:8080"
+
+  dashboard:
+    ports: !override
+      - "127.0.0.1:15173:8080"

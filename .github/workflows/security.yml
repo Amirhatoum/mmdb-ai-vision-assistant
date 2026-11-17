@@ -53,6 +53,23 @@ jobs:
           pip-audit -r ai-service/requirements.txt
           pip-audit -r ai-service/requirements-ocr.txt
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.8.0'
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Scan dashboard runtime dependencies
+        working-directory: dashboard
+        run: npm audit --omit=dev --audit-level=high
+
+      # Build/test tooling is not copied into the Nginx runtime image. Keep
+      # critical findings blocking while the upstream picomatch ReDoS advisory
+      # has no released patched version; the full report remains visible here.
+      - name: Scan dashboard build and test dependencies
+        working-directory: dashboard
+        run: npm audit --audit-level=critical
+
   filesystem:
     runs-on: ubuntu-latest
     steps:

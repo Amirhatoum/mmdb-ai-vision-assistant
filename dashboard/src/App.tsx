@@ -1,0 +1,448 @@
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ApiError, DashboardApi } from './api'
+import type {
+  ConversationTurn,
+  LiveSession,
+  MemoryItem,
+  Settings,
+  SystemStatus,
+} from './types'
+
+type Page = 'overview' | 'live' | 'memories' | 'conversations' | 'settings'
+
+const pages: { id: Page; label: string; glyph: string }[] = [
+  { id: 'overview', label: 'Overview', glyph: '⌁' },
+  { id: 'live', label: 'Live vision', glyph: '◉' },
+  { id: 'memories', label: 'Memories', glyph: '◇' },
+  { id: 'conversations', label: 'Conversations', glyph: '◌' },
+  { id: 'settings', label: 'System settings', glyph: '⚙' },
+]
+
+function formatTime(value?: string) {
+  if (!value) return 'Not available'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? 'Not available' : date.toLocaleString()
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : 'The request could not be completed.'
+}
+
+function StatusPill({ value }: { value: string }) {
+  const good = ['ok', 'ready', 'postgres', 'postgres-vector', 'local-text'].includes(value)
+  return <span className={`status-pill ${good ? 'good' : 'warn'}`}>{value}</span>
+}
+
+function Login({ onLogin }: { onLogin: (token: string, userId: string) => void }) {
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    const candidate = token.trim()
+    if (!candidate) return
+    setBusy(true)
+    setError('')
+    try {
+      const session = await new DashboardApi(candidate).session()
+      onLogin(candidate, session.userId)
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <main className="login-shell">
+      <section className="login-panel" aria-labelledby="login-title">
+        <div className="brand-mark" aria-hidden="true"><span /></div>
+        <p className="eyebrow">MMDB Vision</p>
+        <h1 id="login-title">Operations console</h1>
+        <p className="login-copy">
+          Use a signed MMDB access token. Tokens remain in this browser tab and are never written to local storage.
+        </p>
+        <form onSubmit={submit}>
+          <label htmlFor="access-token">Access token</label>
+          <textarea
+            id="access-token"
+            rows={4}
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="eyJ..."
+            required
+          />
+          {error && <p className="error-banner" role="alert">{error}</p>}
+          <button className="primary-button" disabled={busy} type="submit">
+            {busy ? 'Verifying…' : 'Enter secure console'}
+          </button>
+        </form>
+        <p className="security-note">Access is scoped by the token subject and enforced by PostgreSQL row-level security.</p>
+      </section>
+    </main>
+  )
+}
+
+function Overview({ api }: { api: DashboardApi }) {
+  const [system, setSystem] = useState<SystemStatus | null>(null)
+  const [sessions, setSessions] = useState<LiveSession[]>([])
+  const [error, setError] = useState('')
+
+  const refresh = useCallback(async () => {
+    try {
+      const [nextSystem, nextSessions] = await Promise.all([api.system(), api.liveSessions()])
+      setSystem(nextSystem)
+      setSessions(nextSessions)
+      setError('')
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    }
+  }, [api])
+
+  useEffect(() => {
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), 15_000)
+    return () => window.clearInterval(timer)
+  }, [refresh])
+
+  const detections = sessions.flatMap((session) => session.objects ?? [])
+  const warnings = detections.filter((item) => item.kind === 'hazard' || item.visualPriority === 'high')
+
+  return (
+    <section aria-labelledby="overview-title">
+      <div className="page-heading">
+        <div><p className="eyebrow">System pulse</p><h2 id="overview-title">Overview</h2></div>
+        <button className="ghost-button" onClick={() => void refresh()}>Refresh</button>
+      </div>
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      <div className="metric-grid">
+        <article className="metric-card accent"><span>Service</span><strong>{system?.status ?? 'Loading'}</strong><small>{system ? `Checked ${formatTime(system.checkedAt)}` : 'Contacting backend'}</small></article>
+        <article className="metric-card"><span>Active sessions</span><strong>{system?.activeSessions ?? '—'}</strong><small>Authenticated WebRTC peers</small></article>
+        <article className="metric-card"><span>Current detections</span><strong>{detections.length}</strong><small>From the user’s active sessions</small></article>
+        <article className="metric-card warning"><span>Priority observations</span><strong>{warnings.length}</strong><small>High-priority or hazard-labeled</small></article>
+      </div>
+      <div className="split-grid">
+        <article className="panel">
+          <div className="panel-title"><h3>Service readiness</h3><span className="live-dot" /></div>
+          <dl className="readiness-list">
+            <div><dt>Backend</dt><dd><StatusPill value={system?.status ?? 'checking'} /></dd></div>
+            <div><dt>Database</dt><dd><StatusPill value={system?.database ?? 'checking'} /></dd></div>
+            <div><dt>Visual memory</dt><dd><StatusPill value={system?.memory ?? 'checking'} /></dd></div>
+            <div><dt>Conversation history</dt><dd><StatusPill value={system?.conversation ?? 'checking'} /></dd></div>
+            <div><dt>AI service</dt><dd><StatusPill value={String(system?.ai?.status ?? 'checking')} /></dd></div>
+          </dl>
+        </article>
+        <article className="panel">
+          <div className="panel-title"><h3>Recent supported objects</h3><span>{detections.length} total</span></div>
+          {detections.length === 0 ? <EmptyState text="No active detection data is available." /> : (
+            <div className="object-cloud">
+              {detections.slice(0, 12).map((item, index) => (
+                <span key={`${item.name}-${index}`}><b>{item.name}</b> {Math.round(item.confidence * 100)}%</span>
+              ))}
+            </div>
+          )}
+        </article>
+      </div>
+    </section>
+  )
+}
+
+function LiveVision({ api }: { api: DashboardApi }) {
+  const [sessions, setSessions] = useState<LiveSession[]>([])
+  const [selected, setSelected] = useState('')
+  const [frameUrl, setFrameUrl] = useState('')
+  const [error, setError] = useState('')
+  const objectUrl = useRef('')
+
+  useEffect(() => {
+    let active = true
+    const refresh = async () => {
+      try {
+        const items = await api.liveSessions()
+        if (!active) return
+        setSessions(items)
+        setSelected((current) => items.some((item) => item.sessionId === current) ? current : items[0]?.sessionId ?? '')
+        setError('')
+      } catch (requestError) {
+        if (active) setError(errorMessage(requestError))
+      }
+    }
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), 2_500)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [api])
+
+  useEffect(() => {
+    if (!selected) {
+      setFrameUrl('')
+      return
+    }
+    const controller = new AbortController()
+    let active = true
+    const refreshFrame = async () => {
+      try {
+        const blob = await api.liveFrame(selected, controller.signal)
+        if (!active) return
+        const next = URL.createObjectURL(blob)
+        if (objectUrl.current) URL.revokeObjectURL(objectUrl.current)
+        objectUrl.current = next
+        setFrameUrl(next)
+      } catch (requestError) {
+        if (active && !(requestError instanceof DOMException && requestError.name === 'AbortError')) {
+          setFrameUrl('')
+        }
+      }
+    }
+    void refreshFrame()
+    const timer = window.setInterval(() => void refreshFrame(), 1_500)
+    return () => {
+      active = false
+      controller.abort()
+      window.clearInterval(timer)
+      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current)
+      objectUrl.current = ''
+    }
+  }, [api, selected])
+
+  const session = sessions.find((item) => item.sessionId === selected)
+  return (
+    <section aria-labelledby="live-title">
+      <div className="page-heading"><div><p className="eyebrow">Consent protected</p><h2 id="live-title">Live vision</h2></div></div>
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      <div className="live-layout">
+        <article className="camera-panel">
+          <div className="camera-toolbar">
+            <label htmlFor="session-select">Mobile session</label>
+            <select id="session-select" value={selected} onChange={(event) => setSelected(event.target.value)}>
+              {sessions.length === 0 && <option value="">No active session</option>}
+              {sessions.map((item) => <option key={item.sessionId} value={item.sessionId}>{item.sessionId.slice(0, 8)} · {formatTime(item.startedAt)}</option>)}
+            </select>
+          </div>
+          <div className="camera-stage">
+            {frameUrl ? <img src={frameUrl} alt="Live camera view shared by the mobile user" /> : (
+              <div className="camera-empty"><span>◉</span><strong>Live view unavailable</strong><p>{session?.liveViewConsent ? 'Waiting for a recent camera frame.' : 'The mobile user has not granted live-view consent.'}</p></div>
+            )}
+            {frameUrl && <span className="live-badge">LIVE · CONSENTED</span>}
+          </div>
+          <p className="privacy-caption">Frames are fetched transiently and are not persisted by this dashboard.</p>
+        </article>
+        <article className="panel detection-panel">
+          <div className="panel-title"><h3>Detection monitor</h3><span>{session?.objects?.length ?? 0}</span></div>
+          {session?.groundSegmentation?.status === 'observed' && (
+            <p className="privacy-caption">
+              Model-labeled ground: {session.groundSegmentation.regions.map((region) => region.name).join(', ')}.
+              {' '}Center-frame mask coverage {Math.round(session.groundSegmentation.centerPathCoverage * 100)}%.
+              {' '}This is not a crossing-safety assessment.
+            </p>
+          )}
+          {!session?.objects?.length ? <EmptyState text="No current detections for this session." /> : (
+            <ul className="detection-list">
+              {session.objects.map((item, index) => (
+                <li key={`${item.name}-${index}`}>
+                  <div><strong>{item.name}</strong><small>{item.kind ?? 'object'} · {item.spatialPosition ?? 'position unknown'}</small></div>
+                  <div className="confidence"><span style={{ width: `${Math.round(item.confidence * 100)}%` }} /><b>{Math.round(item.confidence * 100)}%</b></div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </article>
+      </div>
+    </section>
+  )
+}
+
+function Memories({ api }: { api: DashboardApi }) {
+  const [items, setItems] = useState<MemoryItem[]>([])
+  const [query, setQuery] = useState('')
+  const [mode, setMode] = useState('recent')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const load = useCallback(async (search = '') => {
+    setBusy(true)
+    try {
+      const result = await api.memories(search)
+      setItems(result.items)
+      setMode(result.mode)
+      setError('')
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    } finally {
+      setBusy(false)
+    }
+  }, [api])
+
+  useEffect(() => { void load() }, [load])
+
+  async function search(event: FormEvent) {
+    event.preventDefault()
+    await load(query.trim())
+  }
+
+  async function remove(id: string) {
+    if (!window.confirm('Delete this memory permanently?')) return
+    try {
+      await api.deleteMemory(id)
+      setItems((current) => current.filter((item) => item.id !== id))
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    }
+  }
+
+  return (
+    <section aria-labelledby="memories-title">
+      <div className="page-heading"><div><p className="eyebrow">User-isolated retrieval</p><h2 id="memories-title">Visual memories</h2></div><span className="mode-chip">{mode}</span></div>
+      <form className="search-bar" onSubmit={search}>
+        <label className="sr-only" htmlFor="memory-search">Search visual memories</label>
+        <input id="memory-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Where did I see my keys?" />
+        <button className="primary-button" disabled={busy}>{busy ? 'Searching…' : 'Search'}</button>
+        {query && <button type="button" className="ghost-button" onClick={() => { setQuery(''); void load() }}>Clear</button>}
+      </form>
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      {items.length === 0 && !busy ? <EmptyState text="No matching memories were retrieved." /> : (
+        <div className="card-list">
+          {items.map((item) => (
+            <article className="memory-card" key={item.id}>
+              {item.mediaAvailable ? <ProtectedMemoryImage api={api} item={item} /> : <div className="memory-icon" aria-hidden="true">◇</div>}
+              <div className="memory-body"><div className="memory-meta"><span>{formatTime(item.createdAt)}</span><span>{item.source}</span>{item.score !== undefined && <span>{Math.round(item.score * 100)}% match</span>}</div><h3>{item.summary}</h3>{item.extractedText && <p className="quoted-text">“{item.extractedText}”</p>}<div className="tag-row">{item.objectLabels?.map((label) => <span key={label}>{label}</span>)}</div></div>
+              <button className="danger-button" onClick={() => void remove(item.id)} aria-label={`Delete memory: ${item.summary}`}>Delete</button>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function ProtectedMemoryImage({ api, item }: { api: DashboardApi; item: MemoryItem }) {
+  const [url, setUrl] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    let objectUrl = ''
+    void api.memoryMedia(item.id, controller.signal).then((blob) => {
+      objectUrl = URL.createObjectURL(blob)
+      setUrl(objectUrl)
+    }).catch(() => setUrl(''))
+    return () => {
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [api, item.id])
+  if (!url) return <div className="memory-icon" aria-label="Protected image unavailable">◇</div>
+  return <img className="memory-thumbnail" src={url} alt={`Privacy-protected memory: ${item.summary}`} />
+}
+
+function Conversations({ api }: { api: DashboardApi }) {
+  const [items, setItems] = useState<ConversationTurn[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(true)
+
+  const load = useCallback(async () => {
+    setBusy(true)
+    try { setItems(await api.conversations()); setError('') }
+    catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setBusy(false) }
+  }, [api])
+  useEffect(() => { void load() }, [load])
+
+  async function clear() {
+    if (!window.confirm('Permanently delete all conversation history for this user?')) return
+    try { await api.clearConversations(); setItems([]) }
+    catch (requestError) { setError(errorMessage(requestError)) }
+  }
+
+  return (
+    <section aria-labelledby="conversation-title">
+      <div className="page-heading"><div><p className="eyebrow">Grounded interactions</p><h2 id="conversation-title">Conversation history</h2></div><button className="danger-button" disabled={!items.length} onClick={() => void clear()}>Clear history</button></div>
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      {!busy && items.length === 0 ? <EmptyState text="No assistant conversations have been recorded." /> : (
+        <div className="timeline">
+          {items.map((item) => <article key={item.id}><div className="timeline-dot" /><div className="conversation-card"><div className="memory-meta"><span>{formatTime(item.createdAt)}</span><span>{item.language.toUpperCase()}</span><span>{item.source}</span>{item.usedCloud && <span>Cloud reasoning</span>}</div><p className="question">{item.question}</p><p className="answer">{item.answer}</p></div></article>)}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function SettingsPage({ api }: { api: DashboardApi }) {
+  const [settings, setSettings] = useState<Settings | null>(null)
+  const [error, setError] = useState('')
+  const [exporting, setExporting] = useState(false)
+  useEffect(() => { void api.settings().then(setSettings).catch((requestError) => setError(errorMessage(requestError))) }, [api])
+
+  async function exportData() {
+    setExporting(true)
+    try {
+      const blob = await api.downloadExport()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'mmdb-vision-export.json'
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setExporting(false) }
+  }
+
+  return (
+    <section aria-labelledby="settings-title">
+      <div className="page-heading"><div><p className="eyebrow">Runtime policy</p><h2 id="settings-title">System settings</h2></div></div>
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      <div className="settings-grid">
+        <article className="panel"><h3>Memory and reasoning</h3><dl className="settings-list"><div><dt>Retention</dt><dd>{settings ? `${settings.memoryRetentionDays} days` : 'Loading'}</dd></div><div><dt>Semantic embeddings</dt><dd>{settings?.embeddingsEnabled ? 'Enabled' : 'Disabled'}</dd></div><div><dt>Cloud image questions</dt><dd>{settings?.cloudQuestionsEnabled ? 'Enabled' : 'Disabled'}</dd></div><div><dt>Structured scene analysis</dt><dd>{settings?.sceneAnalysisEnabled ? 'Enabled' : 'Disabled'}</dd></div><div><dt>Natural cloud voice</dt><dd>{settings?.naturalVoiceEnabled ? 'Configured' : 'Disabled'}</dd></div></dl></article>
+        <article className="panel"><h3>Privacy contract</h3><p>Live frames require explicit consent from the connected mobile session. The dashboard does not persist fetched frames.</p><dl className="settings-list"><div><dt>Mobile consent required</dt><dd>{settings?.liveViewRequiresMobileConsent ? 'Yes' : 'No'}</dd></div><div><dt>Protected image storage</dt><dd>{settings?.protectedImagesEnabled ? 'Available with consent' : 'Disabled'}</dd></div><div><dt>Raw frames persisted</dt><dd>{settings?.rawCameraImagesPersisted ? 'Yes' : 'No'}</dd></div></dl></article>
+        <article className="panel export-panel"><div><h3>Portable data export</h3><p>Download authorized memory metadata and conversation history as JSON. Camera frames and embedding vectors are excluded.</p></div><button className="primary-button" disabled={exporting} onClick={() => void exportData()}>{exporting ? 'Preparing…' : 'Download export'}</button></article>
+      </div>
+    </section>
+  )
+}
+
+function EmptyState({ text }: { text: string }) {
+  return <div className="empty-state"><span aria-hidden="true">◇</span><p>{text}</p></div>
+}
+
+function Console({ token, userId, onLogout }: { token: string; userId: string; onLogout: () => void }) {
+  const [page, setPage] = useState<Page>('overview')
+  const api = useMemo(() => new DashboardApi(token), [token])
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand"><div className="brand-mark mini" aria-hidden="true"><span /></div><div><strong>MMDB Vision</strong><small>Secure console</small></div></div>
+        <nav aria-label="Dashboard navigation">{pages.map((item) => <button key={item.id} className={page === item.id ? 'active' : ''} onClick={() => setPage(item.id)}><span aria-hidden="true">{item.glyph}</span>{item.label}</button>)}</nav>
+        <div className="sidebar-user"><small>Authenticated user</small><code>{userId.slice(0, 8)}…{userId.slice(-4)}</code><button onClick={onLogout}>Sign out</button></div>
+      </aside>
+      <main className="content">
+        {page === 'overview' && <Overview api={api} />}
+        {page === 'live' && <LiveVision api={api} />}
+        {page === 'memories' && <Memories api={api} />}
+        {page === 'conversations' && <Conversations api={api} />}
+        {page === 'settings' && <SettingsPage api={api} />}
+      </main>
+    </div>
+  )
+}
+
+export function App() {
+  const [token, setToken] = useState(() => sessionStorage.getItem('mmdb.dashboard.token') ?? '')
+  const [userId, setUserId] = useState(() => sessionStorage.getItem('mmdb.dashboard.user') ?? '')
+
+  function login(nextToken: string, nextUserId: string) {
+    sessionStorage.setItem('mmdb.dashboard.token', nextToken)
+    sessionStorage.setItem('mmdb.dashboard.user', nextUserId)
+    setToken(nextToken)
+    setUserId(nextUserId)
+  }
+
+  function logout() {
+    sessionStorage.removeItem('mmdb.dashboard.token')
+    sessionStorage.removeItem('mmdb.dashboard.user')
+    setToken('')
+    setUserId('')
+  }
+
+  if (!token || !userId) return <Login onLogin={login} />
+  return <Console token={token} userId={userId} onLogout={logout} />
+}

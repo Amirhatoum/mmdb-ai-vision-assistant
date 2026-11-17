@@ -118,15 +118,106 @@ class NormalizedBox {
   double get centerX => (left + right) / 2;
 }
 
+class GroundSurfaceRegion {
+  final String name;
+  final double confidence;
+  final double coverage;
+  final double centerCoverage;
+
+  const GroundSurfaceRegion({
+    required this.name,
+    required this.confidence,
+    required this.coverage,
+    required this.centerCoverage,
+  });
+
+  factory GroundSurfaceRegion.fromJson(Map<String, dynamic> json) {
+    final name = json['name'];
+    final confidence = json['confidence'];
+    final coverage = json['coverage'];
+    final centerCoverage = json['centerCoverage'];
+    if (name is! String ||
+        name.isEmpty ||
+        name.length > 100 ||
+        confidence is! num ||
+        coverage is! num ||
+        centerCoverage is! num) {
+      throw const FormatException('Invalid ground surface region');
+    }
+    final values = [
+      confidence.toDouble(),
+      coverage.toDouble(),
+      centerCoverage.toDouble(),
+    ];
+    if (values.any((value) => !value.isFinite || value < 0 || value > 1)) {
+      throw const FormatException('Invalid ground surface coverage');
+    }
+    return GroundSurfaceRegion(
+      name: name,
+      confidence: values[0],
+      coverage: values[1],
+      centerCoverage: values[2],
+    );
+  }
+}
+
+class GroundSegmentationObservation {
+  final String status;
+  final String source;
+  final double centerPathCoverage;
+  final List<GroundSurfaceRegion> regions;
+
+  const GroundSegmentationObservation({
+    required this.status,
+    required this.source,
+    required this.centerPathCoverage,
+    required this.regions,
+  });
+
+  factory GroundSegmentationObservation.fromJson(Map<String, dynamic> json) {
+    final status = json['status'];
+    final source = json['source'];
+    final coverage = json['centerPathCoverage'];
+    final rawRegions = json['regions'];
+    if (!const {'observed', 'no-supported-surface'}.contains(status) ||
+        source is! String ||
+        source.isEmpty ||
+        source.length > 100 ||
+        coverage is! num ||
+        !coverage.toDouble().isFinite ||
+        coverage < 0 ||
+        coverage > 1 ||
+        rawRegions is! List ||
+        rawRegions.length > 10) {
+      throw const FormatException('Invalid ground segmentation');
+    }
+    return GroundSegmentationObservation(
+      status: status as String,
+      source: source,
+      centerPathCoverage: coverage.toDouble(),
+      regions: rawRegions
+          .map((item) {
+            if (item is! Map<String, dynamic>) {
+              throw const FormatException('Invalid ground surface region');
+            }
+            return GroundSurfaceRegion.fromJson(item);
+          })
+          .toList(growable: false),
+    );
+  }
+}
+
 class VisionResult {
   final DateTime capturedAt;
   final DateTime processedAt;
   final List<VisionDetection> objects;
+  final GroundSegmentationObservation? groundSegmentation;
 
   const VisionResult({
     required this.capturedAt,
     required this.processedAt,
     required this.objects,
+    this.groundSegmentation,
   });
 
   factory VisionResult.fromJson(Map<String, dynamic> json) {
@@ -136,6 +227,7 @@ class VisionResult {
       throw const FormatException('Invalid objects array');
     }
 
+    final rawGround = json['groundSegmentation'];
     return VisionResult(
       capturedAt: DateTime.parse(json['capturedAt'] as String).toUtc(),
       processedAt: DateTime.parse(json['processedAt'] as String).toUtc(),
@@ -148,6 +240,9 @@ class VisionResult {
             return VisionDetection.fromJson(item);
           })
           .toList(growable: false),
+      groundSegmentation: rawGround is Map<String, dynamic>
+          ? GroundSegmentationObservation.fromJson(rawGround)
+          : null,
     );
   }
 }
@@ -403,6 +498,8 @@ class VisualMemoryConfiguration {
   final bool enabled;
   final bool semanticConsent;
   final bool semanticServerEnabled;
+  final bool mediaConsent;
+  final bool mediaServerEnabled;
   final String storage;
 
   const VisualMemoryConfiguration({
@@ -410,6 +507,8 @@ class VisualMemoryConfiguration {
     required this.enabled,
     required this.semanticConsent,
     required this.semanticServerEnabled,
+    required this.mediaConsent,
+    required this.mediaServerEnabled,
     required this.storage,
   });
 
@@ -418,6 +517,8 @@ class VisualMemoryConfiguration {
     final enabled = json['enabled'];
     final semanticConsent = json['semanticConsent'];
     final semanticServerEnabled = json['semanticServerEnabled'];
+    final mediaConsent = json['mediaConsent'];
+    final mediaServerEnabled = json['mediaServerEnabled'];
     final storage = json['storage'];
     if (requestId is! String ||
         requestId.isEmpty ||
@@ -425,6 +526,8 @@ class VisualMemoryConfiguration {
         enabled is! bool ||
         semanticConsent is! bool ||
         semanticServerEnabled is! bool ||
+        mediaConsent is! bool ||
+        mediaServerEnabled is! bool ||
         storage is! String ||
         storage.isEmpty ||
         storage.length > 100) {
@@ -435,6 +538,8 @@ class VisualMemoryConfiguration {
       enabled: enabled,
       semanticConsent: semanticConsent,
       semanticServerEnabled: semanticServerEnabled,
+      mediaConsent: mediaConsent,
+      mediaServerEnabled: mediaServerEnabled,
       storage: storage,
     );
   }
@@ -533,9 +638,13 @@ class WebRTCService {
   final Map<String, Completer<int>> _memoryClearRequests = {};
   final Map<String, Completer<VisualMemoryConfiguration>>
   _memoryConfigurationRequests = {};
+  final Map<String, Completer<bool>> _dashboardLiveRequests = {};
   int _memorySequence = 0;
+  int _dashboardSequence = 0;
   bool _memoryEnabled = true;
   bool _memorySemanticConsent = false;
+  bool _memoryMediaConsent = false;
+  bool _dashboardLiveConsent = false;
   Completer<void>? _dataChannelReady;
   VisualMemoryConfiguration? _lastMemoryConfiguration;
 
@@ -713,6 +822,14 @@ class WebRTCService {
                 _memoryConfigurationRequests.remove(id)?.completeError(error);
               }
               break;
+
+            case 'dashboard.live.configured':
+              final id = decoded['requestId'];
+              final enabled = decoded['enabled'];
+              if (id is String && enabled is bool) {
+                _dashboardLiveRequests.remove(id)?.complete(enabled);
+              }
+              break;
           }
         } catch (error) {
           debugPrint('WebRTC: Invalid message: $error');
@@ -838,7 +955,9 @@ class WebRTCService {
       await configureMemory(
         enabled: _memoryEnabled,
         semanticConsent: _memorySemanticConsent,
+        mediaConsent: _memoryMediaConsent,
       );
+      await configureDashboardLiveView(enabled: _dashboardLiveConsent);
     } catch (error) {
       debugPrint('WebRTC: Connection failed: $error');
       await dispose();
@@ -940,9 +1059,11 @@ class WebRTCService {
   Future<VisualMemoryConfiguration> configureMemory({
     required bool enabled,
     required bool semanticConsent,
+    required bool mediaConsent,
   }) async {
     _memoryEnabled = enabled;
     _memorySemanticConsent = enabled && semanticConsent;
+    _memoryMediaConsent = enabled && mediaConsent;
     final channel = _detectionChannel;
     if (channel == null ||
         channel.state != RTCDataChannelState.RTCDataChannelOpen) {
@@ -963,6 +1084,7 @@ class WebRTCService {
             'requestId': id,
             'memoryEnabled': _memoryEnabled,
             'semanticConsent': _memorySemanticConsent,
+            'mediaConsent': _memoryMediaConsent,
           }),
         ),
       );
@@ -1009,6 +1131,39 @@ class WebRTCService {
       return await completer.future.timeout(const Duration(seconds: 25));
     } finally {
       _memorySearchRequests.remove(id);
+    }
+  }
+
+  Future<bool> configureDashboardLiveView({required bool enabled}) async {
+    final channel = _detectionChannel;
+    if (channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw StateError('Vision data channel is not connected');
+    }
+    if (_dashboardLiveRequests.isNotEmpty) {
+      throw StateError('Another live-view configuration is already pending');
+    }
+    final id = 'dashboard-live-${++_dashboardSequence}';
+    final completer = Completer<bool>();
+    _dashboardLiveRequests[id] = completer;
+    try {
+      await channel.send(
+        RTCDataChannelMessage(
+          jsonEncode({
+            'type': 'dashboard.live.configure',
+            'version': 1,
+            'requestId': id,
+            'liveViewConsent': enabled,
+          }),
+        ),
+      );
+      final confirmed = await completer.future.timeout(
+        const Duration(seconds: 10),
+      );
+      _dashboardLiveConsent = confirmed;
+      return confirmed;
+    } finally {
+      _dashboardLiveRequests.remove(id);
     }
   }
 
@@ -1069,9 +1224,14 @@ class WebRTCService {
     );
     final pendingMemoryConfiguration = _memoryConfigurationRequests.values
         .toList(growable: false);
+    final pendingDashboardLive = _dashboardLiveRequests.values.toList(
+      growable: false,
+    );
     _memorySearchRequests.clear();
     _memoryClearRequests.clear();
     _memoryConfigurationRequests.clear();
+    _dashboardLiveRequests.clear();
+    _dashboardLiveConsent = false;
     for (final request in pendingMemorySearch) {
       if (!request.isCompleted) {
         request.completeError(StateError('Memory connection closed'));
@@ -1085,6 +1245,11 @@ class WebRTCService {
     for (final request in pendingMemoryConfiguration) {
       if (!request.isCompleted) {
         request.completeError(StateError('Memory connection closed'));
+      }
+    }
+    for (final request in pendingDashboardLive) {
+      if (!request.isCompleted) {
+        request.completeError(StateError('Live-view connection closed'));
       }
     }
 

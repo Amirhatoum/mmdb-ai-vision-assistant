@@ -42,3 +42,23 @@ func TestValidateDetectionResultFillsBackwardCompatibleMetadata(t *testing.T) {
 		t.Fatal("expected conservative metadata defaults")
 	}
 }
+
+func TestValidateDetectionResultAcceptsBoundedGroundSegmentation(t *testing.T) {
+	result := DetectionResult{
+		Objects: []Detection{},
+		GroundSegmentation: &GroundSegmentation{
+			Status: "observed", Source: "licensed-sidewalk-model",
+			CenterPathCoverage: 0.72,
+			Regions: []GroundSurfaceRegion{{
+				Name: "sidewalk", Confidence: 0.91, Coverage: 0.48, CenterCoverage: 0.72,
+			}},
+		},
+	}
+	if err := validateDetectionResult(&result); err != nil {
+		t.Fatalf("valid ground segmentation rejected: %v", err)
+	}
+	result.GroundSegmentation.CenterPathCoverage = 1.1
+	if err := validateDetectionResult(&result); err == nil {
+		t.Fatal("out-of-range ground coverage was accepted")
+	}
+}

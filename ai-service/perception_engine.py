@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from threading import Lock
 from time import perf_counter
 
+import cv2
 import numpy as np
 
-from depth_estimator import DepthEstimator, DepthUnavailableError
+from depth_estimator import DepthEstimator
 from perception_config import (
     ModelSpec,
     configured_depth_path,
@@ -169,6 +170,89 @@ def serialize_result(
     return detections
 
 
+_GROUND_CLASSES = {
+    "road",
+    "sidewalk",
+    "pavement",
+    "path",
+    "walkway",
+    "crosswalk",
+}
+
+
+def _numpy_mask(value) -> np.ndarray:
+    if hasattr(value, "detach"):
+        value = value.detach()
+    if hasattr(value, "cpu"):
+        value = value.cpu()
+    if hasattr(value, "numpy"):
+        value = value.numpy()
+    return np.asarray(value, dtype=np.float32)
+
+
+def serialize_ground_segmentation(
+    result, image_width: int, image_height: int, *, source: str
+) -> dict:
+    """Summarize only explicitly labeled ground masks without a safety claim."""
+    masks = getattr(result, "masks", None)
+    boxes = getattr(result, "boxes", None)
+    if masks is None or boxes is None or getattr(masks, "data", None) is None:
+        return {
+            "status": "no-supported-surface",
+            "source": source[:100],
+            "centerPathCoverage": 0.0,
+            "regions": [],
+        }
+
+    regions: list[dict] = []
+    union = np.zeros((image_height, image_width), dtype=np.uint8)
+    mask_data = masks.data
+    maximum = min(len(mask_data), len(boxes), 20)
+    for index in range(maximum):
+        box = boxes[index]
+        class_id = int(box.cls[0])
+        name = str(result.names[class_id]).strip().lower()
+        if name not in _GROUND_CLASSES:
+            continue
+        raw_mask = _numpy_mask(mask_data[index])
+        if raw_mask.ndim != 2 or raw_mask.size == 0:
+            continue
+        resized = cv2.resize(
+            raw_mask,
+            (image_width, image_height),
+            interpolation=cv2.INTER_NEAREST,
+        )
+        binary = resized >= 0.5
+        if not np.any(binary):
+            continue
+        union[binary] = 1
+        center = binary[
+            int(image_height * 0.45) : image_height,
+            int(image_width * 0.30) : int(image_width * 0.70),
+        ]
+        regions.append(
+            {
+                "name": name,
+                "confidence": round(max(0.0, min(float(box.conf[0]), 1.0)), 3),
+                "coverage": round(float(binary.mean()), 4),
+                "centerCoverage": round(float(center.mean()) if center.size else 0.0, 4),
+            }
+        )
+    center_union = union[
+        int(image_height * 0.45) : image_height,
+        int(image_width * 0.30) : int(image_width * 0.70),
+    ]
+    regions.sort(key=lambda item: item["centerCoverage"], reverse=True)
+    return {
+        "status": "observed" if regions else "no-supported-surface",
+        "source": source[:100],
+        "centerPathCoverage": round(
+            float(center_union.mean()) if center_union.size else 0.0, 4
+        ),
+        "regions": regions[:10],
+    }
+
+
 class PerceptionEngine:
     def __init__(self) -> None:
         self.modules = {spec.role: UltralyticsModule(spec) for spec in configured_models()}
@@ -208,6 +292,7 @@ class PerceptionEngine:
         profile = configured_profile()
         try:
             detections: list[dict] = []
+            ground_segmentation = None
             height, width = image.shape[:2]
             for role, kind in (
                 ("general", "object"),
@@ -219,26 +304,59 @@ class PerceptionEngine:
                     continue
                 try:
                     model = module.load()
-                except ModelUnavailableError:
+                    results = model.predict(
+                        source=image,
+                        imgsz=profile.image_size,
+                        conf=profile.confidence,
+                        max_det=profile.maximum_detections,
+                        device=configured_device(),
+                        verbose=False,
+                    )
+                    if not results:
+                        raise RuntimeError(f"{role} model returned no result object")
+                    detections.extend(
+                        serialize_result(
+                            results[0],
+                            width,
+                            height,
+                            kind=kind,
+                            source=module.spec.path.stem,
+                        )
+                    )
+                    used.append(role)
+                except Exception as exc:
                     if module.spec.required:
                         raise
-                    continue
-                results = model.predict(
-                    source=image,
-                    imgsz=profile.image_size,
-                    conf=profile.confidence,
-                    max_det=profile.maximum_detections,
-                    device=configured_device(),
-                    verbose=False,
-                )
-                if not results:
-                    raise RuntimeError(f"{role} model returned no result object")
-                detections.extend(
-                    serialize_result(
-                        results[0], width, height, kind=kind, source=module.spec.path.stem
+                    _log.warning(
+                        "Optional perception inference skipped role=%s error=%s",
+                        role,
+                        exc,
                     )
-                )
-                used.append(role)
+
+            segmentation = self.modules["ground-segmentation"]
+            if (
+                segmentation.spec.configured
+                and profile.segmentation_every
+                and self._sequence % profile.segmentation_every == 0
+            ):
+                try:
+                    model = segmentation.load()
+                    results = model.predict(
+                        source=image,
+                        imgsz=profile.image_size,
+                        conf=profile.confidence,
+                        max_det=profile.maximum_detections,
+                        device=configured_device(),
+                        verbose=False,
+                    )
+                    if not results:
+                        raise RuntimeError("ground-segmentation model returned no result")
+                    ground_segmentation = serialize_ground_segmentation(
+                        results[0], width, height, source=segmentation.spec.path.stem
+                    )
+                    used.append("ground-segmentation")
+                except Exception as exc:
+                    _log.warning("Ground segmentation unavailable: %s", exc)
 
             if (
                 self.depth.model_path
@@ -255,7 +373,7 @@ class PerceptionEngine:
                         if rank == "near" and item["visualPriority"] == "medium":
                             item["visualPriority"] = "high"
                     used.append("relative-depth")
-                except DepthUnavailableError as exc:
+                except Exception as exc:
                     _log.warning("Relative depth unavailable: %s", exc)
 
             priority_rank = {"high": 2, "medium": 1, "low": 0}
@@ -277,6 +395,7 @@ class PerceptionEngine:
                 "profile": profile.name,
                 "componentsUsed": used,
                 "distanceUnit": "relative-only",
+                "groundSegmentation": ground_segmentation,
             }
         except Exception:
             elapsed_ms = round((perf_counter() - started) * 1000)

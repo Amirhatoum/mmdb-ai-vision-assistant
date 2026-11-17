@@ -2,6 +2,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/services/voice_command_processor.dart';
 
 void main() {
+  test('routes foreground start commands in English and Arabic', () {
+    for (final command in ['Start Assistant', 'ابدأ المساعد']) {
+      final result = VoiceCommandProcessor.process(
+        question: command,
+        language: command.contains('ا') ? 'ar' : 'en',
+      );
+      expect(result.action, VoiceCommandAction.startAssistant);
+    }
+  });
+
   test('routes open-ended visual questions to the unified assistant', () {
     for (final question in [
       'What can you see?',

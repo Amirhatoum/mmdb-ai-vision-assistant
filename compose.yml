@@ -20,6 +20,8 @@ services:
       MMDB_TRAFFIC_SIGN_MODEL_PATH: ${MMDB_TRAFFIC_SIGN_MODEL_PATH:-}
       MMDB_SEGMENTATION_MODEL_PATH: ${MMDB_SEGMENTATION_MODEL_PATH:-}
       MMDB_DEPTH_MODEL_PATH: ${MMDB_DEPTH_MODEL_PATH:-}
+      MMDB_FACE_MODEL_PATH: /models/${MMDB_FACE_MODEL_FILE:-face_detection_yunet_2026may.onnx}
+      MMDB_FACE_MODEL_SHA256: ${MMDB_FACE_MODEL_SHA256:-ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0}
       MMDB_OCR_PROVIDER: ${MMDB_OCR_PROVIDER:-easyocr}
       MMDB_OCR_FALLBACK_ENABLED: ${MMDB_OCR_FALLBACK_ENABLED:-true}
       PADDLEOCR_DETECTION_MODEL_DIR: ${PADDLEOCR_DETECTION_MODEL_DIR:-}
@@ -73,6 +75,8 @@ services:
       AI_SCENE_URL: http://ai-service:8000/vision/scene
       AI_QUESTION_URL: http://ai-service:8000/vision/question
       AI_EMBEDDING_URL: http://ai-service:8000/embeddings/text
+      AI_HEALTH_URL: http://ai-service:8000/health
+      AI_PRIVACY_URL: http://ai-service:8000/privacy/redact
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env}
       PGHOST: database
       PGPORT: "5432"
@@ -94,6 +98,15 @@ services:
       MMDB_VLM_ENABLED: ${MMDB_VLM_ENABLED:-false}
       MMDB_EMBEDDINGS_ENABLED: ${MMDB_EMBEDDINGS_ENABLED:-false}
       MMDB_MEMORY_RETENTION_DAYS: ${MMDB_MEMORY_RETENTION_DAYS:-30}
+      MMDB_MEMORY_MEDIA_ENABLED: ${MMDB_MEMORY_MEDIA_ENABLED:-true}
+      MMDB_PROTECTED_MEDIA_DIR: /data/protected-media
+      MMDB_ELEVENLABS_ENABLED: ${MMDB_ELEVENLABS_ENABLED:-false}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_VOICE_ID_EN: ${ELEVENLABS_VOICE_ID_EN:-}
+      ELEVENLABS_VOICE_ID_AR: ${ELEVENLABS_VOICE_ID_AR:-}
+      ELEVENLABS_MODEL_ID: ${ELEVENLABS_MODEL_ID:-eleven_flash_v2_5}
+      MMDB_ELEVENLABS_DAILY_CHARACTER_LIMIT: ${MMDB_ELEVENLABS_DAILY_CHARACTER_LIMIT:-5000}
+      MMDB_ELEVENLABS_USAGE_FILE: /data/protected-media/elevenlabs-usage.json
       MMDB_ICE_URLS: ${MMDB_ICE_URLS:-}
       MMDB_ICE_USERNAME: ${MMDB_ICE_USERNAME:-}
       MMDB_ICE_CREDENTIAL: ${MMDB_ICE_CREDENTIAL:-}
@@ -104,6 +117,8 @@ services:
         condition: service_healthy
       database-migrate:
         condition: service_completed_successfully
+    volumes:
+      - protected_media:/data/protected-media
     healthcheck:
       test:
         - CMD
@@ -127,6 +142,36 @@ services:
         limits:
           cpus: "2.0"
           memory: 2G
+
+  dashboard:
+    build:
+      context: ./dashboard
+    ports:
+      - "127.0.0.1:${MMDB_DASHBOARD_PORT:-5173}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    init: true
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /var/run
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
 
   database:
     image: pgvector/pgvector:0.8.7-pg17-bookworm
@@ -178,3 +223,4 @@ services:
 
 volumes:
   postgres_data:
+  protected_media:

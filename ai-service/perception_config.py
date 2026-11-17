@@ -14,12 +14,13 @@ class PerformanceProfile:
     confidence: float
     maximum_detections: int
     depth_every: int
+    segmentation_every: int
 
 
 PROFILES = {
-    "low-resource": PerformanceProfile("low-resource", 416, 0.40, 24, 0),
-    "balanced": PerformanceProfile("balanced", 640, 0.35, 32, 3),
-    "high-performance": PerformanceProfile("high-performance", 768, 0.30, 40, 2),
+    "low-resource": PerformanceProfile("low-resource", 416, 0.40, 24, 0, 0),
+    "balanced": PerformanceProfile("balanced", 640, 0.35, 32, 3, 3),
+    "high-performance": PerformanceProfile("high-performance", 768, 0.30, 40, 2, 2),
 }
 
 
@@ -83,3 +84,7 @@ def configured_models() -> tuple[ModelSpec, ...]:
 
 def configured_depth_path() -> Path | None:
     return _local_path("MMDB_DEPTH_MODEL_PATH")
+
+
+def configured_face_model_path() -> Path | None:
+    return _local_path("MMDB_FACE_MODEL_PATH", "face_detection_yunet_2026may.onnx")

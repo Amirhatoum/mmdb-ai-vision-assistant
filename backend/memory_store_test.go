@@ -1,11 +1,32 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func protectedTestJPEG(t *testing.T) []byte {
+	t.Helper()
+	canvas := image.NewRGBA(image.Rect(0, 0, 12, 12))
+	for y := 0; y < 12; y++ {
+		for x := 0; x < 12; x++ {
+			canvas.Set(x, y, color.RGBA{R: uint8(x * 15), G: uint8(y * 15), B: 80, A: 255})
+		}
+	}
+	var output bytes.Buffer
+	if err := jpeg.Encode(&output, canvas, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatal(err)
+	}
+	return output.Bytes()
+}
 
 const (
 	memoryOwnerOne = "11111111-1111-4111-8111-111111111111"
@@ -156,5 +177,84 @@ func TestLocalMemorySemanticRankingAndDeletion(t *testing.T) {
 	deleted, err := store.DeleteAll(context.Background(), memoryOwnerOne)
 	if err != nil || deleted != 3 {
 		t.Fatalf("delete failed: deleted=%d err=%v", deleted, err)
+	}
+}
+
+func TestProtectedMediaIsPersistedAndDeletedWithMemory(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("MMDB_PROTECTED_MEDIA_DIR", filepath.Join(root, "protected"))
+	store, err := newLocalMemoryStore(filepath.Join(root, "memory.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Save(context.Background(), MemoryObservation{
+		OwnerID: memoryOwnerOne, Summary: "Protected visual memory.", Source: "test",
+		ProtectedMedia: protectedTestJPEG(t), MediaContentType: "image/jpeg",
+		FaceRedactedAt: time.Now().UTC(), RedactionVersion: "test-redaction-v1",
+	})
+	if err != nil || !saved {
+		t.Fatalf("protected save failed: saved=%v err=%v", saved, err)
+	}
+	items, err := store.List(context.Background(), memoryOwnerOne, 10, 0)
+	if err != nil || len(items) != 1 || items[0].MediaStorageKey == "" {
+		t.Fatalf("protected metadata missing: %#v err=%v", items, err)
+	}
+	path, err := protectedMediaPath(items[0].MediaStorageKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("protected media was not written: %v", err)
+	}
+	deleted, err := store.Delete(context.Background(), memoryOwnerOne, items[0].ID)
+	if err != nil || !deleted {
+		t.Fatalf("protected delete failed: deleted=%v err=%v", deleted, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("protected media was not removed: %v", err)
+	}
+}
+
+func TestMemoryRejectsUnverifiedImageBytes(t *testing.T) {
+	_, err := prepareMemory(MemoryObservation{
+		OwnerID: memoryOwnerOne, Summary: "Unsafe image.", Source: "test",
+		ProtectedMedia: protectedTestJPEG(t),
+	})
+	if err == nil {
+		t.Fatal("memory accepted image bytes without privacy metadata")
+	}
+}
+
+func TestExpiredProtectedMediaIsRemovedDuringPurge(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("MMDB_PROTECTED_MEDIA_DIR", filepath.Join(root, "protected"))
+	store, err := newLocalMemoryStore(filepath.Join(root, "memory.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Save(context.Background(), MemoryObservation{
+		OwnerID: memoryOwnerOne, Summary: "Short-lived protected memory.", Source: "test",
+		ProtectedMedia: protectedTestJPEG(t), MediaContentType: "image/jpeg",
+		FaceRedactedAt: time.Now().UTC(), RedactionVersion: "test-redaction-v1",
+	})
+	if err != nil || !saved {
+		t.Fatalf("protected save failed: saved=%v err=%v", saved, err)
+	}
+	mediaKey := store.observations[0].MediaStorageKey
+	mediaPath, err := protectedMediaPath(mediaKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.observations[0].ExpiresAt = time.Now().UTC().Add(-time.Minute)
+	if err := store.persistLocked(); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := store.List(context.Background(), memoryOwnerOne, 10, 0)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("expired memory was not purged: items=%#v err=%v", items, err)
+	}
+	if _, err := os.Stat(mediaPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired protected media was not removed: %v", err)
 	}
 }

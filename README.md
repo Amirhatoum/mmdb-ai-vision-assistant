@@ -22,6 +22,7 @@ The current evidence-backed architecture and feature audit is in
 - Geolocator for consent-based GPS
 - speech_to_text for speech recognition
 - flutter_tts for spoken output
+- audioplayers for interruptible authenticated natural-voice audio
 
 ### Backend
 - Go
@@ -34,15 +35,17 @@ The current evidence-backed architecture and feature audit is in
 - FastAPI
 - Ultralytics YOLO11n default with a selectable YOLO26n candidate
 - EasyOCR default plus a local-only PaddleOCR PP-OCRv5 adapter and rollback
-- Optional specialized detection and relative-only Depth Anything V2 adapter
+- Scheduled specialized detection, ground-segmentation output and a relative-only
+  Depth Anything V2 adapter when validated local checkpoints are supplied
 - OpenCV for image preprocessing
+- OpenCV YuNet plus person anonymization before any camera image is persisted
 
 ### Infrastructure
 - PostgreSQL and pgvector
 - Private object storage
 - Docker Compose
 - GitHub Actions
-- Planned Angular dashboard
+- React + Vite + TypeScript authenticated operations dashboard
 
 ## System Architecture
 
@@ -62,14 +65,21 @@ The current evidence-backed architecture and feature audit is in
 9. General questions use fresh local YOLO evidence by default. With explicit
    phone consent and backend configuration, one current JPEG can be sent to
    Gemini for grounded on-demand image reasoning.
-10. Meaningful, non-duplicate observation metadata is retained for 30 days;
-    raw camera images are not saved. Storage is a private local development
-    file or PostgreSQL with forced RLS.
+10. Meaningful, non-duplicate observation metadata is retained for 30 days.
+    Images are off by default and require explicit phone consent; when enabled,
+    only a fail-closed YuNet/person-anonymized JPEG is persisted. Raw camera
+    images are never written by the memory workflow.
 11. Optional consent-gated Gemini embeddings provide 768-dimensional
     multilingual semantic retrieval. Without them, search is visibly labelled
     as text/object-label matching.
 12. Flutter coordinates STT, typed input, TTS, OCR, memory, foreground answers
     and lower-priority proactive announcements through one assistant screen.
+13. Requested answers may use the authenticated ElevenLabs proxy only after
+    both server configuration and phone opt-in. Warnings always use immediate
+    phone TTS, which is also the automatic offline/error fallback.
+14. The React dashboard uses the same JWT identity and PostgreSQL RLS boundary
+    for real health, consented live frames, detections, memories, conversations,
+    semantic search, deletion and export.
 
 ## Main Components
 
@@ -90,6 +100,13 @@ Directory: ai-service/
 
 Responsible for object detection, OCR and image
 preprocessing.
+
+### React Dashboard
+Directory: dashboard/
+
+Responsible for authenticated system monitoring, consented transient live view,
+privacy-protected memory management, conversation history and data export. It
+contains no fabricated records or simulated camera feed.
 
 ## One-command Android development (PowerShell)
 
@@ -153,6 +170,26 @@ require the corresponding consent switch on the phone. Current defaults are
 dimensions for multilingual memory. Model availability and billing must be
 rechecked before deployment; no provider feature is considered verified until
 a real request succeeds in the configured project.
+
+## Optional ElevenLabs natural voice
+
+Natural voice is paid and doubly opt-in. The API key and voice IDs remain only
+on the Go backend; the mobile app receives authenticated MP3 audio and never a
+provider credential. Leave the feature disabled until paid use and provider
+privacy terms are approved:
+
+```text
+MMDB_ELEVENLABS_ENABLED=false
+ELEVENLABS_API_KEY=
+ELEVENLABS_VOICE_ID_EN=
+ELEVENLABS_VOICE_ID_AR=
+MMDB_ELEVENLABS_DAILY_CHARACTER_LIMIT=5000
+```
+
+After server enablement, the user must separately enable “Natural cloud voice
+for requested answers” on the phone. A persistent daily character budget,
+600-character request bound, authenticated rate limit and phone-TTS fallback
+limit cost and failure impact. Important warnings never wait for this service.
 
 ## Manual development fallback (PowerShell)
 
@@ -233,7 +270,7 @@ provider.
 ### Docker Compose mode
 
 Compose preserves the named `postgres_data` volume and has health-gated
-database, AI and backend startup. On a machine with already-built images and a
+database, AI, backend and dashboard startup. On a machine with already-built images and a
 valid private `.env`, start without rebuilding:
 
 ```powershell
@@ -248,8 +285,19 @@ than downloading one. See [perception model operations](docs/perception-model-op
 for profiles, YOLO26 evaluation, specialized checkpoints, relative depth and
 the optional PaddleOCR setup.
 
-Do not run image builds or Docker cleanup on the currently affected laptop.
-Its container snapshot/store and free-space problem must be repaired first.
+To test without replacing a running default stack, use the checked-in isolated
+overlay and a unique project name. It binds only alternate localhost ports:
+
+```powershell
+docker compose -p mmdb-completion-audit `
+  -f compose.yml -f compose.isolated.yml `
+  --env-file .env.example up -d --build
+```
+
+The isolated endpoints are AI `127.0.0.1:18000`, backend
+`127.0.0.1:18080`, and dashboard `127.0.0.1:15173`. Replace all placeholder
+secrets for any non-ephemeral environment.
+
 Before startup, the selected checkpoint must exist below `MMDB_MODEL_DIR` and
 the EasyOCR `craft_mlt_25k.pth` and `arabic.pth` assets must be provisioned at
 runtime; the service does not silently download models.
@@ -268,40 +316,36 @@ runtime; the service does not silently download models.
 
 ## Current implementation status
 
-Physically observed on the TECNO KF8 Android 11 device:
+Implemented and automated/integration tested:
 
-- one-command automatic device selection, secure debug authentication, install,
-  launch and complete cleanup;
-- live Flutter camera to Go WebRTC, VP8/FFmpeg decode, real YOLO inference and
-  results returned to Flutter;
-- on-demand OCR transport through Go and Python (the uncontrolled dark frame
-  was not a recognition-accuracy test);
-- typed visual question through the unified data-channel assistant with a
-  truthful local answer while Gemini was unavailable;
-- immediate English partial STT text and guarded single final submission;
-- explicit Stop Assistant resource release followed by a successful restart;
-- honest Arabic STT failure guidance because this phone exposes no compatible
-  Arabic recognition locale.
+- full-screen camera-first Flutter UI with foreground spoken Start/Stop,
+  continuous question turns, self-speech suppression and explicit resource
+  release;
+- silent-by-default observation with confirmed priority warnings and cooldowns;
+- authenticated WebRTC, VP8/FFmpeg decode, bounded local perception and
+  question/OCR/memory commands over one user-owned session;
+- local/PostgreSQL visual memory, real pgvector semantic retrieval, conversation
+  history, RLS isolation, retention/deletion and protected-media cleanup;
+- fail-closed in-memory YuNet/person anonymization before optional JPEG storage;
+- authenticated React dashboard with real backend data and mobile-controlled
+  transient live view;
+- secure disabled-by-default ElevenLabs proxy/mobile playback with persistent
+  usage limit and immediate Flutter TTS fallback;
+- scheduled road/sidewalk segmentation contract and relative depth contract,
+  both abstaining when validated assets are not configured.
 
-Implemented and unit/integration tested, but not yet proven with controlled
-physical material or external credentials:
+Validated earlier on a TECNO KF8 Android 11 device: secure debug provisioning,
+camera-to-WebRTC transport, real YOLO inference, OCR transport, a grounded local
+question, English STT partial/final handling, Stop/Restart cleanup, and truthful
+Arabic-locale-unavailable guidance. The latest dashboard/privacy/natural-voice
+changes have an automated debug APK build but still require a new physical run.
 
-- metadata-only visual memory, duplicate suppression, 30-day deletion, stable
-  local persistence, PostgreSQL/pgvector storage, RLS user isolation, search and
-  user-triggered clearing;
-- optional Gemini 768-dimensional multilingual embeddings and semantic ranking;
-- optional Gemini current-frame questions with bounded conversation context;
-- English/Arabic OCR models and bilingual response paths.
-
-Still blocked or not tested:
-
-- a human confirmation that English and Arabic speech was actually audible;
-- controlled English/Arabic printed-text OCR and multiple staged YOLO classes;
-- real Gemini question and embedding requests (no approved configured key);
-- PostgreSQL/Compose runtime validation on this disk-constrained laptop;
-- Wi-Fi interruption recovery, meaningful memory retrieval after a physical
-  restart, Angular dashboard, production identity/TLS/TURN, and signed iOS
-  device validation.
+External blockers remain exact and visible: no paid ElevenLabs/Gemini approval
+or credentials; no approved labeled hazard/sign/segmentation dataset and
+checkpoint; no local Depth Anything, PaddleOCR, sherpa-onnx or whisper.cpp
+runtime assets; no connected Android/iOS device; and no production identity,
+TLS/TURN, signing or deployment environment. Phone recognizer/TTS is the tested
+foreground fallback and no unrestricted background wake-word claim is made.
 
 ## Privacy and Accessibility
 

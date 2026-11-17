@@ -37,12 +37,27 @@ type BoundingBox struct {
 	Bottom float64 `json:"bottom"`
 }
 
+type GroundSurfaceRegion struct {
+	Name           string  `json:"name"`
+	Confidence     float64 `json:"confidence"`
+	Coverage       float64 `json:"coverage"`
+	CenterCoverage float64 `json:"centerCoverage"`
+}
+
+type GroundSegmentation struct {
+	Status             string                `json:"status"`
+	Source             string                `json:"source"`
+	CenterPathCoverage float64               `json:"centerPathCoverage"`
+	Regions            []GroundSurfaceRegion `json:"regions"`
+}
+
 type DetectionResult struct {
-	Objects        []Detection `json:"objects"`
-	ProcessingMS   int         `json:"processingMs"`
-	Profile        string      `json:"profile"`
-	ComponentsUsed []string    `json:"componentsUsed"`
-	DistanceUnit   string      `json:"distanceUnit"`
+	Objects            []Detection         `json:"objects"`
+	ProcessingMS       int                 `json:"processingMs"`
+	Profile            string              `json:"profile"`
+	ComponentsUsed     []string            `json:"componentsUsed"`
+	DistanceUnit       string              `json:"distanceUnit"`
+	GroundSegmentation *GroundSegmentation `json:"groundSegmentation,omitempty"`
 }
 
 func validateDetectionResult(result *DetectionResult) error {
@@ -61,6 +76,28 @@ func validateDetectionResult(result *DetectionResult) error {
 	for _, component := range result.ComponentsUsed {
 		if component == "" || len(component) > 50 {
 			return errors.New("invalid detection component")
+		}
+	}
+	if ground := result.GroundSegmentation; ground != nil {
+		ground.Source = strings.TrimSpace(ground.Source)
+		if !containsString([]string{"observed", "no-supported-surface"}, ground.Status) ||
+			ground.Source == "" || len(ground.Source) > 100 || len(ground.Regions) > 10 ||
+			math.IsNaN(ground.CenterPathCoverage) || math.IsInf(ground.CenterPathCoverage, 0) ||
+			ground.CenterPathCoverage < 0 || ground.CenterPathCoverage > 1 {
+			return errors.New("invalid ground segmentation")
+		}
+		for index := range ground.Regions {
+			region := &ground.Regions[index]
+			region.Name = strings.TrimSpace(region.Name)
+			if region.Name == "" || len(region.Name) > 100 ||
+				math.IsNaN(region.Confidence) || math.IsInf(region.Confidence, 0) ||
+				math.IsNaN(region.Coverage) || math.IsInf(region.Coverage, 0) ||
+				math.IsNaN(region.CenterCoverage) || math.IsInf(region.CenterCoverage, 0) ||
+				region.Confidence < 0 || region.Confidence > 1 ||
+				region.Coverage < 0 || region.Coverage > 1 ||
+				region.CenterCoverage < 0 || region.CenterCoverage > 1 {
+				return errors.New("invalid ground segmentation region")
+			}
 		}
 	}
 	for index := range result.Objects {

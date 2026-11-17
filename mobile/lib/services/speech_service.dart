@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
+import 'natural_speech_output_provider.dart';
 import 'speech_output_provider.dart';
 
 enum VoiceInteractionState {
@@ -52,11 +53,16 @@ class SpeechTranscriptAccumulator {
 }
 
 class SpeechService {
-  SpeechService({SpeechOutputProvider? outputProvider})
-    : _output = outputProvider ?? FlutterTtsSpeechOutputProvider();
+  SpeechService({
+    SpeechOutputProvider? outputProvider,
+    SpeechOutputProvider? naturalOutputProvider,
+  }) : _output = outputProvider ?? FlutterTtsSpeechOutputProvider(),
+       _naturalOutput =
+           naturalOutputProvider ?? ElevenLabsSpeechOutputProvider();
 
   final stt.SpeechToText _speech = stt.SpeechToText();
   final SpeechOutputProvider _output;
+  final SpeechOutputProvider _naturalOutput;
   final SpeechTranscriptAccumulator _transcript = SpeechTranscriptAccumulator();
 
   Timer? _recognitionFinalizationTimer;
@@ -64,6 +70,7 @@ class SpeechService {
   bool _recognitionSessionActive = false;
   bool _closed = false;
   int _recognitionGeneration = 0;
+  int _outputGeneration = 0;
   DateTime? _recognitionStartedAt;
   String _recognitionLanguage = 'en';
 
@@ -315,26 +322,47 @@ class SpeechService {
         : 'Speech recognition failed. You can type your question. Code: $code';
   }
 
-  Future<void> speak(String message, {String language = 'en'}) async {
+  Future<void> speak(
+    String message, {
+    String language = 'en',
+    bool preferNatural = false,
+  }) async {
+    final generation = ++_outputGeneration;
     await stopListening();
+    if (preferNatural) {
+      try {
+        await _naturalOutput.speak(message, language: language);
+        return;
+      } catch (_) {
+        if (generation != _outputGeneration || _closed) return;
+        // Natural voice is optional and paid. A missing key, budget limit, or
+        // network failure must degrade immediately to the installed phone TTS.
+      }
+    }
+    if (generation != _outputGeneration || _closed) return;
     await _output.speak(message, language: language);
   }
 
   Future<void> setMuted(bool value) async {
-    await _output.setMuted(value);
+    await Future.wait([
+      _output.setMuted(value),
+      _naturalOutput.setMuted(value),
+    ]);
   }
 
   Future<void> stopSpeaking() async {
-    await _output.stop();
+    _outputGeneration++;
+    await Future.wait([_output.stop(), _naturalOutput.stop()]);
   }
 
   Future<void> dispose() async {
     if (_closed) return;
     _closed = true;
     _recognitionGeneration++;
+    _outputGeneration++;
     _recognitionFinalizationTimer?.cancel();
     _recognitionSessionActive = false;
     await _speech.cancel();
-    await _output.dispose();
+    await Future.wait([_output.dispose(), _naturalOutput.dispose()]);
   }
 }

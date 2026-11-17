@@ -1,0 +1,190 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
+import 'auth_service.dart';
+import 'development_config_service.dart';
+import 'speech_output_provider.dart';
+
+abstract interface class SpeechAudioPlayer {
+  Future<void> play(Uint8List audio);
+  Future<void> stop();
+  Future<void> dispose();
+}
+
+class AudioPlayersSpeechAudioPlayer implements SpeechAudioPlayer {
+  AudioPlayersSpeechAudioPlayer({AudioPlayer? player})
+    : _player = player ?? AudioPlayer();
+
+  final AudioPlayer _player;
+
+  @override
+  Future<void> play(Uint8List audio) async {
+    await _player.stop();
+    final completed = _player.onPlayerComplete.first;
+    await _player.play(BytesSource(audio), mode: PlayerMode.mediaPlayer);
+    await completed.timeout(const Duration(minutes: 2));
+  }
+
+  @override
+  Future<void> stop() => _player.stop();
+
+  @override
+  Future<void> dispose() => _player.dispose();
+}
+
+/// Authenticated cloud playback for requested answers only. The caller keeps
+/// urgent warnings on phone TTS and performs the phone-TTS fallback.
+class ElevenLabsSpeechOutputProvider implements SpeechOutputProvider {
+  ElevenLabsSpeechOutputProvider({
+    http.Client? client,
+    SpeechAudioPlayer? player,
+    AuthService? authService,
+    DevelopmentConfigService? developmentConfigService,
+    this.endpoint,
+  }) : _client = client ?? http.Client(),
+       _ownsClient = client == null,
+       _player = player ?? AudioPlayersSpeechAudioPlayer(),
+       _authService = authService ?? AuthService(),
+       _developmentConfigService =
+           developmentConfigService ?? DevelopmentConfigService.instance;
+
+  static const String _configuredSpeechUrl = String.fromEnvironment(
+    'MMDB_SPEECH_URL',
+  );
+  static const String _configuredSignalingUrl = String.fromEnvironment(
+    'MMDB_SIGNALING_URL',
+  );
+  static const bool _allowInsecureHttp = bool.fromEnvironment(
+    'MMDB_ALLOW_INSECURE_HTTP',
+    defaultValue: false,
+  );
+  static const int _maximumAudioBytes = 5 * 1024 * 1024;
+
+  final http.Client _client;
+  final bool _ownsClient;
+  final SpeechAudioPlayer _player;
+  final AuthService _authService;
+  final DevelopmentConfigService _developmentConfigService;
+  final Uri? endpoint;
+
+  bool _muted = false;
+  bool _closed = false;
+  int _generation = 0;
+
+  @override
+  bool get muted => _muted;
+
+  static Uri endpointFromSignaling(Uri signaling) {
+    if (!signaling.hasScheme || !signaling.hasAuthority) {
+      throw StateError('The backend signaling URL is invalid.');
+    }
+    return signaling.resolve('/api/v1/speech');
+  }
+
+  Future<Uri> _resolveEndpoint() async {
+    if (endpoint case final configured?) return configured;
+    if (_configuredSpeechUrl.trim().isNotEmpty) {
+      return Uri.parse(_configuredSpeechUrl.trim());
+    }
+    if (_configuredSignalingUrl.trim().isNotEmpty) {
+      return endpointFromSignaling(Uri.parse(_configuredSignalingUrl.trim()));
+    }
+    final development = await _developmentConfigService.load();
+    return endpointFromSignaling(Uri.parse(development.signalingUrl));
+  }
+
+  void _validateEndpoint(Uri endpoint) {
+    if (!endpoint.hasAuthority ||
+        (endpoint.scheme != 'https' && endpoint.scheme != 'http')) {
+      throw StateError('The natural speech endpoint is invalid.');
+    }
+    if (endpoint.scheme == 'http' && !kDebugMode && !_allowInsecureHttp) {
+      throw StateError('Release builds require HTTPS natural speech.');
+    }
+  }
+
+  @override
+  Future<void> speak(String message, {String language = 'en'}) async {
+    final text = message.trim();
+    if (text.isEmpty || _muted) return;
+    if (_closed) throw StateError('Natural speech output has been closed.');
+    if (text.runes.length > 600) {
+      throw StateError('The answer is too long for natural speech.');
+    }
+    final normalizedLanguage = language.toLowerCase().startsWith('ar')
+        ? 'ar'
+        : 'en';
+    final generation = ++_generation;
+    final endpoint = await _resolveEndpoint();
+    _validateEndpoint(endpoint);
+    final authorization = await _authService.authorizationHeaderAsync();
+    if (_closed || _muted || generation != _generation) return;
+
+    final request = http.Request('POST', endpoint)
+      ..headers['Authorization'] = authorization
+      ..headers['Content-Type'] = 'application/json'
+      ..headers['Accept'] = 'audio/mpeg'
+      ..body = jsonEncode({'text': text, 'language': normalizedLanguage});
+    final response = await _client
+        .send(request)
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      throw AuthService.responseError(await response.stream.bytesToString());
+    }
+    if (response.statusCode != 200) {
+      await response.stream.drain<void>();
+      throw StateError(
+        response.statusCode == 503
+            ? 'Natural voice is not enabled on the server.'
+            : 'Natural voice is temporarily unavailable.',
+      );
+    }
+    final contentType = response.headers['content-type']?.toLowerCase() ?? '';
+    if (!contentType.startsWith('audio/mpeg') &&
+        !contentType.startsWith('audio/mp3')) {
+      await response.stream.drain<void>();
+      throw StateError('The server returned unsupported speech audio.');
+    }
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in response.stream) {
+      builder.add(chunk);
+      if (builder.length > _maximumAudioBytes) {
+        throw StateError('The natural speech response is too large.');
+      }
+      if (_closed || _muted || generation != _generation) return;
+    }
+    final audio = builder.takeBytes();
+    if (audio.isEmpty) {
+      throw StateError('The natural speech response was empty.');
+    }
+    if (_closed || _muted || generation != _generation) return;
+    await _player.play(audio);
+  }
+
+  @override
+  Future<void> setMuted(bool value) async {
+    _muted = value;
+    if (value) await stop();
+  }
+
+  @override
+  Future<void> stop() async {
+    _generation++;
+    await _player.stop();
+  }
+
+  @override
+  Future<void> dispose() async {
+    if (_closed) return;
+    _closed = true;
+    _generation++;
+    await _player.stop();
+    await _player.dispose();
+    if (_ownsClient) _client.close();
+  }
+}

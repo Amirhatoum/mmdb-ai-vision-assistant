@@ -73,6 +73,28 @@ jobs:
       - name: Run Flutter tests
         run: flutter test
 
+  dashboard:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.8.0'
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install dashboard dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Test and build dashboard
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+
   compose:
     runs-on: ubuntu-latest
     steps:
@@ -135,7 +157,7 @@ jobs:
 
   container-builds:
     runs-on: ubuntu-latest
-    needs: [go, python, flutter, compose, database]
+    needs: [go, python, flutter, dashboard, compose, database]
     steps:
       - uses: actions/checkout@v4
 
@@ -144,3 +166,6 @@ jobs:
 
       - name: Build Python AI container image
         run: docker build -t mmdb-vision-ai:ci ./ai-service
+
+      - name: Build dashboard container image
+        run: docker build -t mmdb-vision-dashboard:ci ./dashboard

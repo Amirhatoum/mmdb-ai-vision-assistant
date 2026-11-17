@@ -22,6 +22,8 @@ jobs:
             image: ghcr.io/amirhatoum/mmdb-vision-backend
           - component: ai-service
             image: ghcr.io/amirhatoum/mmdb-vision-ai
+          - component: dashboard
+            image: ghcr.io/amirhatoum/mmdb-vision-dashboard
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3

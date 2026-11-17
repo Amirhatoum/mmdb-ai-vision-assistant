@@ -30,7 +30,11 @@ void main() {
     'SpeechService delegates output through the provider contract',
     () async {
       final output = _FakeOutputProvider();
-      final service = SpeechService(outputProvider: output);
+      final natural = _FakeOutputProvider();
+      final service = SpeechService(
+        outputProvider: output,
+        naturalOutputProvider: natural,
+      );
 
       await service.speak('مرحبا', language: 'ar');
       expect(output.text, 'مرحبا');
@@ -40,6 +44,30 @@ void main() {
       expect(service.muted, isTrue);
       await service.stopSpeaking();
       expect(output.stops, 1);
+      expect(natural.stops, 1);
+    },
+  );
+
+  test(
+    'requested answers can use natural speech while warnings stay local',
+    () async {
+      final local = _FakeOutputProvider();
+      final natural = _FakeOutputProvider();
+      final service = SpeechService(
+        outputProvider: local,
+        naturalOutputProvider: natural,
+      );
+
+      await service.speak('Hazard ahead', language: 'en');
+      expect(local.text, 'Hazard ahead');
+      expect(natural.text, isNull);
+
+      await service.speak(
+        'A chair is in front of you.',
+        language: 'en',
+        preferNatural: true,
+      );
+      expect(natural.text, 'A chair is in front of you.');
     },
   );
 }

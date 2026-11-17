@@ -59,6 +59,8 @@ void main() {
       'enabled': true,
       'semanticConsent': false,
       'semanticServerEnabled': false,
+      'mediaConsent': false,
+      'mediaServerEnabled': true,
       'storage': 'local-text',
     });
     final saved = VisualMemoryObservationSaved.fromJson({
@@ -80,9 +82,35 @@ void main() {
         'enabled': true,
         'semanticConsent': false,
         'semanticServerEnabled': false,
+        'mediaConsent': false,
+        'mediaServerEnabled': true,
         'storage': 'local-text',
       }),
       throwsFormatException,
     );
+  });
+
+  test('parses bounded ground segmentation without a safety conclusion', () {
+    final result = VisionResult.fromJson({
+      'capturedAt': '2026-11-11T05:00:00Z',
+      'processedAt': '2026-11-11T05:00:01Z',
+      'objects': <Object>[],
+      'groundSegmentation': {
+        'status': 'observed',
+        'source': 'licensed-sidewalk-model',
+        'centerPathCoverage': 0.72,
+        'regions': [
+          {
+            'name': 'sidewalk',
+            'confidence': 0.91,
+            'coverage': 0.48,
+            'centerCoverage': 0.72,
+          },
+        ],
+      },
+    });
+
+    expect(result.groundSegmentation?.regions.single.name, 'sidewalk');
+    expect(result.groundSegmentation?.centerPathCoverage, 0.72);
   });
 }

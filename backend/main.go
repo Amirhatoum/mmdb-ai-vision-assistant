@@ -13,10 +13,11 @@ import (
 )
 
 type HealthResponse struct {
-	Status   string `json:"status"`
-	Service  string `json:"service"`
-	Database string `json:"database"`
-	Memory   string `json:"memory"`
+	Status       string `json:"status"`
+	Service      string `json:"service"`
+	Database     string `json:"database"`
+	Memory       string `json:"memory"`
+	Conversation string `json:"conversation"`
 }
 
 func listenAddress() string {
@@ -37,10 +38,11 @@ func healthHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := HealthResponse{
-		Status:   status,
-		Service:  "MMDB Vision Backend",
-		Database: database,
-		Memory:   memoryStoreStatus(),
+		Status:       status,
+		Service:      "MMDB Vision Backend",
+		Database:     database,
+		Memory:       memoryStoreStatus(),
+		Conversation: conversationStoreStatus(),
 	}
 
 	json.NewEncoder(w).Encode(response)
@@ -65,6 +67,10 @@ func main() {
 		fmt.Println("Visual memory unavailable; core vision will continue:", err)
 	}
 	defer closeMemoryStore()
+	if err := initializeConversationStore(); err != nil {
+		fmt.Println("Conversation history unavailable; core vision will continue:", err)
+	}
+	defer closeConversationStore()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
@@ -79,6 +85,7 @@ func main() {
 		),
 	)
 	mux.Handle("/webrtc/offer", protectedOffer)
+	registerDashboardRoutes(mux)
 
 	server := &http.Server{
 		Addr:              listenAddress(),

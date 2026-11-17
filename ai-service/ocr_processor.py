@@ -20,6 +20,7 @@ OCR_BINARY_FALLBACK_BUDGET_SECONDS = 7.0
 
 _reader = None
 _paddle_reader = None
+_paddle_english_reader = None
 _reader_lock = Lock()
 _paddle_reader_lock = Lock()
 _log = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ def ocr_runtime_status() -> dict:
     assets_present = all(path.is_file() for path in assets)
     paddle_detection = _configured_paddle_directory("PADDLEOCR_DETECTION_MODEL_DIR")
     paddle_recognition = _configured_paddle_directory("PADDLEOCR_RECOGNITION_MODEL_DIR")
+    paddle_english = _configured_paddle_directory("PADDLEOCR_ENGLISH_RECOGNITION_MODEL_DIR")
     paddle_assets = bool(
         paddle_detection
         and paddle_recognition
@@ -46,6 +48,7 @@ def ocr_runtime_status() -> dict:
     paddle_status = (
         "ready" if _paddle_reader is not None else "available" if paddle_assets else "unavailable"
     )
+    paddle_english_assets = bool(paddle_english and paddle_english.is_dir())
     selected_status = paddle_status if provider == "paddleocr" else easy_status
     return {
         "status": (selected_status),
@@ -60,7 +63,12 @@ def ocr_runtime_status() -> dict:
             "paddleocr": {
                 "status": paddle_status,
                 "assetsPresent": paddle_assets,
-                "model": "arabic_PP-OCRv5_mobile_rec",
+                "models": [
+                    "PP-OCRv5_mobile_det",
+                    "arabic_PP-OCRv5_mobile_rec",
+                    *(["en_PP-OCRv5_mobile_rec"] if paddle_english_assets else []),
+                ],
+                "englishOptimizedAssetsPresent": paddle_english_assets,
             },
         },
     }
@@ -116,20 +124,59 @@ def get_paddle_reader():
                     raise RuntimeError("PaddleOCR detection model directory is missing")
                 if not recognition or not recognition.is_dir():
                     raise RuntimeError("PaddleOCR Arabic recognition model directory is missing")
+                # Paddle and Torch both ship OpenMP/native runtimes. On Windows,
+                # loading Paddle first can prevent Torch's shm.dll from loading.
+                # The service already depends on Torch for YOLO; establish the
+                # safe import order before PaddleOCR imports Paddle internally.
+                import torch  # noqa: F401
                 from paddleocr import PaddleOCR
 
                 _paddle_reader = PaddleOCR(
-                    lang="ar",
-                    ocr_version="PP-OCRv5",
+                    text_detection_model_name="PP-OCRv5_mobile_det",
                     text_detection_model_dir=str(detection),
+                    text_recognition_model_name="arabic_PP-OCRv5_mobile_rec",
                     text_recognition_model_dir=str(recognition),
                     use_doc_orientation_classify=False,
                     use_doc_unwarping=False,
                     use_textline_orientation=False,
                     device=os.getenv("PADDLEOCR_DEVICE", "cpu").strip() or "cpu",
                     cpu_threads=2,
+                    enable_mkldnn=False,
                 )
     return _paddle_reader
+
+
+def get_paddle_english_reader():
+    """Load the optional English-optimized recognizer with the shared detector."""
+    global _paddle_english_reader
+
+    if _paddle_english_reader is None:
+        with _paddle_reader_lock:
+            if _paddle_english_reader is None:
+                detection = _configured_paddle_directory("PADDLEOCR_DETECTION_MODEL_DIR")
+                recognition = _configured_paddle_directory(
+                    "PADDLEOCR_ENGLISH_RECOGNITION_MODEL_DIR"
+                )
+                if not detection or not detection.is_dir():
+                    raise RuntimeError("PaddleOCR detection model directory is missing")
+                if not recognition or not recognition.is_dir():
+                    raise RuntimeError("PaddleOCR English recognition model directory is missing")
+                import torch  # noqa: F401
+                from paddleocr import PaddleOCR
+
+                _paddle_english_reader = PaddleOCR(
+                    text_detection_model_name="PP-OCRv5_mobile_det",
+                    text_detection_model_dir=str(detection),
+                    text_recognition_model_name="en_PP-OCRv5_mobile_rec",
+                    text_recognition_model_dir=str(recognition),
+                    use_doc_orientation_classify=False,
+                    use_doc_unwarping=False,
+                    use_textline_orientation=False,
+                    device=os.getenv("PADDLEOCR_DEVICE", "cpu").strip() or "cpu",
+                    cpu_threads=2,
+                    enable_mkldnn=False,
+                )
+    return _paddle_english_reader
 
 
 def warm_ocr_provider():
@@ -266,11 +313,31 @@ def _extract_paddle_lines(reader, image: np.ndarray) -> list[dict]:
     return lines
 
 
+def _contains_arabic(lines: list[dict]) -> bool:
+    return any(
+        "ARABIC" in unicodedata.name(character, "") for line in lines for character in line["text"]
+    )
+
+
+def _line_quality(lines: list[dict]) -> float:
+    return sum(len(line["text"]) * line["confidence"] for line in lines)
+
+
+def _extract_paddle_provider_lines(image: np.ndarray) -> list[dict]:
+    """Use Arabic+English recognition, refining Latin-only text when available."""
+    primary = _extract_paddle_lines(get_paddle_reader(), image)
+    english_directory = _configured_paddle_directory("PADDLEOCR_ENGLISH_RECOGNITION_MODEL_DIR")
+    if not english_directory or not english_directory.is_dir() or _contains_arabic(primary):
+        return primary
+    english = _extract_paddle_lines(get_paddle_english_reader(), image)
+    return english if _line_quality(english) >= _line_quality(primary) else primary
+
+
 def _provider_lines(image: np.ndarray) -> tuple[list[dict], str]:
     provider = configured_ocr_provider()
     if provider == "paddleocr":
         try:
-            return _extract_paddle_lines(get_paddle_reader(), image), provider
+            return _extract_paddle_provider_lines(image), provider
         except Exception:
             if os.getenv("MMDB_OCR_FALLBACK_ENABLED", "true").strip().lower() not in {
                 "1",
@@ -374,7 +441,7 @@ def recognize_text(data: bytes) -> dict:
                 cv2.THRESH_BINARY | cv2.THRESH_OTSU,
             )
             if provider == "paddleocr":
-                lines = _extract_paddle_lines(get_paddle_reader(), binary)
+                lines = _extract_paddle_provider_lines(binary)
             else:
                 lines = _extract_lines(get_reader(), binary)
             used_binary_fallback = True

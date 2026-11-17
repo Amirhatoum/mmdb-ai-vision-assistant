@@ -1,3 +1,5 @@
-# Optional PaddleOCR provider. Install an inference engine supported by the
-# official PaddleOCR compatibility matrix for the target platform as well.
-paddleocr>=3.3,<4
+# Validated CPU provider/runtime pair for Python 3.12.
+paddlepaddle==3.3.1
+paddleocr==3.7.0
+# Used only by the deterministic Arabic validation-fixture generator.
+arabic-reshaper==3.0.0

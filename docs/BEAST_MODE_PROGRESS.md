@@ -77,6 +77,14 @@ than represented by mocks or configuration alone.
   the local gate found lower recall (0.5547 vs 0.5982), mAP50-95 (0.4870 vs
   0.5076), and higher image-loop RSS/latency despite slightly better video
   latency.
+- [x] Install PaddlePaddle 3.3.1/PaddleOCR 3.7.0, acquire the official
+  PP-OCRv5 mobile detector plus Arabic and English recognizers, implement
+  Arabic/mixed routing with English-only refinement, and retain EasyOCR as an
+  automatic failure fallback.
+- [x] Validate real Paddle inference with fallback disabled on an English sign,
+  English document, public Arabic-script sample, rendered Arabic sign and mixed
+  Arabic/English content. The isolated authenticated FastAPI route returned the
+  correct mixed result with HTTP 200 in 1,104 ms.
 
 ## Active implementation work
 
@@ -91,8 +99,8 @@ than represented by mocks or configuration alone.
   spend API credits.
 - No approved labeled hazard/traffic-sign/segmentation dataset or validated
   specialized checkpoint is currently present.
-- No local Paddle inference engine/model directories, sherpa-onnx keyword
-  model or whisper.cpp model/native build is present.
+- No local sherpa-onnx keyword model or whisper.cpp model/native build is
+  present.
 - No physical Android/iOS device is connected in the current environment.
 - Production TLS/TURN, signing, deployment identity and secret-manager values
   are not available.
@@ -111,8 +119,8 @@ than represented by mocks or configuration alone.
 
 ## Exact next actions
 
-1. Acquire and validate PaddleOCR, sherpa-onnx and whisper.cpp assets and
-   integrate their proven paths while retaining current fallbacks.
+1. Acquire and validate sherpa-onnx and whisper.cpp assets and integrate their
+   proven paths while retaining current fallbacks.
 2. Qualify only specialized hazard/sign/segmentation checkpoints whose exact
    classes, training provenance and use license are sufficient; do not turn a
    generic detector into an unsupported safety claim.
@@ -160,3 +168,23 @@ than represented by mocks or configuration alone.
 - Runtime: local-only Transformers adapter on CPU. The service schedules it
   every third selected frame in balanced mode and degrades without invented
   output if loading or inference fails.
+
+### PaddleOCR PP-OCRv5 mobile
+
+- Source: official PaddleOCR model-ecology inference archives linked from the
+  PaddleOCR 3.x documentation. PaddleOCR/PaddlePaddle are Apache-2.0 projects.
+- Runtime: `paddlepaddle==3.3.1`, `paddleocr==3.7.0`, CPU with MKL-DNN disabled
+  on Windows after a reproduced oneDNN executor incompatibility.
+- `PP-OCRv5_mobile_det_infer.tar`: 4,935,680 bytes,
+  `50446E5D01AC2A73D5319C89513281F6578414C888C602F9AF13F93FEEFFFC58`.
+- `arabic_PP-OCRv5_mobile_rec_infer.tar`: 8,151,040 bytes,
+  `A25C1F96CD0CDA485B942851B5AFB4A95BC4041A56C295BB4439190D53EE0A14`.
+- `en_PP-OCRv5_mobile_rec_infer.tar`: 8,007,680 bytes,
+  `E595B4CF2FFAD19FBB5A61BA345D63939577A3AB8717B6E5995642590C9101B4`.
+- Local results: exact English sign/document text; exact rendered mixed
+  Arabic/English line; real Arabic-script recognition; rendered multi-word
+  Arabic sign mostly correct but fragmented with one extra character. Warm
+  median latency was 924 ms Arabic, 960-1,151 ms mixed and 2,203 ms English;
+  peak process RSS was 580.3 MiB.
+- Deployment: PaddleOCR is the Compose/example default. EasyOCR remains
+  installed, locally provisioned and enabled as the failure rollback.

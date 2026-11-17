@@ -139,29 +139,57 @@ low-resource profile disables it. The app converts the current frame to coarse
 `near`/`mid`/`far` ranks. These are scene-relative, not calibrated meters and
 not permission to state that a path is safe.
 
-## PaddleOCR candidate
+## PaddleOCR
 
-EasyOCR remains selected until a representative comparison succeeds. To test
-PaddleOCR:
+PaddleOCR 3.7.0 with PaddlePaddle CPU 3.3.1 is the validated default. It uses
+the official PP-OCRv5 mobile detector, Arabic recognizer and English-optimized
+recognizer. The Arabic model's official language table includes both Arabic
+and English; the second recognizer improves Latin-only results. EasyOCR remains
+the automatic rollback.
 
-1. Install `requirements-paddleocr.txt` plus a compatible PaddleOCR inference
-   engine from the official compatibility instructions.
-2. Provision local PP-OCRv5 text detection and
-   `arabic_PP-OCRv5_mobile_rec` directories. The official model documentation
-   lists Arabic and English among the latter's supported languages.
-3. Configure:
+Download and verify all three official archives:
+
+```powershell
+.\tools\download_paddleocr_models.ps1
+```
+
+For host execution, install `requirements-paddleocr.txt`, then configure:
 
 ```dotenv
 MMDB_OCR_PROVIDER=paddleocr
 MMDB_OCR_FALLBACK_ENABLED=true
-PADDLEOCR_DETECTION_MODEL_DIR=C:\models\paddle\detection
-PADDLEOCR_RECOGNITION_MODEL_DIR=C:\models\paddle\arabic-recognition
+PADDLEOCR_DETECTION_MODEL_DIR=models/paddleocr/PP-OCRv5_mobile_det_infer
+PADDLEOCR_RECOGNITION_MODEL_DIR=models/paddleocr/arabic_PP-OCRv5_mobile_rec_infer
+PADDLEOCR_ENGLISH_RECOGNITION_MODEL_DIR=models/paddleocr/en_PP-OCRv5_mobile_rec_infer
 ```
 
-4. Compare both providers on labeled Arabic, English and mixed text, including
-   signs, glare, low light and phone screens. Record character/word error rate,
-   first-call latency, warm latency and memory. Keep EasyOCR if PaddleOCR cannot
-   improve accuracy without unacceptable latency.
+Compose supplies the corresponding `/models/models/paddleocr/...` paths. On
+Windows, Paddle's oneDNN path could not execute these model attributes, so the
+adapter deliberately uses the supported non-MKLDNN CPU runner. It also imports
+Torch before Paddle to avoid a Windows DLL-order conflict; Linux does not show
+that conflict.
+
+The 2026-11-18 host validation used fallback disabled and returned:
+
+| Input | Actual text/result | Warm latency |
+| --- | --- | ---: |
+| Rendered English sign | exact `STOP EXIT 24` | 2,203 ms median |
+| Rendered English document | all four lines exact | 3,704 ms observed |
+| Public real Arabic-script line | two high-confidence script fragments | 924 ms median |
+| Rendered Arabic/English mixed line | exact Arabic and `MMDB EXIT 24` in reading order | 960-1,151 ms |
+
+The English path is slower because it evaluates the Arabic-capable result and
+then the English-optimized reader. Peak process RSS was 580.3 MiB. The first
+English request, including both model loads, took 9.3 seconds—below the backend
+20-second and Flutter 25-second request limits. An isolated FastAPI instance
+then returned HTTP 200 for the mixed image in 1,104 ms and reported the Paddle
+provider ready. The rendered multi-word Arabic sign exposed fragmentation and
+one extra character, so the model is not represented as perfect; EasyOCR stays
+enabled as an operational failure fallback.
+
+Reproduce the benchmark with `benchmark_ocr.py`; deterministic labeled images
+come from `tools/generate_ocr_validation_images.py`. OCR images remain local and
+Git ignored.
 
 ## Service diagnostics
 

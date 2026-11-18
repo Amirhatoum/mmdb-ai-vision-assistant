@@ -4,6 +4,7 @@ import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import 'natural_speech_output_provider.dart';
+import 'offline_speech_recognizer.dart';
 import 'speech_output_provider.dart';
 
 enum VoiceInteractionState {
@@ -56,13 +57,16 @@ class SpeechService {
   SpeechService({
     SpeechOutputProvider? outputProvider,
     SpeechOutputProvider? naturalOutputProvider,
+    OfflineSpeechRecognizer? offlineSpeechRecognizer,
   }) : _output = outputProvider ?? FlutterTtsSpeechOutputProvider(),
        _naturalOutput =
-           naturalOutputProvider ?? ElevenLabsSpeechOutputProvider();
+           naturalOutputProvider ?? ElevenLabsSpeechOutputProvider(),
+       _offlineInput = offlineSpeechRecognizer ?? OfflineSpeechRecognizer();
 
   final stt.SpeechToText _speech = stt.SpeechToText();
   final SpeechOutputProvider _output;
   final SpeechOutputProvider _naturalOutput;
+  final OfflineSpeechRecognizer _offlineInput;
   final SpeechTranscriptAccumulator _transcript = SpeechTranscriptAccumulator();
 
   Timer? _recognitionFinalizationTimer;
@@ -79,7 +83,7 @@ class SpeechService {
   void Function(String transcript, bool isFinal)? _onTranscript;
   void Function(String question)? _onQuestion;
 
-  bool get isListening => _speech.isListening;
+  bool get isListening => _speech.isListening || _offlineInput.isListening;
   bool get muted => _output.muted;
 
   // Only use this method when microphone input is required.
@@ -106,6 +110,46 @@ class SpeechService {
   }
 
   Future<void> listen({
+    required String language,
+    required void Function(String question) onQuestion,
+    void Function(String transcript, bool isFinal)? onTranscript,
+    void Function(String status)? onStatus,
+    void Function(String message)? onError,
+  }) async {
+    if (_closed) throw StateError('Speech service is closed.');
+    await stopSpeaking();
+    if (isListening || _recognitionSessionActive) await stopListening();
+
+    try {
+      await _offlineInput.listen(
+        language: language,
+        onStatus: (status) => onStatus?.call(status),
+        onResult: (transcript) {
+          onTranscript?.call(transcript, true);
+          onStatus?.call('understanding');
+          onQuestion(transcript);
+        },
+        onError: (message) => onError?.call(message),
+        onUnavailable: (_) => _listenWithPhoneFallback(
+          language: language,
+          onQuestion: onQuestion,
+          onTranscript: onTranscript,
+          onStatus: onStatus,
+          onError: onError,
+        ),
+      );
+    } catch (_) {
+      await _listenWithPhoneFallback(
+        language: language,
+        onQuestion: onQuestion,
+        onTranscript: onTranscript,
+        onStatus: onStatus,
+        onError: onError,
+      );
+    }
+  }
+
+  Future<void> _listenWithPhoneFallback({
     required String language,
     required void Function(String question) onQuestion,
     void Function(String transcript, bool isFinal)? onTranscript,
@@ -288,6 +332,7 @@ class SpeechService {
     _recognitionFinalizationTimer?.cancel();
     _recognitionSessionActive = false;
     _transcript.reset();
+    await _offlineInput.stop();
     if (_speech.isListening) {
       await _speech.cancel();
     }
@@ -363,6 +408,10 @@ class SpeechService {
     _recognitionFinalizationTimer?.cancel();
     _recognitionSessionActive = false;
     await _speech.cancel();
-    await Future.wait([_output.dispose(), _naturalOutput.dispose()]);
+    await Future.wait([
+      _offlineInput.dispose(),
+      _output.dispose(),
+      _naturalOutput.dispose(),
+    ]);
   }
 }

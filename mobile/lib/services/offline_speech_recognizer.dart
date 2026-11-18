@@ -1,0 +1,346 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
+
+import 'auth_service.dart';
+import 'development_config_service.dart';
+
+class OfflineRecognitionUnavailable implements Exception {
+  final String message;
+
+  const OfflineRecognitionUnavailable(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// Captures one bounded utterance, endpoints it locally using microphone
+/// amplitude, and sends the transient WAV to the authenticated whisper.cpp
+/// backend. The temporary file is deleted after every outcome.
+class OfflineSpeechRecognizer {
+  OfflineSpeechRecognizer({
+    http.Client? client,
+    AuthService? authService,
+    DevelopmentConfigService? developmentConfigService,
+    this.endpoint,
+  }) : _client = client ?? http.Client(),
+       _ownsClient = client == null,
+       _authService = authService ?? AuthService(),
+       _developmentConfigService =
+           developmentConfigService ?? DevelopmentConfigService.instance;
+
+  static const _configuredEndpoint = String.fromEnvironment(
+    'MMDB_TRANSCRIPTION_URL',
+  );
+  static const _configuredSignalingUrl = String.fromEnvironment(
+    'MMDB_SIGNALING_URL',
+  );
+  static const _allowInsecureHttp = bool.fromEnvironment(
+    'MMDB_ALLOW_INSECURE_HTTP',
+    defaultValue: false,
+  );
+  static const _maximumBytes = 2 * 1024 * 1024;
+
+  final http.Client _client;
+  final bool _ownsClient;
+  final AuthService _authService;
+  final DevelopmentConfigService _developmentConfigService;
+  final Uri? endpoint;
+
+  AudioRecorder? _recorder;
+  Timer? _endpointTimer;
+  File? _temporaryAudio;
+  DateTime? _startedAt;
+  DateTime? _speechStartedAt;
+  DateTime? _lastSpeechAt;
+  bool _listening = false;
+  bool _finishing = false;
+  bool _disposed = false;
+  int _generation = 0;
+
+  bool get isListening => _listening;
+
+  static Uri endpointFromSignaling(Uri signaling) {
+    if (!signaling.hasScheme || !signaling.hasAuthority) {
+      throw StateError('The backend signaling URL is invalid.');
+    }
+    return signaling.resolve('/api/v1/transcriptions');
+  }
+
+  Future<Uri> _resolveEndpoint() async {
+    if (endpoint case final configured?) return configured;
+    if (_configuredEndpoint.trim().isNotEmpty) {
+      return Uri.parse(_configuredEndpoint.trim());
+    }
+    if (_configuredSignalingUrl.trim().isNotEmpty) {
+      return endpointFromSignaling(Uri.parse(_configuredSignalingUrl.trim()));
+    }
+    final development = await _developmentConfigService.load();
+    return endpointFromSignaling(Uri.parse(development.signalingUrl));
+  }
+
+  static void validateEndpoint(Uri endpoint) {
+    if (!endpoint.hasAuthority ||
+        (endpoint.scheme != 'https' && endpoint.scheme != 'http')) {
+      throw StateError('The offline transcription endpoint is invalid.');
+    }
+    if (endpoint.scheme == 'http' && !kDebugMode && !_allowInsecureHttp) {
+      throw StateError('Release builds require HTTPS transcription.');
+    }
+  }
+
+  Future<void> listen({
+    required String language,
+    required void Function(String transcript) onResult,
+    required void Function(String status) onStatus,
+    required void Function(String message) onError,
+    required Future<void> Function(Object error) onUnavailable,
+  }) async {
+    if (_disposed) throw StateError('Offline speech recognizer is closed.');
+    await stop();
+    final recorder = _recorder ??= AudioRecorder();
+    if (!await recorder.hasPermission()) {
+      throw StateError('Microphone permission was denied.');
+    }
+    if (!await recorder.isEncoderSupported(AudioEncoder.wav)) {
+      throw const OfflineRecognitionUnavailable(
+        'This device cannot capture 16 kHz WAV audio.',
+      );
+    }
+
+    final generation = ++_generation;
+    final directory = await getTemporaryDirectory();
+    final file = File(
+      '${directory.path}/mmdb-speech-${DateTime.now().microsecondsSinceEpoch}.wav',
+    );
+    _temporaryAudio = file;
+    _startedAt = DateTime.now();
+    _speechStartedAt = null;
+    _lastSpeechAt = null;
+    _finishing = false;
+    _listening = true;
+    onStatus('listening');
+
+    try {
+      await recorder.start(
+        const RecordConfig(
+          encoder: AudioEncoder.wav,
+          sampleRate: 16000,
+          numChannels: 1,
+          autoGain: true,
+          echoCancel: true,
+          noiseSuppress: true,
+          audioInterruption: AudioInterruptionMode.pause,
+        ),
+        path: file.path,
+      );
+      _endpointTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+        unawaited(
+          _checkEndpoint(
+            generation: generation,
+            language: language,
+            onResult: onResult,
+            onStatus: onStatus,
+            onError: onError,
+            onUnavailable: onUnavailable,
+          ),
+        );
+      });
+    } catch (_) {
+      _listening = false;
+      await _deleteTemporaryAudio();
+      rethrow;
+    }
+  }
+
+  Future<void> _checkEndpoint({
+    required int generation,
+    required String language,
+    required void Function(String transcript) onResult,
+    required void Function(String status) onStatus,
+    required void Function(String message) onError,
+    required Future<void> Function(Object error) onUnavailable,
+  }) async {
+    if (!_listening || _finishing || generation != _generation) return;
+    final now = DateTime.now();
+    final started = _startedAt ?? now;
+    final elapsed = now.difference(started);
+    try {
+      final amplitude = await _recorder!.getAmplitude();
+      if (amplitude.current >= -42) {
+        _speechStartedAt ??= now;
+        _lastSpeechAt = now;
+      }
+      final hasSpeech = _speechStartedAt != null;
+      final speechLength = hasSpeech
+          ? now.difference(_speechStartedAt!)
+          : Duration.zero;
+      final trailingSilence = _lastSpeechAt == null
+          ? Duration.zero
+          : now.difference(_lastSpeechAt!);
+      if (!hasSpeech && elapsed >= const Duration(seconds: 6)) {
+        await _finish(
+          generation: generation,
+          language: language,
+          noSpeech: true,
+          onResult: onResult,
+          onStatus: onStatus,
+          onError: onError,
+          onUnavailable: onUnavailable,
+        );
+      } else if (hasSpeech &&
+          speechLength >= const Duration(milliseconds: 450) &&
+          trailingSilence >= const Duration(milliseconds: 1200)) {
+        await _finish(
+          generation: generation,
+          language: language,
+          noSpeech: false,
+          onResult: onResult,
+          onStatus: onStatus,
+          onError: onError,
+          onUnavailable: onUnavailable,
+        );
+      } else if (elapsed >= const Duration(seconds: 25)) {
+        await _finish(
+          generation: generation,
+          language: language,
+          noSpeech: !hasSpeech,
+          onResult: onResult,
+          onStatus: onStatus,
+          onError: onError,
+          onUnavailable: onUnavailable,
+        );
+      }
+    } catch (error) {
+      await _failUnavailable(generation, error, onUnavailable);
+    }
+  }
+
+  Future<void> _finish({
+    required int generation,
+    required String language,
+    required bool noSpeech,
+    required void Function(String transcript) onResult,
+    required void Function(String status) onStatus,
+    required void Function(String message) onError,
+    required Future<void> Function(Object error) onUnavailable,
+  }) async {
+    if (_finishing || generation != _generation) return;
+    _finishing = true;
+    _endpointTimer?.cancel();
+    _endpointTimer = null;
+    _listening = false;
+    try {
+      final path = await _recorder?.stop();
+      if (generation != _generation) return;
+      if (noSpeech || path == null) {
+        onError('No speech was recognized. Try again or type your question.');
+        return;
+      }
+      final file = File(path);
+      final length = await file.length();
+      if (length <= 44 || length > _maximumBytes) {
+        throw const OfflineRecognitionUnavailable(
+          'Captured speech was empty or too long.',
+        );
+      }
+      onStatus('transcribing');
+      final endpoint = await _resolveEndpoint();
+      validateEndpoint(endpoint);
+      final authorization = await _authService.authorizationHeaderAsync();
+      final response = await _client
+          .post(
+            endpoint,
+            headers: {
+              'Authorization': authorization,
+              'Content-Type': 'audio/wav',
+              'Accept': 'application/json',
+              'X-MMDB-Speech-Language': language.startsWith('ar') ? 'ar' : 'en',
+            },
+            body: await file.readAsBytes(),
+          )
+          .timeout(const Duration(seconds: 55));
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        throw AuthService.responseError(response.body);
+      }
+      if (response.statusCode != 200) {
+        throw const OfflineRecognitionUnavailable(
+          'The local whisper.cpp service is unavailable.',
+        );
+      }
+      final payload = jsonDecode(response.body);
+      if (payload is! Map<String, dynamic> ||
+          payload['provider'] != 'whisper.cpp' ||
+          payload['text'] is! String) {
+        throw const FormatException('Invalid transcription response');
+      }
+      final transcript = (payload['text'] as String).trim().replaceAll(
+        RegExp(r'\s+'),
+        ' ',
+      );
+      if (transcript.isEmpty || transcript.runes.length > 1800) {
+        onError('No speech was recognized. Try again or type your question.');
+        return;
+      }
+      onResult(transcript);
+    } catch (error) {
+      if (generation == _generation) await onUnavailable(error);
+    } finally {
+      await _deleteTemporaryAudio();
+      _finishing = false;
+    }
+  }
+
+  Future<void> _failUnavailable(
+    int generation,
+    Object error,
+    Future<void> Function(Object error) onUnavailable,
+  ) async {
+    if (_finishing || generation != _generation) return;
+    _finishing = true;
+    await stop();
+    await onUnavailable(error);
+    _finishing = false;
+  }
+
+  Future<void> _deleteTemporaryAudio() async {
+    final file = _temporaryAudio;
+    _temporaryAudio = null;
+    if (file != null && await file.exists()) {
+      try {
+        await file.delete();
+      } catch (_) {
+        // The OS can briefly retain an audio handle; no path is persisted.
+      }
+    }
+  }
+
+  Future<void> stop() async {
+    _generation++;
+    _endpointTimer?.cancel();
+    _endpointTimer = null;
+    _listening = false;
+    try {
+      if (await (_recorder?.isRecording() ?? Future.value(false))) {
+        await _recorder?.cancel();
+      }
+    } catch (_) {
+      // The platform can stop capture before Dart receives the interruption.
+    }
+    await _deleteTemporaryAudio();
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    await stop();
+    await _recorder?.dispose();
+    _recorder = null;
+    if (_ownsClient) _client.close();
+  }
+}

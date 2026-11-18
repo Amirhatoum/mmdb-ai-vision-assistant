@@ -20,7 +20,8 @@ The current evidence-backed architecture and feature audit is in
 - Android and iOS project support
 - flutter_webrtc for camera streaming
 - Geolocator for consent-based GPS
-- speech_to_text for speech recognition
+- local whisper.cpp Base speech recognition with speech_to_text fallback
+- sherpa-onnx foreground keyword spotting
 - flutter_tts for spoken output
 - audioplayers for interruptible authenticated natural-voice audio
 
@@ -34,7 +35,7 @@ The current evidence-backed architecture and feature audit is in
 - Python
 - FastAPI
 - Ultralytics YOLO11n default with a selectable YOLO26n candidate
-- EasyOCR default plus a local-only PaddleOCR PP-OCRv5 adapter and rollback
+- PaddleOCR PP-OCRv5 mobile default with an automatic EasyOCR rollback
 - Scheduled specialized detection, ground-segmentation output and a relative-only
   Depth Anything V2 adapter when validated local checkpoints are supplied
 - OpenCV for image preprocessing
@@ -331,6 +332,9 @@ Implemented and automated/integration tested:
   transient live view;
 - secure disabled-by-default ElevenLabs proxy/mobile playback with persistent
   usage limit and immediate Flutter TTS fallback;
+- local foreground sherpa-onnx Start Assistant activation plus authenticated,
+  bounded whisper.cpp English/Arabic question transcription, both with the
+  installed phone recognizer retained as an automatic fallback;
 - scheduled road/sidewalk segmentation contract and relative depth contract,
   both abstaining when validated assets are not configured.
 
@@ -342,10 +346,11 @@ changes have an automated debug APK build but still require a new physical run.
 
 External blockers remain exact and visible: no paid ElevenLabs/Gemini approval
 or credentials; no approved labeled hazard/sign/segmentation dataset and
-checkpoint; no local Depth Anything, PaddleOCR, sherpa-onnx or whisper.cpp
-runtime assets; no connected Android/iOS device; and no production identity,
-TLS/TURN, signing or deployment environment. Phone recognizer/TTS is the tested
-foreground fallback and no unrestricted background wake-word claim is made.
+checkpoint; no validated Arabic keyword checkpoint; no connected Android/iOS
+device; and no production identity, TLS/TURN, signing or deployment
+environment. Depth Anything, PaddleOCR, sherpa-onnx and whisper.cpp assets are
+now pinned, acquired and host-validated. Phone recognizer/TTS remains the
+fallback and no unrestricted background wake-word claim is made.
 
 ## Privacy and Accessibility
 

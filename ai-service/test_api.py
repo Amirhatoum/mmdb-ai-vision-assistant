@@ -22,6 +22,7 @@ class APIRouteTests(unittest.TestCase):
         self.assertNotEqual(client.post("/vision/scene").status_code, 404)
         self.assertNotEqual(client.post("/vision/question").status_code, 404)
         self.assertNotEqual(client.post("/embeddings/text").status_code, 404)
+        self.assertNotEqual(client.post("/speech/transcribe").status_code, 404)
         self.assertNotEqual(client.get("/metrics/perception").status_code, 404)
 
     def test_detection_and_ocr_are_both_service_authenticated(self):
@@ -44,6 +45,13 @@ class APIRouteTests(unittest.TestCase):
                 content=b"invalid",
             )
             self.assertEqual(wrong_type.status_code, 415)
+
+            missing_speech_auth = client.post(
+                "/speech/transcribe",
+                headers={"Content-Type": "audio/wav"},
+                content=b"RIFF invalid",
+            )
+            self.assertEqual(missing_speech_auth.status_code, 401)
 
 
 class ModelReadinessTests(unittest.TestCase):

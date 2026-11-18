@@ -85,6 +85,23 @@ than represented by mocks or configuration alone.
   English document, public Arabic-script sample, rendered Arabic sign and mixed
   Arabic/English content. The isolated authenticated FastAPI route returned the
   correct mixed result with HTTP 200 in 1,104 ms.
+- [x] Acquire and pin the official Apache-2.0 sherpa-onnx English GigaSpeech
+  keyword model, package only its INT8 runtime files, and integrate real
+  foreground `Start Assistant` activation in Flutter with the installed phone
+  recognizer retained as the automatic fallback.
+- [x] Validate sherpa-onnx against locally rendered labeled speech: 5/5 Start,
+  5/5 Stop and 0/5 false triggers for the negative phrase. Median CPU inference
+  was 23.37 ms, 21.21 ms and 46.34 ms respectively; model load was 849.7 ms and
+  process RSS was 83.39 MiB.
+- [x] Acquire the official whisper.cpp v1.9.5 Windows/Linux runtimes and
+  multilingual Base model, implement bounded authenticated FastAPI/Go/mobile
+  transcription, local endpointing and guaranteed temporary-audio cleanup, and
+  retain Android speech recognition as the availability/quality fallback.
+- [x] Validate whisper.cpp through its real CLI and authenticated HTTP route.
+  Base produced exact JFK English (WER 0.0; median 1,380.2 ms, RTF 0.1255) and
+  improved the labeled FLEURS Arabic sample over Tiny (WER 0.5333 vs 0.7333;
+  median 1,725.02 ms, RTF 0.2114). The imperfect Arabic result is explicitly
+  why the phone-recognizer fallback remains.
 
 ## Active implementation work
 
@@ -98,20 +115,25 @@ than represented by mocks or configuration alone.
 - No ElevenLabs credential, voice IDs, privacy approval or authorization to
   spend API credits.
 - No approved labeled hazard/traffic-sign/segmentation dataset or validated
-  specialized checkpoint is currently present.
-- No local sherpa-onnx keyword model or whisper.cpp model/native build is
-  present.
+  specialized checkpoint is currently present; unsupported safety classes
+  remain disabled rather than being inferred from generic COCO labels.
+- The qualified sherpa checkpoint is English-only. No suitably licensed and
+  validated Arabic keyword checkpoint was found, so Arabic foreground start
+  uses the installed phone recognizer instead of an unsupported claim.
 - No physical Android/iOS device is connected in the current environment.
 - Production TLS/TURN, signing, deployment identity and secret-manager values
   are not available.
-- The current Flutter release still builds, but reports that the existing
-  `flutter_tts` and `flutter_webrtc` plugins must eventually migrate away from
+- Flutter analysis/tests pass, but packaging reports that `flutter_tts`,
+  `flutter_webrtc` and `record_android` must eventually migrate away from
   applying the Kotlin Gradle Plugin before a future Flutter release enforces
-  built-in Kotlin.
-- A clean AI container rebuild is currently blocked by the external PyTorch
-  CDN timing out after 25 minutes at 72.4/209.5 MB. The current source was
-  validated in an isolated image layered on the previously clean, healthy AI
-  dependency image; this does not replace the missing clean-rebuild evidence.
+  built-in Kotlin. The current debug APK rebuild is additionally waiting on
+  Android SDK Platform 34 installation after its first extraction exhausted
+  the limited host disk; source compilation has not failed.
+- A new clean AI image build remained stalled for about eight minutes while
+  fetching the 209.5 MB CPU PyTorch wheel from the external CDN and was stopped
+  without touching the existing stack. Host runtimes and an ephemeral Debian
+  container validated the code and official Linux whisper runtime, but this
+  does not replace the missing clean-rebuild evidence.
 - The 2026-11-17 npm registry now reports the high-severity picomatch ReDoS
   advisory in current Vite/Vitest build-only dependencies; picomatch 4.0.7 is
   the latest release and is still in the affected range. Production dashboard
@@ -119,11 +141,11 @@ than represented by mocks or configuration alone.
 
 ## Exact next actions
 
-1. Acquire and validate sherpa-onnx and whisper.cpp assets and integrate their
-   proven paths while retaining current fallbacks.
-2. Qualify only specialized hazard/sign/segmentation checkpoints whose exact
+1. Qualify only specialized hazard/sign/segmentation checkpoints whose exact
    classes, training provenance and use license are sufficient; do not turn a
    generic detector into an unsupported safety claim.
+2. Integrate and validate official YOLOE-26 on-demand open-vocabulary search
+   without adding it to the continuous safety-warning loop.
 3. Re-run the clean AI image build when the PyTorch CDN is stable.
 4. Keep physical-device acceptance paused until the user resumes it.
 
@@ -188,3 +210,49 @@ than represented by mocks or configuration alone.
   peak process RSS was 580.3 MiB.
 - Deployment: PaddleOCR is the Compose/example default. EasyOCR remains
   installed, locally provisioned and enabled as the failure rollback.
+
+### sherpa-onnx GigaSpeech keyword spotting
+
+- Source: official k2-fsa sherpa-onnx `kws-models` release archive
+  `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2`.
+  sherpa-onnx and the model release are Apache-2.0.
+- Archive SHA-256:
+  `F170013B4716E41B62B9BFD809687C207CEF798EF9BC6534D524E17AF9B6561A`.
+- Local directory:
+  `mobile/assets/models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`
+  (Git ignored; reproducible with `tools/download_sherpa_kws_model.ps1`).
+- INT8 encoder: 4,807,159 bytes,
+  `1E721676515BCD42A186979733981213C66C80DB680E1CC582DFEDF3BE76E678`.
+- INT8 decoder: 277,985 bytes,
+  `E40FF43297ABE815E8898494C17E71BBA2152D9D40FA3EB803F75D0F7533329A`.
+- INT8 joiner: 163,380 bytes,
+  `EAE9DA0C7E1E6C6A3F4CC42D167899C388F6C6701B94CB96320E4F55DF79624C`.
+- Tokens: 5,006 bytes,
+  `FD2DED4050A55D2B1578870BA8697D02371980217806B7558BD0A5CC60F3BA53`.
+- MMDB keyword token sequences: 51 bytes,
+  `D6BA9DD06609D1E6765A5C64AE3918ABC85E26E6BFDD0077C7EB657158EACA82`.
+  The full-precision files and source archive were deleted after verification;
+  the pinned script restores them if needed.
+- Scope: foreground-only English Start/Stop. The runtime owns the microphone
+  only while idle and is stopped before question recording or speech output.
+
+### whisper.cpp multilingual Base
+
+- Source: official ggml-org/whisper.cpp release `b5454` / v1.9.5 and the
+  official `ggerganov/whisper.cpp` Base model repository. whisper.cpp is MIT;
+  model and runtime acquisition is pinned in `tools/download_whisper_cpp.ps1`.
+- `ggml-base.bin`: 147,951,465 bytes; official SHA-1
+  `465707469FF3A37A2B9B8D8F89F2F99DE7299DAC`; local SHA-256
+  `60ED5BC3DD14EEA856493D334349B405782DDCAF0028D4B5DF4088345FBA2EFE`.
+- Windows x64 runtime archive SHA-256:
+  `6BA69E3482D7826214F90A6A9C84CA07782AEC1E1D0C6A7C30C994FD5D816CCB`.
+- Ubuntu x64 runtime archive SHA-256:
+  `A72BECF15D7917F990F6313867A52638B82B7F9EF237FB0C980DAC56A135781C`.
+- Runtime: one isolated CLI process per request, CPU-only, at most one request
+  concurrently, 45-second timeout, 2 MiB body cap and 0.2-30 second strict
+  mono 16-bit PCM WAV validation. The mobile recorder locally endpoints speech
+  and deletes the transient WAV on every outcome.
+- Evaluation audio: official whisper.cpp JFK sample plus Google FLEURS
+  `ar_eg` test row 1993 (CC-BY-4.0), normalized locally to 16 kHz PCM. The
+  redundant Tiny checkpoint and downloaded archives were deleted after the
+  comparison; all are exactly reproducible from pinned official URLs.

@@ -64,6 +64,8 @@ func dashboardAPIHandler(w http.ResponseWriter, r *http.Request) {
 		handleDashboardSettings(w, r)
 	case path == "/api/v1/speech":
 		handleSpeechSynthesis(w, r)
+	case path == "/api/v1/transcriptions":
+		handleSpeechTranscription(w, r)
 	default:
 		writeJSONError(w, http.StatusNotFound, "API route not found")
 	}

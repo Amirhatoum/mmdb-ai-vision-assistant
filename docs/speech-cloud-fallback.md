@@ -1,51 +1,56 @@
-# Speech recognition and optional cloud fallback
+# Local speech recognition and optional cloud fallback
 
 ## Current behavior
 
-MMDB Vision uses Android's installed speech-recognition service first. English
-recognition, immediate partial transcripts, guarded best-partial fallback,
-silence/timeout handling and typed input work without sending microphone audio
-through the MMDB backend. Arabic recognition is offered only when Android
-reports a compatible Arabic locale; the app does not pretend that an absent
-locale is available.
+MMDB Vision now uses a private, local whisper.cpp Base service first for
+foreground questions. The Flutter client records one mono 16-bit PCM utterance
+at 16 kHz, performs amplitude-based endpointing locally, sends at most 2 MiB to
+the authenticated MMDB backend, and deletes the temporary WAV after every
+outcome. The Go service proxies only to the authenticated Python service; no
+provider credential or external speech API is involved.
 
-The TECNO KF8 test device currently exposes English recognition but no usable
-Arabic recognition locale. This is a device/recognizer limitation, not evidence
-that Arabic speech recognition works.
+If the local recorder, backend, model, network path or transcription response
+is unavailable, the app automatically uses Android's installed speech service.
+English partial/final transcripts, guarded best-partial recovery and typed
+input remain available through that path. Arabic phone recognition is offered
+only when Android reports a compatible Arabic locale.
 
-## Gemini capability assessment (checked 2026-11-11)
+Foreground `Start Assistant` activation uses the bundled, local sherpa-onnx
+English GigaSpeech keyword model. It releases the microphone before assistant
+capture or speech output. The model is English-only: when it is unavailable,
+or for Arabic activation, the installed phone recognizer is used. Background
+activation is not claimed.
 
-The already-supported optional provider can technically supply a cloud
-fallback. Google's current official documentation describes:
+The previously observed TECNO KF8 recognizer exposed English but no usable
+Arabic locale. That is a device/recognizer limitation. The local whisper.cpp
+Base model accepts Arabic, but its labeled FLEURS result (normalized WER
+0.5333) is not accurate enough to remove the phone/typed fallback.
 
-- `gemini-3.5-transcribe` for uploaded audio transcription with automatic
-  language identification; and
-- `gemini-3.5-transcribe-live` over the Gemini Live API for incremental,
-  low-latency transcription.
+## Privacy and resource controls
 
-Official references:
+- audio is accepted only on authenticated endpoints;
+- strict PCM format, 0.2-30 second duration and 2 MiB limits apply;
+- inference is CPU-only and serialized to one request at a time;
+- each request uses a fresh temporary directory with a 45-second CLI timeout;
+- the client deletes transient audio after success, failure or cancellation;
+- no microphone audio is stored as a memory or exported; and
+- assistant speech stops microphone capture to avoid self-triggering.
+
+Physical microphone, Android audio-focus and interruption acceptance remain
+paused until the user resumes device testing.
+
+## Optional cloud capability assessment (checked 2026-11-11)
+
+The already-supported optional Gemini provider can technically supply a cloud
+fallback. Google's official documentation describes
+`gemini-3.5-transcribe` for uploaded audio and
+`gemini-3.5-transcribe-live` for incremental transcription:
 
 - <https://ai.google.dev/gemini-api/docs/transcribe>
 - <https://ai.google.dev/gemini-api/docs/live-api/live-transcribe>
 - <https://ai.google.dev/gemini-api/docs/logs-policy>
 
-The repository's existing `gemini-2.5-flash-lite` image-analysis default is
-still listed as a served stable model, although Google recommends newer models
-for new projects. No model change should be claimed as verified until a real
-request succeeds with the developer's configured project.
-
-## Decision
-
-Cloud transcription is deliberately **not enabled yet**. Implementing it safely
-requires all of the following product work, not merely an API call:
-
-1. a separate, explicit microphone-upload consent that is off by default;
-2. a visible cloud-active indicator and a local/typed fallback;
-3. bounded utterance recording, cancellation and deletion of temporary audio;
-4. backend-only provider credentials, request timeouts and cost limits;
-5. review of the configured project's logging and retention settings; and
-6. real English and Arabic device tests with latency and transcript evidence.
-
-Until those controls exist and a `GEMINI_API_KEY` is separately configured,
-MMDB Vision keeps audio local to Android recognition. It never silently uploads
-microphone recordings and never treats a missing Arabic locale as supported.
+Cloud transcription remains disabled. Enabling it requires separate explicit
+microphone-upload consent, a cloud-active indicator, backend-only credentials,
+provider retention review, cost limits and real device acceptance. MMDB Vision
+does not silently upload microphone recordings.

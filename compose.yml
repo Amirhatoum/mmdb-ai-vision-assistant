@@ -24,6 +24,9 @@ services:
       MMDB_FACE_MODEL_SHA256: ${MMDB_FACE_MODEL_SHA256:-ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0}
       MMDB_OCR_PROVIDER: ${MMDB_OCR_PROVIDER:-paddleocr}
       MMDB_OCR_FALLBACK_ENABLED: ${MMDB_OCR_FALLBACK_ENABLED:-true}
+      MMDB_WHISPER_CPP_BINARY: ${MMDB_WHISPER_CPP_BINARY:-/models/models/whisper.cpp/runtime-linux/whisper-cli}
+      MMDB_WHISPER_MODEL_PATH: ${MMDB_WHISPER_MODEL_PATH:-/models/models/whisper.cpp/ggml-base.bin}
+      MMDB_WHISPER_THREADS: ${MMDB_WHISPER_THREADS:-4}
       PADDLEOCR_DETECTION_MODEL_DIR: ${PADDLEOCR_DETECTION_MODEL_DIR:-/models/models/paddleocr/PP-OCRv5_mobile_det_infer}
       PADDLEOCR_RECOGNITION_MODEL_DIR: ${PADDLEOCR_RECOGNITION_MODEL_DIR:-/models/models/paddleocr/arabic_PP-OCRv5_mobile_rec_infer}
       PADDLEOCR_ENGLISH_RECOGNITION_MODEL_DIR: ${PADDLEOCR_ENGLISH_RECOGNITION_MODEL_DIR:-/models/models/paddleocr/en_PP-OCRv5_mobile_rec_infer}
@@ -78,6 +81,7 @@ services:
       AI_EMBEDDING_URL: http://ai-service:8000/embeddings/text
       AI_HEALTH_URL: http://ai-service:8000/health
       AI_PRIVACY_URL: http://ai-service:8000/privacy/redact
+      AI_SPEECH_URL: http://ai-service:8000/speech/transcribe
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env}
       PGHOST: database
       PGPORT: "5432"

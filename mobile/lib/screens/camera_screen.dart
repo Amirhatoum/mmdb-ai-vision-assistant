@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../services/alert_coordinator.dart';
+import '../services/keyword_activation_service.dart';
 import '../services/location_service.dart';
 import '../services/ocr_language.dart';
 import '../services/speech_service.dart';
@@ -25,6 +26,8 @@ class _CameraScreenState extends State<CameraScreen>
   final WebRTCService webRTCService = WebRTCService();
   final LocationService locationService = LocationService();
   final SpeechService speechService = SpeechService();
+  final KeywordActivationService keywordActivationService =
+      KeywordActivationService();
   final RTCVideoRenderer _renderer = RTCVideoRenderer();
   final TextEditingController _typedQuestionController =
       TextEditingController();
@@ -52,6 +55,8 @@ class _CameraScreenState extends State<CameraScreen>
   bool _dashboardLiveBusy = false;
   bool _handsFreeEnabled = true;
   bool _handsFreeArming = false;
+  bool _offlineWakeReady = false;
+  bool _offlineWakeUnavailable = false;
   bool _naturalVoiceEnabled = false;
 
   String _status = 'Ready to start';
@@ -148,9 +153,67 @@ class _CameraScreenState extends State<CameraScreen>
       if (_assistantActive) {
         unawaited(_startVoiceInput(automatic: true));
       } else if (!_isStarting) {
-        unawaited(_listenForStartCommand());
+        unawaited(_startWakeWordListening());
       }
     });
+  }
+
+  Future<void> _startWakeWordListening() async {
+    if (!_handsFreeEnabled ||
+        _assistantActive ||
+        _isStarting ||
+        _isStopping ||
+        _handsFreeArming ||
+        keywordActivationService.isListening) {
+      return;
+    }
+    if (_offlineWakeUnavailable) {
+      await _listenForStartCommand();
+      return;
+    }
+
+    _handsFreeArming = true;
+    final session = _sessionId;
+    try {
+      await keywordActivationService.start(
+        onKeyword: (keyword) async {
+          if (!mounted || session != _sessionId || _assistantActive) return;
+          if (keyword == 'START ASSISTANT') {
+            setState(() {
+              _voiceStatus = 'Start Assistant detected locally';
+              _liveTranscript = '';
+            });
+            await _startAssistant();
+          }
+        },
+        onError: (error) {
+          if (!mounted || session != _sessionId) return;
+          setState(() {
+            _offlineWakeUnavailable = true;
+            _offlineWakeReady = false;
+            _voiceError =
+                'Offline wake word unavailable; using the installed phone recognizer. ${_displayError(error)}';
+          });
+          _scheduleHandsFreeListening(const Duration(seconds: 1));
+        },
+      );
+      if (mounted && session == _sessionId) {
+        setState(() {
+          _offlineWakeReady = true;
+          _voiceStatus = 'Say Start Assistant';
+        });
+      }
+    } catch (_) {
+      if (mounted && session == _sessionId) {
+        setState(() {
+          _offlineWakeUnavailable = true;
+          _offlineWakeReady = false;
+        });
+        _scheduleHandsFreeListening(const Duration(seconds: 1));
+      }
+    } finally {
+      _handsFreeArming = false;
+    }
   }
 
   Future<void> _listenForStartCommand() async {
@@ -895,6 +958,7 @@ class _CameraScreenState extends State<CameraScreen>
     });
     if (!value) {
       ++_voiceTurnId;
+      await keywordActivationService.stop();
       await speechService.stopListening();
       if (mounted) setState(() => _voiceState = VoiceInteractionState.idle);
       return;
@@ -1046,6 +1110,8 @@ class _CameraScreenState extends State<CameraScreen>
     if (!_rendererReady || _isStarting || _isStopping || _assistantActive) {
       return;
     }
+
+    await keywordActivationService.stop();
 
     final session = ++_sessionId;
 
@@ -1218,6 +1284,7 @@ class _CameraScreenState extends State<CameraScreen>
       }
       _handsFreeTimer?.cancel();
       unawaited(speechService.stopListening());
+      unawaited(keywordActivationService.stop());
     } else if (state == AppLifecycleState.resumed) {
       _scheduleHandsFreeListening(const Duration(milliseconds: 800));
     }
@@ -1240,6 +1307,7 @@ class _CameraScreenState extends State<CameraScreen>
     }
 
     unawaited(speechService.dispose());
+    unawaited(keywordActivationService.dispose());
 
     unawaited(
       webRTCService.dispose().whenComplete(() async {
@@ -1670,9 +1738,11 @@ class _CameraScreenState extends State<CameraScreen>
             ),
           ),
           const SizedBox(height: 6),
-          const Text(
-            'Foreground control uses the installed phone speech service. It pauses during assistant speech to prevent self-triggering and does not claim background activation.',
-            style: TextStyle(color: Colors.white60, fontSize: 11),
+          Text(
+            _offlineWakeReady
+                ? 'Start Assistant uses local sherpa-onnx foreground keyword spotting. Questions use private local whisper.cpp first, then the installed phone recognizer if unavailable; Stop Assistant follows the same foreground speech path. Microphone capture pauses during assistant speech; background activation is not claimed.'
+                : 'Foreground control uses the installed phone speech service when local sherpa-onnx activation is unavailable. It pauses during assistant speech and does not claim background activation.',
+            style: const TextStyle(color: Colors.white60, fontSize: 11),
           ),
         ],
       ),

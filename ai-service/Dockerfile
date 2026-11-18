@@ -14,6 +14,12 @@ WORKDIR /app
 
 RUN useradd --create-home --uid 10001 mmdb
 
+# Required by the official CPU whisper.cpp Linux runtime mounted read-only at
+# runtime. Keep the package set minimal and remove apt metadata in the layer.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY requirements.txt requirements-ocr.txt requirements-depth.txt requirements-paddleocr.txt ./
 
 RUN python -m pip install --no-cache-dir \

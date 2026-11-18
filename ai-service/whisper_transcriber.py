@@ -1,0 +1,163 @@
+"""Bounded local speech transcription through the official whisper.cpp CLI."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+from pathlib import Path
+
+
+class WhisperUnavailableError(RuntimeError):
+    """Raised when the configured local whisper.cpp runtime cannot be used."""
+
+
+def _default_binary() -> Path:
+    root = Path(__file__).resolve().parent / "models" / "whisper.cpp"
+    if sys.platform == "win32":
+        return root / "runtime" / "Release" / "whisper-cli.exe"
+    return Path("/models/models/whisper.cpp/runtime-linux/whisper-cli")
+
+
+def _default_model() -> Path:
+    if sys.platform == "win32":
+        return Path(__file__).resolve().parent / "models" / "whisper.cpp" / "ggml-base.bin"
+    return Path("/models/models/whisper.cpp/ggml-base.bin")
+
+
+class WhisperCppTranscriber:
+    def __init__(
+        self,
+        binary: str | Path | None = None,
+        model: str | Path | None = None,
+    ) -> None:
+        self.binary = Path(
+            binary or os.getenv("MMDB_WHISPER_CPP_BINARY", "") or _default_binary()
+        )
+        self.model = Path(
+            model or os.getenv("MMDB_WHISPER_MODEL_PATH", "") or _default_model()
+        )
+        self.threads = min(max(int(os.getenv("MMDB_WHISPER_THREADS", "4")), 1), 8)
+        self.timeout_seconds = min(
+            max(int(os.getenv("MMDB_WHISPER_TIMEOUT_SECONDS", "45")), 5),
+            90,
+        )
+
+    def status(self) -> dict:
+        binary_ready = self.binary.is_file()
+        model_ready = self.model.is_file()
+        return {
+            "status": "ready" if binary_ready and model_ready else "unavailable",
+            "provider": "whisper.cpp",
+            "model": self.model.name,
+            "multilingual": True,
+            "languages": ["en", "ar", "auto"],
+            "binaryReady": binary_ready,
+            "modelReady": model_ready,
+        }
+
+    @staticmethod
+    def validate_wave(audio: bytes) -> float:
+        try:
+            with wave.open(io.BytesIO(audio), "rb") as source:
+                channels = source.getnchannels()
+                sample_width = source.getsampwidth()
+                sample_rate = source.getframerate()
+                frame_count = source.getnframes()
+                compression = source.getcomptype()
+        except (EOFError, wave.Error) as exc:
+            raise ValueError("Audio must be a valid PCM WAV file") from exc
+
+        if channels != 1 or sample_width != 2 or sample_rate != 16000:
+            raise ValueError("Audio must be mono 16-bit PCM WAV at 16 kHz")
+        if compression != "NONE":
+            raise ValueError("Compressed WAV audio is not supported")
+        duration = frame_count / sample_rate
+        if duration < 0.2 or duration > 30.0:
+            raise ValueError("Audio duration must be between 0.2 and 30 seconds")
+        return duration
+
+    @staticmethod
+    def _read_output(path: Path) -> tuple[str, str]:
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise WhisperUnavailableError("whisper.cpp returned invalid output") from exc
+        segments = payload.get("transcription", [])
+        text = " ".join(
+            str(segment.get("text", "")).strip()
+            for segment in segments
+            if isinstance(segment, dict) and str(segment.get("text", "")).strip()
+        )
+        text = " ".join(text.split())
+        if len(text) > 1800:
+            text = text[:1800].rstrip()
+        language = str(payload.get("result", {}).get("language", "")).strip()
+        return text, language
+
+    def transcribe(self, audio: bytes, language: str = "auto") -> dict:
+        duration = self.validate_wave(audio)
+        requested_language = language.lower().strip()
+        if requested_language not in {"en", "ar", "auto"}:
+            raise ValueError("Language must be en, ar, or auto")
+        if not self.binary.is_file() or not self.model.is_file():
+            raise WhisperUnavailableError("whisper.cpp runtime or model is unavailable")
+
+        with tempfile.TemporaryDirectory(prefix="mmdb-whisper-") as temporary:
+            temporary_path = Path(temporary)
+            input_path = temporary_path / "speech.wav"
+            output_base = temporary_path / "transcript"
+            input_path.write_bytes(audio)
+            command = [
+                str(self.binary),
+                "-m",
+                str(self.model),
+                "-f",
+                str(input_path),
+                "-l",
+                requested_language,
+                "-t",
+                str(self.threads),
+                "-ng",
+                "-np",
+                "-nt",
+                "-oj",
+                "-of",
+                str(output_base),
+            ]
+            started = time.perf_counter()
+            options: dict = {
+                "cwd": str(self.binary.parent),
+                "capture_output": True,
+                "text": True,
+                "encoding": "utf-8",
+                "errors": "replace",
+                "timeout": self.timeout_seconds,
+                "check": False,
+            }
+            if sys.platform == "win32":
+                options["creationflags"] = subprocess.CREATE_NO_WINDOW
+            try:
+                completed = subprocess.run(command, **options)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise WhisperUnavailableError("whisper.cpp inference failed") from exc
+            processing_ms = round((time.perf_counter() - started) * 1000)
+            if completed.returncode != 0:
+                detail = (completed.stderr or completed.stdout).strip()[-400:]
+                raise WhisperUnavailableError(
+                    f"whisper.cpp exited with code {completed.returncode}: {detail}"
+                )
+            text, detected_language = self._read_output(output_base.with_suffix(".json"))
+            return {
+                "text": text,
+                "language": detected_language or requested_language,
+                "processingMs": processing_ms,
+                "audioDurationMs": round(duration * 1000),
+                "provider": "whisper.cpp",
+                "model": self.model.name,
+            }

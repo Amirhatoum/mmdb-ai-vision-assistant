@@ -53,6 +53,7 @@ def health():
     from embedding_service import embedding_runtime_status
     from ocr_processor import ocr_runtime_status
     from question_analyzer import question_runtime_status
+    from speech_routes import whisper_runtime_status
 
     detection = detection_status()
     body = {
@@ -64,6 +65,7 @@ def health():
             "ocr": ocr_runtime_status(),
             "questionAnswering": question_runtime_status(),
             "embeddings": embedding_runtime_status(),
+            "speechRecognition": whisper_runtime_status(),
         },
     }
     return JSONResponse(
@@ -124,9 +126,11 @@ from ocr_routes import router as ocr_router  # noqa: E402
 from privacy_routes import router as privacy_router  # noqa: E402
 from question_routes import router as question_router  # noqa: E402
 from scene_routes import router as scene_router  # noqa: E402
+from speech_routes import router as speech_router  # noqa: E402
 
 app.include_router(ocr_router)
 app.include_router(scene_router)
 app.include_router(question_router)
 app.include_router(embedding_router)
 app.include_router(privacy_router)
+app.include_router(speech_router)

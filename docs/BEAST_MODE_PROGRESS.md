@@ -102,6 +102,13 @@ than represented by mocks or configuration alone.
   improved the labeled FLEURS Arabic sample over Tiny (WER 0.5333 vs 0.7333;
   median 1,725.02 ms, RTF 0.2114). The imperfect Arabic result is explicitly
   why the phone-recognizer fallback remains.
+- [x] Restrict sherpa's Android native dependency graph to the supported
+  official arm64 plugin, install Android SDK Platform 34 and build a real debug
+  APK. The 154,800,749-byte artifact has SHA-256
+  `8BA95FF35425B74753A862BB88CF1E800CDC5653C5D0006C372ACB5FBBCAC7F6`,
+  application ID `com.mmdbvision.mobile`, minimum SDK 24 and target SDK 36.
+  APK inspection confirms the KWS model assets and sherpa/ONNX Runtime JNI
+  libraries are present; physical microphone acceptance remains paused.
 
 ## Active implementation work
 
@@ -123,12 +130,11 @@ than represented by mocks or configuration alone.
 - No physical Android/iOS device is connected in the current environment.
 - Production TLS/TURN, signing, deployment identity and secret-manager values
   are not available.
-- Flutter analysis/tests pass, but packaging reports that `flutter_tts`,
-  `flutter_webrtc` and `record_android` must eventually migrate away from
-  applying the Kotlin Gradle Plugin before a future Flutter release enforces
-  built-in Kotlin. The current debug APK rebuild is additionally waiting on
-  Android SDK Platform 34 installation after its first extraction exhausted
-  the limited host disk; source compilation has not failed.
+- Flutter analysis/tests and arm64 sherpa APK packaging pass, but packaging
+  reports that `flutter_tts`, `flutter_webrtc` and `record_android` must
+  eventually migrate away from applying the Kotlin Gradle Plugin before a
+  future Flutter release enforces built-in Kotlin. The installed Android tools
+  also warn that an older SDK XML reader encountered version 4 metadata.
 - A new clean AI image build remained stalled for about eight minutes while
   fetching the 209.5 MB CPU PyTorch wheel from the external CDN and was stopped
   without touching the existing stack. Host runtimes and an ephemeral Debian

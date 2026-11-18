@@ -21,7 +21,7 @@ The current evidence-backed architecture and feature audit is in
 - flutter_webrtc for camera streaming
 - Geolocator for consent-based GPS
 - local whisper.cpp Base speech recognition with speech_to_text fallback
-- sherpa-onnx foreground keyword spotting
+- sherpa-onnx foreground keyword spotting (official Android arm64 runtime)
 - flutter_tts for spoken output
 - audioplayers for interruptible authenticated natural-voice audio
 

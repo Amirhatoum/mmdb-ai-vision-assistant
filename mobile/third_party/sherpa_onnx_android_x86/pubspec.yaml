@@ -1,0 +1,6 @@
+name: sherpa_onnx_android_x86
+description: Empty MMDB shim for the intentionally unsupported x86 ABI.
+version: 2.0.1
+publish_to: none
+environment:
+  sdk: ">=3.2.0 <4.0.0"

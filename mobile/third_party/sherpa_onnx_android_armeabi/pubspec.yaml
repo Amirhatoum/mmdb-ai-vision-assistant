@@ -1,0 +1,6 @@
+name: sherpa_onnx_android_armeabi
+description: Empty MMDB shim for the intentionally unsupported 32-bit ARM ABI.
+version: 2.0.1
+publish_to: none
+environment:
+  sdk: ">=3.2.0 <4.0.0"

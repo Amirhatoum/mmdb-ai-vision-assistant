@@ -44,6 +44,19 @@ dependencies:
   record: 6.1.2
   path_provider: 2.1.5
 
+# The supported Android deployment target is arm64-v8a. sherpa_onnx declares
+# every Android ABI as a transitive Flutter plugin, which makes Gradle package
+# four complete native runtimes even for an arm64-only APK. These local empty
+# packages replace only the unused ABI transports; the official arm64 plugin,
+# Dart API and model remain unchanged.
+dependency_overrides:
+  sherpa_onnx_android_armeabi:
+    path: third_party/sherpa_onnx_android_armeabi
+  sherpa_onnx_android_x86:
+    path: third_party/sherpa_onnx_android_x86
+  sherpa_onnx_android_x86_64:
+    path: third_party/sherpa_onnx_android_x86_64
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

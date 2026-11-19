@@ -20,18 +20,31 @@ RUN apt-get update \
     && apt-get install --yes --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt requirements-ocr.txt requirements-depth.txt requirements-paddleocr.txt ./
-
 RUN python -m pip install --no-cache-dir \
         "torch==${TORCH_VERSION}" "torchvision==${TORCHVISION_VERSION}" \
-        --index-url https://download.pytorch.org/whl/cpu \
-    && python -m pip install --no-cache-dir -r requirements.txt
+        --index-url https://download.pytorch.org/whl/cpu
 
+COPY requirements.txt ./
+RUN python -m pip install --no-cache-dir -r requirements.txt
+
+COPY requirements-yoloe.txt ./
+RUN python -m pip install --no-cache-dir -r requirements-yoloe.txt
+
+COPY requirements-ocr.txt ./
 RUN python -m pip install --no-cache-dir -r requirements-ocr.txt
 
+COPY requirements-depth.txt ./
 RUN python -m pip install --no-cache-dir -r requirements-depth.txt
 
+COPY requirements-paddleocr.txt ./
 RUN python -m pip install --no-cache-dir -r requirements-paddleocr.txt
+
+# PaddleOCR currently resolves the GUI-linked OpenCV contrib wheel. The slim
+# base image does not provide its runtime GL/GLib libraries, so importing cv2
+# would otherwise fail before Uvicorn can start.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends libgl1 libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --chown=mmdb:mmdb . .
 

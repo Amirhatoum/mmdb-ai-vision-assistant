@@ -16,10 +16,12 @@ services:
       YOLO_MODEL_PATH: /models/${YOLO_MODEL_FILE:-yolo11n.pt}
       YOLO_DEVICE: ${YOLO_DEVICE:-cpu}
       MMDB_PERCEPTION_PROFILE: ${MMDB_PERCEPTION_PROFILE:-balanced}
-      MMDB_HAZARD_MODEL_PATH: ${MMDB_HAZARD_MODEL_PATH:-}
-      MMDB_TRAFFIC_SIGN_MODEL_PATH: ${MMDB_TRAFFIC_SIGN_MODEL_PATH:-}
-      MMDB_SEGMENTATION_MODEL_PATH: ${MMDB_SEGMENTATION_MODEL_PATH:-}
-      MMDB_DEPTH_MODEL_PATH: ${MMDB_DEPTH_MODEL_PATH:-/models/models/depth-anything-v2-small}
+      MMDB_HAZARD_MODEL_PATH: ${MMDB_HAZARD_MODEL_PATH-/models/models/hazards/pothole-yolo11n.pt}
+      MMDB_TRAFFIC_SIGN_MODEL_PATH: ${MMDB_TRAFFIC_SIGN_MODEL_PATH-/models/models/traffic-signs/streetsignsense-yolo12n.pt}
+      MMDB_SEGMENTATION_MODEL_PATH: ${MMDB_SEGMENTATION_MODEL_PATH-/models/models/yolo26-semantic/yolo26n-sem.pt}
+      MMDB_DEPTH_MODEL_PATH: ${MMDB_DEPTH_MODEL_PATH-/models/models/depth-anything-v2-small}
+      MMDB_YOLOE_MODEL_PATH: ${MMDB_YOLOE_MODEL_PATH-/models/models/yoloe-26/yoloe-26n-seg.pt}
+      MMDB_YOLOE_TEXT_ENCODER_PATH: ${MMDB_YOLOE_TEXT_ENCODER_PATH-/models/models/yoloe-26/mobileclip2_b.ts}
       MMDB_FACE_MODEL_PATH: /models/${MMDB_FACE_MODEL_FILE:-face_detection_yunet_2026may.onnx}
       MMDB_FACE_MODEL_SHA256: ${MMDB_FACE_MODEL_SHA256:-ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0}
       MMDB_OCR_PROVIDER: ${MMDB_OCR_PROVIDER:-paddleocr}
@@ -78,6 +80,7 @@ services:
       AI_OCR_URL: http://ai-service:8000/vision/ocr
       AI_SCENE_URL: http://ai-service:8000/vision/scene
       AI_QUESTION_URL: http://ai-service:8000/vision/question
+      AI_OBJECT_SEARCH_URL: http://ai-service:8000/vision/search
       AI_EMBEDDING_URL: http://ai-service:8000/embeddings/text
       AI_HEALTH_URL: http://ai-service:8000/health
       AI_PRIVACY_URL: http://ai-service:8000/privacy/redact

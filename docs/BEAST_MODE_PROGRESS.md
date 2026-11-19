@@ -1,6 +1,6 @@
 # MMDB Vision completion progress
 
-Last updated: 2026-11-18
+Last updated: 2026-11-19
 Branch: `beast-mode-upgrade`
 
 This file is the continuity ledger for the full-product implementation. A
@@ -104,16 +104,53 @@ than represented by mocks or configuration alone.
   why the phone-recognizer fallback remains.
 - [x] Restrict sherpa's Android native dependency graph to the supported
   official arm64 plugin, install Android SDK Platform 34 and build a real debug
-  APK. The 154,800,749-byte artifact has SHA-256
-  `8BA95FF35425B74753A862BB88CF1E800CDC5653C5D0006C372ACB5FBBCAC7F6`,
+  APK from the final client source. The 154,801,049-byte artifact has SHA-256
+  `5FA67EF6241B445DDE29884262DDB7008B7B3788B8AF753E3AEA7370B2F016F9`,
   application ID `com.mmdbvision.mobile`, minimum SDK 24 and target SDK 36.
   APK inspection confirms the KWS model assets and sherpa/ONNX Runtime JNI
   libraries are present; physical microphone acceptance remains paused.
+- [x] Acquire and checksum YOLOE-26n plus its MobileCLIP2-B encoder, inject the
+  explicit local encoder without runtime downloads, and connect strict
+  English/controlled-Arabic `find` requests through Go to the authenticated
+  Python route. A real request found the test chair at 0.852 confidence;
+  first-load request was 6,244 ms and warm median was 47.6 ms.
+- [x] Acquire, compare and integrate one-class pothole specialists. The selected
+  AGPL-3.0 YOLO11n checkpoint beat the larger candidate on the same ten-image
+  cross-dataset sample: 0.7333 precision, 0.4783 recall, 0.5789 F1 and 72.5 ms
+  warm median at the production threshold. It remains an advisory signal, not
+  a path-safety claim.
+- [x] Acquire and integrate the CC-BY-4.0 63-class StreetSignSense YOLO12n
+  checkpoint. It correctly detected pinned held-out roadwork and crossing
+  scenes, while an out-of-domain roadwork photo exposed a speed-sign
+  misclassification that is now documented as a material limitation.
+- [x] Acquire and integrate the official YOLO26n Cityscapes semantic checkpoint
+  for road/sidewalk coverage. Real CPU inference produced the full 922x564 map
+  at 61.6 ms warm median; the API marks semantic confidence unavailable and
+  never equates coverage with a clear route.
+- [x] Exercise all four continuous perception modules together. On a held-out
+  pothole scene, balanced mode returned two pothole observations, road/sidewalk
+  semantics and explicit readiness for general, hazard, sign and segmentation
+  modules in 543 ms on the scheduled third frame.
+- [x] Complete a clean AI-service image build with the full pinned dependency
+  graph. Isolated startup exposed and then fixed the missing GL/GLib runtime
+  required by PaddleOCR's OpenCV contrib wheel. The final
+  `mmdb-vision-ai-service:beast-20261119` image is 4,700,817,499 bytes with ID
+  `sha256:70550b8706e994348ba15c9914d57b459886c93d0e0ff5b9f7c6da6561f0de17`;
+  `pip check` and direct OpenCV/PaddleOCR/Torch/Ultralytics imports pass.
+- [x] Validate the clean image itself on isolated port 18001 with every model
+  mounted read-only. Health reported PaddleOCR, whisper.cpp, general detection
+  and object search ready/configured; authenticated YOLOE returned the chair at
+  0.852; the pothole scene returned 0.865/0.744 hazards; the scheduled third
+  frame exercised road/sidewalk semantics and relative depth. Missing auth
+  returned 401 and the abstract query `safe path` returned 400.
+- [x] Re-run the complete computer-side regression gates after the final image
+  fix: Python 46 tests, Ruff, Go tests/vet, Compose rendering, Flutter analysis
+  and all 50 Flutter tests pass. The protected Compose containers and named
+  PostgreSQL volume were not recreated; their original container identities
+  returned healthy after Docker Desktop recovered from host disk exhaustion.
 
 ## Active implementation work
 
-- [ ] Integrate and benchmark available licensed perception assets; keep
-  unsupported classes disabled and clearly reported.
 - [ ] Complete physical-device voice, camera, OCR, audio-focus, interruption
   and failure-recovery acceptance when Android/iOS hardware is available.
 
@@ -121,9 +158,12 @@ than represented by mocks or configuration alone.
 
 - No ElevenLabs credential, voice IDs, privacy approval or authorization to
   spend API credits.
-- No approved labeled hazard/traffic-sign/segmentation dataset or validated
-  specialized checkpoint is currently present; unsupported safety classes
-  remain disabled rather than being inferred from generic COCO labels.
+- Pothole, 63-class traffic-sign and road/sidewalk semantic checkpoints are now
+  present and locally validated. Curbs, stairs, drains, drop-offs and other
+  hazard classes remain unsupported rather than inferred from COCO labels.
+- YOLOE's Apple MobileCLIP2-B encoder and the Cityscapes-derived semantic
+  checkpoint are research/non-commercial assets. A commercial deployment must
+  replace them or obtain suitable rights.
 - The qualified sherpa checkpoint is English-only. No suitably licensed and
   validated Arabic keyword checkpoint was found, so Arabic foreground start
   uses the installed phone recognizer instead of an unsupported claim.
@@ -135,11 +175,9 @@ than represented by mocks or configuration alone.
   eventually migrate away from applying the Kotlin Gradle Plugin before a
   future Flutter release enforces built-in Kotlin. The installed Android tools
   also warn that an older SDK XML reader encountered version 4 metadata.
-- A new clean AI image build remained stalled for about eight minutes while
-  fetching the 209.5 MB CPU PyTorch wheel from the external CDN and was stopped
-  without touching the existing stack. Host runtimes and an ephemeral Debian
-  container validated the code and official Linux whisper runtime, but this
-  does not replace the missing clean-rebuild evidence.
+- The clean AI image is locally validated, but its full OCR/depth/YOLOE runtime
+  is storage-heavy. This host needs additional free space before retaining
+  multiple image revisions or rebuilding other large artifacts in parallel.
 - The 2026-11-17 npm registry now reports the high-severity picomatch ReDoS
   advisory in current Vite/Vitest build-only dependencies; picomatch 4.0.7 is
   the latest release and is still in the affected range. Production dashboard
@@ -147,12 +185,11 @@ than represented by mocks or configuration alone.
 
 ## Exact next actions
 
-1. Qualify only specialized hazard/sign/segmentation checkpoints whose exact
-   classes, training provenance and use license are sufficient; do not turn a
-   generic detector into an unsupported safety claim.
-2. Integrate and validate official YOLOE-26 on-demand open-vocabulary search
-   without adding it to the continuous safety-warning loop.
-3. Re-run the clean AI image build when the PyTorch CDN is stable.
+1. Expand localized sign and hazard evaluation only with licensed, labeled
+   day/night/weather data; keep failed and unsupported classes explicit.
+2. Replace research-only model assets before any commercial deployment.
+3. Provision production TLS/TURN, signing identities and managed secrets in the
+   deployment environment; do not invent local substitutes.
 4. Keep physical-device acceptance paused until the user resumes it.
 
 ## Acquired model ledger
@@ -177,6 +214,44 @@ than represented by mocks or configuration alone.
   `45CDDC9490BE69345CBDAB64CA583BE65987E864CA408038E648DB99E10516CF`.
 - Local gate: YOLO11n remains default. YOLO26n is a real, compatible rollback
   option but did not outperform the default under the documented host gate.
+
+### YOLOE-26 explicit object search
+
+- Source: official Ultralytics v8.4.0 YOLOE asset and a byte-identical encoder
+  mirror pinned at `noumankhan014/yoloe-triton-inference` revision
+  `32e275d2f0f4748be0102481cb7bddf659852899`.
+- `yoloe-26n-seg.pt`: 11,710,443 bytes,
+  `1741C1F8DA3CEA47E2C01829C334A50DC0B9BBD05E685B90A3CE84FAE32C8C1B`.
+- `mobileclip2_b.ts`: 253,794,476 bytes,
+  `35D7F213E4D75F38514E4656AD3CB91158BD33E3805D8AC349F23B186F66982F`.
+- License: Ultralytics code/weights and its pinned CLIP tokenizer fork are
+  AGPL-3.0/enterprise; the Apple-derived encoder is limited to non-commercial
+  research and academic development by the Apple ML Research Model License.
+- Runtime: explicit requests only, at most four category names, one serialized
+  search at a time. Real authenticated result: chair 0.852; 6,244 ms first
+  request, 47.6 ms five-run warm median, 746.1 MiB peak RSS.
+
+### Specialized pothole, traffic-sign and semantic models
+
+- Pothole source: `SPatel02/pothole-detection-yolo11` revision
+  `d27578943968889c970a0c08d5c96e852c8dde98`, AGPL-3.0.
+  `pothole-yolo11n.pt`: 5,445,722 bytes,
+  `96452CE9BBB16EB84723E755321AA23B23955744C9DE3260F331FEB55F106D1E`.
+- Pothole local gate: ten images/23 boxes from the OpenRAIL
+  `Ryukijano/Pothole-detection-Yolov8` test split, pinned by revision and file
+  hash. At confidence 0.35 and IoU 0.5: precision 0.7333, recall 0.4783, F1
+  0.5789. The failed larger candidate was removed after comparison.
+- Sign source: `AlessandroFerrante/StreetSignSenseY12n` revision
+  `01ea831ba91825bbc8c725ef7bb730e15de34fe4`, CC-BY-4.0, 63 classes.
+  `streetsignsense-yolo12n.pt`: 5,583,123 bytes,
+  `04EF39E2BEFA4E566CC99C394F58A9FF6B32C457869F5641E73E9AE8E41690C5`.
+  The pinned final training row reports precision 0.8700, recall 0.7960,
+  mAP50 0.8689 and mAP50-95 0.7592; local in-domain and out-of-domain positive
+  and negative results are recorded in the operations guide.
+- Semantic source: official Ultralytics v8.4.0 `yolo26n-sem.pt`, 3,487,283
+  bytes, `F3F293CCA764DE1F93044030D8D5612DE9C5FFBF37C9C8EA1B69418B73038999`.
+  It is Cityscapes-derived and therefore limited to non-commercial research,
+  teaching and evaluation. Local warm median was 61.6 ms.
 
 ### Depth Anything V2 Small
 

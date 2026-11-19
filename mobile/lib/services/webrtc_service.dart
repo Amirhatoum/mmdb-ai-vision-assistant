@@ -121,12 +121,14 @@ class NormalizedBox {
 class GroundSurfaceRegion {
   final String name;
   final double confidence;
+  final bool confidenceAvailable;
   final double coverage;
   final double centerCoverage;
 
   const GroundSurfaceRegion({
     required this.name,
     required this.confidence,
+    required this.confidenceAvailable,
     required this.coverage,
     required this.centerCoverage,
   });
@@ -134,12 +136,14 @@ class GroundSurfaceRegion {
   factory GroundSurfaceRegion.fromJson(Map<String, dynamic> json) {
     final name = json['name'];
     final confidence = json['confidence'];
+    final confidenceAvailable = json['confidenceAvailable'];
     final coverage = json['coverage'];
     final centerCoverage = json['centerCoverage'];
     if (name is! String ||
         name.isEmpty ||
         name.length > 100 ||
         confidence is! num ||
+        confidenceAvailable is! bool ||
         coverage is! num ||
         centerCoverage is! num) {
       throw const FormatException('Invalid ground surface region');
@@ -152,9 +156,13 @@ class GroundSurfaceRegion {
     if (values.any((value) => !value.isFinite || value < 0 || value > 1)) {
       throw const FormatException('Invalid ground surface coverage');
     }
+    if (!confidenceAvailable && values[0] != 0) {
+      throw const FormatException('Unavailable confidence must be zero');
+    }
     return GroundSurfaceRegion(
       name: name,
       confidence: values[0],
+      confidenceAvailable: confidenceAvailable,
       coverage: values[1],
       centerCoverage: values[2],
     );

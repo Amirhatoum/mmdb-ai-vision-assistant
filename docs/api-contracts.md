@@ -59,6 +59,11 @@ Proximity is only `near`, `mid`, `far` or `unknown`; it is relative within a
 frame and must never be announced as meters. `visualPriority` is a box-geometry
 attention heuristic, not a calibrated distance or safety conclusion.
 
+`groundSegmentation` contains bounded model-labeled surface coverage only; it
+never states that a path is safe. Each region carries `confidenceAvailable`.
+Semantic argmax maps set it to `false` and set the numeric placeholder to zero
+instead of inventing a calibrated confidence.
+
 ## Private Python AI service
 
 All inference routes require `Authorization: Bearer <AI_SERVICE_TOKEN>`. They
@@ -72,6 +77,7 @@ are intended for the Go backend, not direct mobile access.
 | `POST /vision/ocr` | Raw JPEG, PNG, or WebP body, maximum 6 MiB | Bounded recognized text and preprocessing metadata. |
 | `POST /vision/scene` | Raw JPEG body, maximum 5 MiB | Structured scene observation when the optional scene provider is enabled. |
 | `POST /vision/question` | JPEG up to 5 MiB plus JSON `metadata` up to 8 KiB | One bounded provider answer for one transient frame. |
+| `POST /vision/search` | JPEG up to 5 MiB plus JSON-array `query` form field, one to four English categories | Up to 20 YOLOE-26 text-prompt matches for an explicit on-demand search. A miss is never a safety clearance. |
 | `POST /embeddings/text` | JSON up to 8 KiB with `text` and `purpose` (`document` or `query`) | Normalized 768-dimensional multilingual vector and model name. |
 
 Question and embedding endpoints remain unavailable until their explicit

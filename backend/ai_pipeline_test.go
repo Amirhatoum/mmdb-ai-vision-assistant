@@ -50,13 +50,19 @@ func TestValidateDetectionResultAcceptsBoundedGroundSegmentation(t *testing.T) {
 			Status: "observed", Source: "licensed-sidewalk-model",
 			CenterPathCoverage: 0.72,
 			Regions: []GroundSurfaceRegion{{
-				Name: "sidewalk", Confidence: 0.91, Coverage: 0.48, CenterCoverage: 0.72,
+				Name: "sidewalk", Confidence: 0.91, ConfidenceAvailable: true,
+				Coverage: 0.48, CenterCoverage: 0.72,
 			}},
 		},
 	}
 	if err := validateDetectionResult(&result); err != nil {
 		t.Fatalf("valid ground segmentation rejected: %v", err)
 	}
+	result.GroundSegmentation.Regions[0].ConfidenceAvailable = false
+	if err := validateDetectionResult(&result); err == nil {
+		t.Fatal("invented semantic confidence was accepted")
+	}
+	result.GroundSegmentation.Regions[0].ConfidenceAvailable = true
 	result.GroundSegmentation.CenterPathCoverage = 1.1
 	if err := validateDetectionResult(&result); err == nil {
 		t.Fatal("out-of-range ground coverage was accepted")

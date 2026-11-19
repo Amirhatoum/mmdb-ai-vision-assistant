@@ -66,18 +66,27 @@ def configured_models() -> tuple[ModelSpec, ...]:
         ),
         ModelSpec(
             role="hazard",
-            path=_local_path("MMDB_HAZARD_MODEL_PATH"),
+            path=_local_path(
+                "MMDB_HAZARD_MODEL_PATH",
+                "models/hazards/pothole-yolo11n.pt",
+            ),
             task="detect",
         ),
         ModelSpec(
             role="traffic-sign",
-            path=_local_path("MMDB_TRAFFIC_SIGN_MODEL_PATH"),
+            path=_local_path(
+                "MMDB_TRAFFIC_SIGN_MODEL_PATH",
+                "models/traffic-signs/streetsignsense-yolo12n.pt",
+            ),
             task="detect",
         ),
         ModelSpec(
             role="ground-segmentation",
-            path=_local_path("MMDB_SEGMENTATION_MODEL_PATH"),
-            task="segment",
+            path=_local_path(
+                "MMDB_SEGMENTATION_MODEL_PATH",
+                "models/yolo26-semantic/yolo26n-sem.pt",
+            ),
+            task="semantic",
         ),
     )
 

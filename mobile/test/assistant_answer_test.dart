@@ -102,7 +102,8 @@ void main() {
         'regions': [
           {
             'name': 'sidewalk',
-            'confidence': 0.91,
+            'confidence': 0.0,
+            'confidenceAvailable': false,
             'coverage': 0.48,
             'centerCoverage': 0.72,
           },
@@ -111,6 +112,10 @@ void main() {
     });
 
     expect(result.groundSegmentation?.regions.single.name, 'sidewalk');
+    expect(
+      result.groundSegmentation?.regions.single.confidenceAvailable,
+      isFalse,
+    );
     expect(result.groundSegmentation?.centerPathCoverage, 0.72);
   });
 }

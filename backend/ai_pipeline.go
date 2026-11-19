@@ -38,10 +38,11 @@ type BoundingBox struct {
 }
 
 type GroundSurfaceRegion struct {
-	Name           string  `json:"name"`
-	Confidence     float64 `json:"confidence"`
-	Coverage       float64 `json:"coverage"`
-	CenterCoverage float64 `json:"centerCoverage"`
+	Name                string  `json:"name"`
+	Confidence          float64 `json:"confidence"`
+	ConfidenceAvailable bool    `json:"confidenceAvailable"`
+	Coverage            float64 `json:"coverage"`
+	CenterCoverage      float64 `json:"centerCoverage"`
 }
 
 type GroundSegmentation struct {
@@ -94,6 +95,7 @@ func validateDetectionResult(result *DetectionResult) error {
 				math.IsNaN(region.Coverage) || math.IsInf(region.Coverage, 0) ||
 				math.IsNaN(region.CenterCoverage) || math.IsInf(region.CenterCoverage, 0) ||
 				region.Confidence < 0 || region.Confidence > 1 ||
+				(!region.ConfidenceAvailable && region.Confidence != 0) ||
 				region.Coverage < 0 || region.Coverage > 1 ||
 				region.CenterCoverage < 0 || region.CenterCoverage > 1 {
 				return errors.New("invalid ground segmentation region")

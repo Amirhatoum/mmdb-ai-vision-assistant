@@ -52,6 +52,7 @@ app = FastAPI(lifespan=lifespan)
 def health():
     from embedding_service import embedding_runtime_status
     from ocr_processor import ocr_runtime_status
+    from open_vocabulary_search import open_vocabulary_search
     from question_analyzer import question_runtime_status
     from speech_routes import whisper_runtime_status
 
@@ -66,6 +67,7 @@ def health():
             "questionAnswering": question_runtime_status(),
             "embeddings": embedding_runtime_status(),
             "speechRecognition": whisper_runtime_status(),
+            "objectSearch": open_vocabulary_search.status(),
         },
     }
     return JSONResponse(
@@ -123,12 +125,14 @@ async def detect(file: UploadFile = File(...)):
 # compatibility entry point, but starting main:app can no longer omit OCR.
 from embedding_routes import router as embedding_router  # noqa: E402
 from ocr_routes import router as ocr_router  # noqa: E402
+from open_vocabulary_routes import router as open_vocabulary_router  # noqa: E402
 from privacy_routes import router as privacy_router  # noqa: E402
 from question_routes import router as question_router  # noqa: E402
 from scene_routes import router as scene_router  # noqa: E402
 from speech_routes import router as speech_router  # noqa: E402
 
 app.include_router(ocr_router)
+app.include_router(open_vocabulary_router)
 app.include_router(scene_router)
 app.include_router(question_router)
 app.include_router(embedding_router)

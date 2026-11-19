@@ -45,6 +45,30 @@ class PerceptionContractTests(unittest.TestCase):
         self.assertNotIn("distanceMeters", result)
         self.assertNotIn("meters", result)
 
+    def test_traffic_sign_class_is_spoken_as_a_human_label(self):
+        class _RoadworkResult:
+            boxes = [_Box()]
+            names = {0: "warn_construction"}
+
+        result = serialize_result(
+            _RoadworkResult(), 200, 200, kind="traffic-sign", source="sign-model"
+        )[0]
+        self.assertEqual(result["name"], "roadwork sign")
+        self.assertEqual(result["kind"], "traffic-sign")
+
+    def test_hazard_class_remains_a_bounded_pothole_observation(self):
+        class _PotholeResult:
+            boxes = [_Box()]
+            names = {0: "pothole"}
+
+        result = serialize_result(
+            _PotholeResult(), 200, 200, kind="hazard", source="pothole-model"
+        )[0]
+        self.assertEqual(result["name"], "pothole")
+        self.assertEqual(result["kind"], "hazard")
+        self.assertEqual(result["relativeProximity"], "unknown")
+        self.assertNotIn("safe", result)
+
     def test_relative_depth_is_ranked_only_within_current_frame(self):
         depth = np.tile(np.arange(100, dtype=np.float32), (100, 1))
         boxes = [
@@ -87,8 +111,38 @@ class PerceptionContractTests(unittest.TestCase):
         self.assertEqual(result["status"], "observed")
         self.assertEqual(len(result["regions"]), 1)
         self.assertEqual(result["regions"][0]["name"], "sidewalk")
+        self.assertTrue(result["regions"][0]["confidenceAvailable"])
         self.assertEqual(result["centerPathCoverage"], 1.0)
         self.assertNotIn("safe", result)
+
+    def test_semantic_ground_map_reports_road_and_sidewalk_without_fake_confidence(self):
+        class _SemanticMask:
+            data = np.array(
+                [
+                    [2, 2, 2, 2],
+                    [0, 0, 1, 1],
+                    [0, 0, 1, 1],
+                    [0, 0, 1, 1],
+                ],
+                dtype=np.uint8,
+            )
+
+        class _SemanticResult:
+            semantic_mask = _SemanticMask()
+            names = {0: "road", 1: "sidewalk", 2: "building"}
+
+        result = serialize_ground_segmentation(
+            _SemanticResult(), 4, 4, source="yolo26n-sem"
+        )
+        self.assertEqual(result["status"], "observed")
+        self.assertEqual(
+            {region["name"] for region in result["regions"]}, {"road", "sidewalk"}
+        )
+        self.assertTrue(
+            all(region["confidenceAvailable"] is False for region in result["regions"])
+        )
+        self.assertTrue(all(region["confidence"] == 0.0 for region in result["regions"]))
+        self.assertEqual(result["centerPathCoverage"], 1.0)
 
 
 if __name__ == "__main__":

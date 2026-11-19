@@ -380,7 +380,18 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 	answer := localAssistantAnswer(query, snapshot, now)
 	notice := ""
 	usedCloud := false
-	if query.AllowCloud && cloudQuestionsEnabled() {
+	searchTarget, isObjectSearch := parseObjectSearchTarget(query.Question)
+	if isObjectSearch {
+		ctx, cancel := context.WithTimeout(s.ctx, 35*time.Second)
+		searchResult, err := callObjectSearch(ctx, searchTarget, snapshot.frame)
+		cancel()
+		if err == nil {
+			answer = objectSearchAnswer(searchTarget, searchResult, query.Language == "ar")
+		} else if s.ctx.Err() == nil {
+			fmt.Println("On-demand local object search unavailable; using continuous detector:", err)
+			notice = "On-demand local object search was unavailable; this answer uses the smaller continuous detector."
+		}
+	} else if query.AllowCloud && cloudQuestionsEnabled() {
 		ctx, cancel := context.WithTimeout(s.ctx, 25*time.Second)
 		providerAnswer, err := callQuestionProvider(ctx, query, snapshot, now)
 		cancel()

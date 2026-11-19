@@ -137,6 +137,27 @@ def _visual_priority(box: dict, kind: str) -> str:
     return "low"
 
 
+def _display_class_name(value: str, kind: str) -> str:
+    if kind != "traffic-sign":
+        return value[:100]
+    name = value.strip().lower()
+    for prefix in ("prio_", "forb_", "info_", "warn_", "mand_"):
+        if name.startswith(prefix):
+            name = name.removeprefix(prefix)
+            break
+    specific = {
+        "construction": "roadwork sign",
+        "crosswalk": "pedestrian crossing sign",
+        "children": "children crossing sign",
+        "poor_road_surface": "poor road surface sign",
+        "stop": "stop sign",
+        "give_way": "yield sign",
+    }
+    if name in specific:
+        return specific[name]
+    return (name.replace("_", " ") + " sign")[:100]
+
+
 def serialize_result(
     result, image_width: int, image_height: int, *, kind: str, source: str
 ) -> list[dict]:
@@ -157,7 +178,7 @@ def serialize_result(
             continue
         detections.append(
             {
-                "name": str(result.names[class_id])[:100],
+                "name": _display_class_name(str(result.names[class_id]), kind),
                 "confidence": round(max(0.0, min(confidence, 1.0)), 3),
                 "source": source[:100],
                 "kind": kind,
@@ -194,6 +215,63 @@ def serialize_ground_segmentation(
     result, image_width: int, image_height: int, *, source: str
 ) -> dict:
     """Summarize only explicitly labeled ground masks without a safety claim."""
+    semantic = getattr(result, "semantic_mask", None)
+    if semantic is not None and getattr(semantic, "data", None) is not None:
+        class_map = _numpy_mask(semantic.data)
+        if class_map.ndim == 2 and class_map.size:
+            if class_map.shape != (image_height, image_width):
+                class_map = cv2.resize(
+                    class_map,
+                    (image_width, image_height),
+                    interpolation=cv2.INTER_NEAREST,
+                )
+            class_map = class_map.astype(np.int32, copy=False)
+            union = np.zeros((image_height, image_width), dtype=np.uint8)
+            regions: list[dict] = []
+            names = result.names
+            for class_id in np.unique(class_map).tolist():
+                if (isinstance(names, dict) and class_id not in names) or (
+                    not isinstance(names, dict) and not 0 <= class_id < len(names)
+                ):
+                    continue
+                name = str(names[class_id]).strip().lower()
+                if name not in _GROUND_CLASSES:
+                    continue
+                binary = class_map == class_id
+                if not np.any(binary):
+                    continue
+                union[binary] = 1
+                center = binary[
+                    int(image_height * 0.45) : image_height,
+                    int(image_width * 0.30) : int(image_width * 0.70),
+                ]
+                regions.append(
+                    {
+                        "name": name,
+                        # The predictor returns an argmax class map, not calibrated
+                        # per-region confidence. Zero is an explicit unavailable value.
+                        "confidence": 0.0,
+                        "confidenceAvailable": False,
+                        "coverage": round(float(binary.mean()), 4),
+                        "centerCoverage": round(
+                            float(center.mean()) if center.size else 0.0, 4
+                        ),
+                    }
+                )
+            center_union = union[
+                int(image_height * 0.45) : image_height,
+                int(image_width * 0.30) : int(image_width * 0.70),
+            ]
+            regions.sort(key=lambda item: item["centerCoverage"], reverse=True)
+            return {
+                "status": "observed" if regions else "no-supported-surface",
+                "source": source[:100],
+                "centerPathCoverage": round(
+                    float(center_union.mean()) if center_union.size else 0.0, 4
+                ),
+                "regions": regions[:10],
+            }
+
     masks = getattr(result, "masks", None)
     boxes = getattr(result, "boxes", None)
     if masks is None or boxes is None or getattr(masks, "data", None) is None:
@@ -234,6 +312,7 @@ def serialize_ground_segmentation(
             {
                 "name": name,
                 "confidence": round(max(0.0, min(float(box.conf[0]), 1.0)), 3),
+                "confidenceAvailable": True,
                 "coverage": round(float(binary.mean()), 4),
                 "centerCoverage": round(float(center.mean()) if center.size else 0.0, 4),
             }

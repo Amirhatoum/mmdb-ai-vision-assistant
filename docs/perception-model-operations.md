@@ -79,32 +79,179 @@ full-COCO YOLO26 results are stronger, but they do not override a failed local
 application-runtime gate. The script refuses missing checkpoints rather than
 triggering an implicit model download.
 
-## Specialized detection
+## Specialized perception
 
-The following variables are empty by default:
+Three narrowly scoped, checksum-pinned specialists are enabled by default.
+They add observations, not navigation clearance:
 
 ```dotenv
-MMDB_HAZARD_MODEL_PATH=
-MMDB_TRAFFIC_SIGN_MODEL_PATH=
-MMDB_SEGMENTATION_MODEL_PATH=
+MMDB_HAZARD_MODEL_PATH=/models/models/hazards/pothole-yolo11n.pt
+MMDB_TRAFFIC_SIGN_MODEL_PATH=/models/models/traffic-signs/streetsignsense-yolo12n.pt
+MMDB_SEGMENTATION_MODEL_PATH=/models/models/yolo26-semantic/yolo26n-sem.pt
 ```
 
-Only set a path after recording checkpoint source, license, dataset, exact
-classes and held-out metrics. A general COCO detector does not acquire pothole,
-drain, curb, stair or arbitrary traffic-sign classes by configuration.
-
-For an approved Ultralytics-format dataset, train and validate without an
-implicit base-model download:
+Acquire the checkpoints and the small reproducible validation samples with:
 
 ```powershell
-.\.venv\Scripts\python.exe .\train_specialized_detector.py `
-  --base .\yolo26n.pt `
-  --data C:\approved-data\hazards.yaml `
-  --epochs 100 --image-size 640 --device cpu --name hazards-v1
+.\tools\download_pothole_model.ps1
+.\tools\download_pothole_validation.ps1
+.\tools\download_traffic_sign_model.ps1
+.\tools\download_traffic_sign_validation.ps1
+.\tools\download_yolo26_semantic.ps1
 ```
 
-Training output alone is not proof of fitness. Keep the old detector until the
-new checkpoint passes class-by-class evaluation and end-to-end alert tests.
+All downloaders pin a repository revision, exact byte count and SHA-256. The
+weights and validation images are Git ignored. Missing or invalid optional
+weights disable only that specialist; no request triggers a download.
+
+### Potholes
+
+`SPatel02/pothole-detection-yolo11` revision
+`d27578943968889c970a0c08d5c96e852c8dde98` supplies the one-class YOLO11n
+checkpoint. It is AGPL-3.0, 5,445,722 bytes, and has SHA-256
+`96452CE9BBB16EB84723E755321AA23B23955744C9DE3260F331FEB55F106D1E`.
+Its publisher reports 0.792 mAP50 and 0.503 mAP50-95 on a 67-image test split,
+while also warning about small/distant misses, traffic-cone false positives,
+and unevaluated night/rain conditions.
+
+The local cross-dataset gate used the first ten pinned test images from
+`Ryukijano/Pothole-detection-Yolov8` revision
+`7191ceeb92bbf46359794d7ba23a884043da96e1`. At the balanced profile's 0.35
+confidence and IoU 0.5, it matched 11 of 23 boxes: precision 0.7333, recall
+0.4783 and F1 0.5789, with 72.5 ms warm median CPU latency and 411.0 MiB peak
+process RSS. This is useful for conservative advisory observations but far too
+weak for a clear-path or guaranteed-hazard claim. Reproduce it with:
+
+```powershell
+docker run --rm --entrypoint python `
+  -v "${PWD}/ai-service:/workspace" -v "${PWD}/datasets:/datasets:ro" `
+  -w /workspace mmdb-vision-ai-service benchmark_specialized_detector.py `
+  --model models/hazards/pothole-yolo11n.pt `
+  --dataset /datasets/pothole-validation --confidence 0.35 --iou 0.5
+```
+
+The larger Apache-2.0 `peterhdd/pothole-detection-yolov8` candidate was also
+acquired and measured on the same sample, but failed the local comparison at
+0.4737 precision, 0.3913 recall and 0.4286 F1. Its redundant checkpoint was
+removed after the selected YOLO11n asset passed checksum and inference.
+
+This specialist recognizes only potholes. Drains, curbs, stairs, drop-offs,
+uneven paving and other hazards remain unsupported classes; the system must
+not rename ordinary COCO boxes as those hazards.
+
+### Traffic signs
+
+`AlessandroFerrante/StreetSignSenseY12n` revision
+`01ea831ba91825bbc8c725ef7bb730e15de34fe4` is a 63-class European/international
+traffic-sign model trained on StreetSignSet. The checkpoint and dataset are
+CC-BY-4.0. The 5,583,123-byte checkpoint has SHA-256
+`04EF39E2BEFA4E566CC99C394F58A9FF6B32C457869F5641E73E9AE8E41690C5`.
+The pinned publisher log's final epoch reports precision 0.8700, recall 0.7960,
+mAP50 0.8689 and mAP50-95 0.7592.
+
+The exact raw class inventory is:
+
+- priority: `give_way`, `stop`, `priority_road`;
+- prohibitory: speed-over `5`, `10`, `20`, `30`, `40`, `50`, `60`, `70`,
+  `80`, `90`, `100`, `110`, `120`, `130`; `no_entry`, `no_parking`,
+  `no_stopping`, `overtake_car`, `overtake_trucks`, `trucks`, `turn_left`,
+  `turn_right`, `weight_over_3.5t`, `weight_over_7.5t`, `u_turn`;
+- information: `bus_station`, `crosswalk`, `highway`, `one_way`, `parking`,
+  `taxi_parking`;
+- warning: `children`, `construction`, `crosswalk`, `cyclists`, `left_curve`,
+  `right_curve`, `domestic_animals`, `other_dangers`, `poor_road_surface`,
+  `roundabout`, `sharp_left_curve`, `sharp_right_curve`, `slippery_road`,
+  `hump`, `traffic_light`, `tram`, `two_way_traffic`, `wild_animals`;
+- mandatory: `bike_lane`, `go_left`, `go_left_right`, `go_right`,
+  `go_straight`, `go_straight_left`, `go_straight_right`, `pass_left`,
+  `pass_left_right`, `pass_right`, `roundabout`.
+
+The checkpoint prefixes those groups with `prio_`, `forb_`, `info_`, `warn_`
+and `mand_`; the API converts them to bounded human-readable labels.
+
+Real held-out StreetSignSet test images produced the expected roadwork sign at
+0.921 confidence, information crossing sign at 0.940, and warning crossing
+sign at 0.922. A five-run non-sign CPU smoke had 45.0 ms median latency and
+400.2 MiB peak RSS. The model also produced one 0.682 false positive in the
+crossing scene. More importantly, an out-of-domain Wikimedia roadwork-sign
+photo was misclassified as a 30 km/h sign at 0.610, and a clean crossing
+diagram was missed. Those negative results are retained because the model must
+not be presented as a universal sign recognizer. Geography, sign design,
+weather, night conditions, occlusion and small signs all require additional
+local evaluation. The roadwork photo is by PantheraLeo1359531 under CC BY 4.0;
+the crossing diagram is by DarisTheRoadSign under CC0 1.0. Their Commons file
+pages are the attribution and source links embedded by the validation script.
+
+### Road and sidewalk semantics
+
+The official Ultralytics v8.4.0 `yolo26n-sem.pt` asset is 3,487,283 bytes with
+SHA-256
+`F3F293CCA764DE1F93044030D8D5612DE9C5FFBF37C9C8EA1B69418B73038999`.
+Ultralytics reports 78.3 mIoU on Cityscapes validation at 1024x2048. The
+Cityscapes-trained weights are restricted to non-commercial research,
+teaching and evaluation, in addition to the applicable Ultralytics licensing;
+commercial use needs different rights.
+
+On `ai-service/test.jpg`, real CPU inference produced a 922x564 semantic map,
+8.16% road coverage and 21.64% center-path road coverage. Five warm runs had a
+61.6 ms median and 426.8 MiB peak RSS. Balanced mode schedules it every third
+selected frame. The API exposes road/sidewalk coverage but deliberately emits
+`confidenceAvailable: false`: the argmax class map is not a calibrated region
+confidence and coverage is not proof that a route is walkable or clear.
+
+## YOLOE-26 explicit object search
+
+YOLOE-26n is isolated from the continuous warning loop. It runs only when the
+assistant recognizes a bounded command such as `find my keys`, `where is the
+door`, or a supported Arabic equivalent. The backend sends one current JPEG
+and one English category to the authenticated local `/vision/search` endpoint.
+At most one request executes at a time. A failed or empty match explicitly
+states that the object may be out of view, occluded, too small, or missed.
+
+Acquire and verify the official Ultralytics v8.4.0 assets:
+
+```powershell
+.\tools\download_yoloe26_assets.ps1
+```
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `yoloe-26n-seg.pt` | 11,710,443 | `1741C1F8DA3CEA47E2C01829C334A50DC0B9BBD05E685B90A3CE84FAE32C8C1B` |
+| `mobileclip2_b.ts` | 253,794,476 | `35D7F213E4D75F38514E4656AD3CB91158BD33E3805D8AC349F23B186F66982F` |
+
+The runtime rechecks both exact sizes and hashes before loading. It injects the
+configured encoder path directly, so inference never downloads a checkpoint.
+The tokenizer comes from the Ultralytics CLIP fork pinned by commit in
+`requirements-yoloe.txt`. Ultralytics code, YOLOE weights and that fork use
+AGPL-3.0 with Ultralytics' separate enterprise-license option. The
+`mobileclip2_b.ts` encoder derives from Apple MobileCLIP2-B and is separately
+limited by Apple's Machine Learning Research Model License to non-commercial
+research and academic development. This academic project may evaluate it, but
+a commercial product must replace it or obtain suitable rights.
+
+Compose paths default to:
+
+```dotenv
+MMDB_YOLOE_MODEL_PATH=/models/models/yoloe-26/yoloe-26n-seg.pt
+MMDB_YOLOE_TEXT_ENCODER_PATH=/models/models/yoloe-26/mobileclip2_b.ts
+```
+
+Re-run the measured CPU path after acquisition:
+
+```powershell
+docker run --rm --user root --entrypoint sh `
+  -v "${PWD}/ai-service:/workspace" -w /workspace mmdb-vision-ai-service `
+  -c "python -m pip install --no-cache-dir -r requirements-yoloe.txt && python benchmark_yoloe.py --model models/yoloe-26/yoloe-26n-seg.pt --encoder models/yoloe-26/mobileclip2_b.ts --image test.jpg --term chair --warmups 1 --runs 5"
+```
+
+The 2026-11-19 CPU run returned one chair at 0.852 confidence through the real
+authenticated endpoint. Initial load plus first request took 6,244 ms; five
+warm direct searches had 47.6 ms median latency and 746.1 MiB peak process RSS.
+The endpoint is serialized and remains outside the continuous warning loop.
+
+Text prompts work best as ordinary category names. Rare concepts, tiny or
+occluded objects, and prompt wording can reduce accuracy, so this feature is a
+search aid rather than a source of navigation clearance.
 
 ## Relative depth
 

@@ -36,8 +36,9 @@ The current evidence-backed architecture and feature audit is in
 - FastAPI
 - Ultralytics YOLO11n default with a selectable YOLO26n candidate
 - PaddleOCR PP-OCRv5 mobile default with an automatic EasyOCR rollback
-- Scheduled specialized detection, ground-segmentation output and a relative-only
-  Depth Anything V2 adapter when validated local checkpoints are supplied
+- Checksum-pinned pothole and 63-class traffic-sign specialists, scheduled
+  YOLO26 road/sidewalk semantics, and relative-only Depth Anything V2
+- Explicit on-demand YOLOE-26 object search outside the warning loop
 - OpenCV for image preprocessing
 - OpenCV YuNet plus person anonymization before any camera image is persisted
 
@@ -63,22 +64,24 @@ The current evidence-backed architecture and feature audit is in
    frame and recent bounded evidence for that caller.
 8. OCR, memory search and general camera questions use the same WebRTC data
    channel, so evidence cannot be taken from another user's session.
-9. General questions use fresh local YOLO evidence by default. With explicit
+9. Explicit `find`/`where is` object searches use local YOLOE-26 text prompts
+   against one transient frame; misses remain uncertainty, never clearance.
+10. General questions use fresh local YOLO evidence by default. With explicit
    phone consent and backend configuration, one current JPEG can be sent to
    Gemini for grounded on-demand image reasoning.
-10. Meaningful, non-duplicate observation metadata is retained for 30 days.
+11. Meaningful, non-duplicate observation metadata is retained for 30 days.
     Images are off by default and require explicit phone consent; when enabled,
     only a fail-closed YuNet/person-anonymized JPEG is persisted. Raw camera
     images are never written by the memory workflow.
-11. Optional consent-gated Gemini embeddings provide 768-dimensional
+12. Optional consent-gated Gemini embeddings provide 768-dimensional
     multilingual semantic retrieval. Without them, search is visibly labelled
     as text/object-label matching.
-12. Flutter coordinates STT, typed input, TTS, OCR, memory, foreground answers
+13. Flutter coordinates STT, typed input, TTS, OCR, memory, foreground answers
     and lower-priority proactive announcements through one assistant screen.
-13. Requested answers may use the authenticated ElevenLabs proxy only after
+14. Requested answers may use the authenticated ElevenLabs proxy only after
     both server configuration and phone opt-in. Warnings always use immediate
     phone TTS, which is also the automatic offline/error fallback.
-14. The React dashboard uses the same JWT identity and PostgreSQL RLS boundary
+15. The React dashboard uses the same JWT identity and PostgreSQL RLS boundary
     for real health, consented live frames, detections, memories, conversations,
     semantic search, deletion and export.
 
@@ -229,6 +232,7 @@ $env:AI_DETECT_URL = "http://127.0.0.1:8000/detect"
 $env:AI_OCR_URL = "http://127.0.0.1:8000/vision/ocr"
 $env:AI_SCENE_URL = "http://127.0.0.1:8000/vision/scene"
 $env:AI_QUESTION_URL = "http://127.0.0.1:8000/vision/question"
+$env:AI_OBJECT_SEARCH_URL = "http://127.0.0.1:8000/vision/search"
 $env:AI_EMBEDDING_URL = "http://127.0.0.1:8000/embeddings/text"
 Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
 Remove-Item Env:PGHOST -ErrorAction SilentlyContinue
@@ -335,8 +339,11 @@ Implemented and automated/integration tested:
 - local foreground sherpa-onnx Start Assistant activation plus authenticated,
   bounded whisper.cpp English/Arabic question transcription, both with the
   installed phone recognizer retained as an automatic fallback;
-- scheduled road/sidewalk segmentation contract and relative depth contract,
-  both abstaining when validated assets are not configured.
+- real checksum-pinned pothole, traffic-sign and road/sidewalk semantic
+  specialists with measured limitations, plus a relative depth contract;
+- authenticated YOLOE-26 text-prompt search for explicit object-finding
+  requests, isolated from continuous warnings and never treating a miss as
+  clearance.
 
 Validated earlier on a TECNO KF8 Android 11 device: secure debug provisioning,
 camera-to-WebRTC transport, real YOLO inference, OCR transport, a grounded local
@@ -345,12 +352,13 @@ Arabic-locale-unavailable guidance. The latest dashboard/privacy/natural-voice
 changes have an automated debug APK build but still require a new physical run.
 
 External blockers remain exact and visible: no paid ElevenLabs/Gemini approval
-or credentials; no approved labeled hazard/sign/segmentation dataset and
-checkpoint; no validated Arabic keyword checkpoint; no connected Android/iOS
-device; and no production identity, TLS/TURN, signing or deployment
-environment. Depth Anything, PaddleOCR, sherpa-onnx and whisper.cpp assets are
-now pinned, acquired and host-validated. Phone recognizer/TTS remains the
-fallback and no unrestricted background wake-word claim is made.
+or credentials; no validated curb/stair/drain/drop-off specialist; no validated
+Arabic keyword checkpoint; no connected Android/iOS device; and no production
+identity, TLS/TURN, signing or deployment environment. The YOLOE encoder and
+Cityscapes-derived semantic checkpoint are research/non-commercial assets and
+must be replaced or relicensed for commercial use. Acquired models are pinned,
+locally measured and documented with failures; phone recognizer/TTS remains
+the fallback and no unrestricted background wake-word claim is made.
 
 ## Privacy and Accessibility
 

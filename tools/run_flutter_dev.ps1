@@ -121,10 +121,16 @@ function Write-MMDBDeviceDevelopmentConfig {
 }
 
 function Remove-MMDBDeviceDevelopmentConfig {
-    & $adb `
-        -s $DeviceId `
-        shell run-as $packageName `
-        rm -f "files/$deviceConfigName" 2>$null | Out-Null
+    try {
+        & $adb `
+            -s $DeviceId `
+            shell run-as $packageName `
+            rm -f "files/$deviceConfigName" 2>$null | Out-Null
+    }
+    catch {
+        # Cleanup is best-effort when a device disconnects. Preserve the
+        # primary launch/build/preflight failure for the operator.
+    }
 }
 
 $token = $null
@@ -149,6 +155,24 @@ try {
         accessToken = $token
         signalingUrl = $SignalingUrl
     } | ConvertTo-Json -Compress
+
+    $preflightUri = [Uri]::new($signalingUri, "/api/v1/mobile/preflight")
+    try {
+        $preflight = Invoke-RestMethod `
+            -Uri $preflightUri `
+            -Headers @{ Authorization = "Bearer $token" } `
+            -TimeoutSec 5
+    }
+    catch {
+        throw "Authenticated mobile preflight failed. Confirm that the current Go backend and development JWT settings match before installing the app."
+    }
+    if ($preflight.status -ne "ready" -or
+        $preflight.service -ne "mmdb-backend" -or
+        $preflight.signalingProtocol -ne 1 -or
+        $preflight.dataChannelProtocol -ne 1) {
+        throw "The running Go backend is incompatible with this mobile build. Restart both from the same project version."
+    }
+    Write-Host "Authenticated mobile protocol preflight passed."
 
     # Flutter and Gradle do not need either backend secret. Removing them from
     # the parent environment prevents unnecessary inheritance by build tools.
@@ -200,7 +224,12 @@ try {
     }
 }
 finally {
-    & $adb -s $DeviceId shell am force-stop $packageName 2>$null | Out-Null
+    try {
+        & $adb -s $DeviceId shell am force-stop $packageName 2>$null | Out-Null
+    }
+    catch {
+        # A disconnected device must not hide the primary failure.
+    }
     Remove-MMDBDeviceDevelopmentConfig
 
     $token = $null

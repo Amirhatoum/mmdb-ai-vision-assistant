@@ -251,6 +251,14 @@ than represented by mocks or configuration alone.
   remains active. Flutter analysis, all 76 tests and the arm64 APK build pass.
   The current 179,093,995-byte artifact has SHA-256
   `C03EBC1ED67304DAB833A3638208E2D62D173F38741FDEE433A358EF113072FC`.
+- [x] Fail the Android development runner early on backend/JWT version skew.
+  The short-lived token now exercises the real authenticated mobile preflight
+  before Flutter builds or ADB installs the large APK; rejected credentials or
+  mismatched protocol versions return bounded operator guidance without
+  launching the phone app or exposing the token. Best-effort ADB cleanup no
+  longer masks the primary error when a device disconnects. PowerShell parsing,
+  a negative unreachable-backend/no-device runner test and the isolated real
+  AI/Go/JWT/preflight audit pass.
 
 ## Active implementation work
 

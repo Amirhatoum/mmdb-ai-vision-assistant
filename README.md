@@ -158,6 +158,13 @@ non-secret development user UUID is kept under the Windows user's LocalAppData.
 Every Go-to-AI endpoint is pinned to the same loopback service for the run and
 the caller's prior environment is restored on exit, preventing stale shell
 variables from splitting one session across different AI services.
+The runner also validates the short-lived mobile JWT and protocol versions
+against the live Go backend before spending time building or installing the
+APK, so mismatched secrets and stale services fail early without opening the
+phone app.
+If the phone disconnects during launch or cleanup, best-effort ADB force-stop
+and credential removal cannot replace the original build, preflight or install
+error with a secondary device-not-found message.
 On Start Assistant, the app performs a five-second authenticated protocol
 preflight before requesting camera access. Unreachable, unauthorized, stale or
 incompatible backends therefore fail with an actionable message instead of

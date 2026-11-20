@@ -185,6 +185,10 @@ are never displayed or spoken. Permission and missing-language failures direct
 the user to phone settings or the typed question without creating an automatic
 retry loop; only transient no-match, timeout, busy or network failures rearm
 foreground listening.
+Location, visual-question, memory, dashboard live-view, Read Text and speech
+playback failures follow the same rule: the UI shows bounded English/Arabic
+recovery guidance instead of backend, provider, file-path or plugin details.
+Oversized OCR error frames are rejected at the mobile data-channel boundary.
 Stop Assistant uses best-effort cleanup across recognition, speech, data
 channel, peer connection, camera tracks and media streams. An early cleanup
 error cannot skip later camera-release attempts; if any step still reports a

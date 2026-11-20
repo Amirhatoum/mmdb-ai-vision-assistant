@@ -10,6 +10,7 @@ import '../services/connection_recovery_policy.dart';
 import '../services/keyword_activation_service.dart';
 import '../services/location_service.dart';
 import '../services/ocr_language.dart';
+import '../services/operation_failure_guidance.dart';
 import '../services/resource_cleanup_guidance.dart';
 import '../services/speech_service.dart';
 import '../services/startup_failure_guidance.dart';
@@ -397,17 +398,17 @@ class _CameraScreenState extends State<CameraScreen>
     } catch (error) {
       if (!mounted) return;
 
-      setState(() => _locationError = _displayError(error));
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.location,
+        error,
+        language: _speechLanguage,
+      );
+      setState(() => _locationError = guidance.displayMessage);
     } finally {
       if (mounted) {
         setState(() => _locationLoading = false);
       }
     }
-  }
-
-  String _displayError(Object error) {
-    if (error is StateError) return error.message.toString();
-    return error.toString();
   }
 
   void _clearLocation() {
@@ -494,14 +495,14 @@ class _CameraScreenState extends State<CameraScreen>
       );
     } catch (error) {
       if (automatic) {
-        _handleAutomaticVoiceError(_displayError(error), session, turn);
+        _handleAutomaticVoiceError(error, session, turn);
       } else {
-        _handleVoiceError(_displayError(error), session, turn);
+        _handleVoiceError(error, session, turn);
       }
     }
   }
 
-  void _handleAutomaticVoiceError(String message, int session, int turn) {
+  void _handleAutomaticVoiceError(Object message, int session, int turn) {
     if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
     final guidance = VoiceInputFailureGuidance.from(
       message,
@@ -517,7 +518,7 @@ class _CameraScreenState extends State<CameraScreen>
     }
   }
 
-  void _handleVoiceError(String message, int session, int turn) {
+  void _handleVoiceError(Object message, int session, int turn) {
     if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
     final guidance = VoiceInputFailureGuidance.from(
       message,
@@ -719,11 +720,20 @@ class _CameraScreenState extends State<CameraScreen>
       await _speakVoiceAnswer(result.answer, session, turn);
     } catch (error) {
       if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
-      final message = _displayError(error);
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.visualAnalysis,
+        error,
+        language: _speechLanguage,
+      );
       final answer = _speechLanguage == 'ar'
           ? 'تعذر تحليل إطار حديث للكاميرا. ثبّت الهاتف وحاول مرة أخرى.'
           : 'I could not analyze a fresh camera frame. Hold the phone steady and try again.';
-      await _speakVoiceAnswer(answer, session, turn, error: message);
+      await _speakVoiceAnswer(
+        answer,
+        session,
+        turn,
+        error: guidance.displayMessage,
+      );
     }
   }
 
@@ -766,13 +776,18 @@ class _CameraScreenState extends State<CameraScreen>
       await _speakVoiceAnswer(result.answer, session, turn);
     } catch (error) {
       if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.memorySearch,
+        error,
+        language: _speechLanguage,
+      );
       await _speakVoiceAnswer(
         _speechLanguage == 'ar'
             ? 'تعذر البحث في الذاكرة البصرية.'
             : 'Visual memory search is unavailable.',
         session,
         turn,
-        error: _displayError(error),
+        error: guidance.displayMessage,
       );
     } finally {
       if (mounted && session == _sessionId && turn == _voiceTurnId) {
@@ -818,10 +833,12 @@ class _CameraScreenState extends State<CameraScreen>
       });
     } catch (error) {
       if (!mounted || session != _sessionId) return;
-      setState(
-        () => _memoryStatus =
-            'Memory setting unavailable: ${_displayError(error)}',
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.memorySettings,
+        error,
+        language: _speechLanguage,
       );
+      setState(() => _memoryStatus = guidance.displayMessage);
     } finally {
       if (mounted && session == _sessionId) {
         setState(() => _memoryBusy = false);
@@ -866,10 +883,12 @@ class _CameraScreenState extends State<CameraScreen>
       }
     } catch (error) {
       if (mounted) {
-        setState(
-          () => _memoryStatus =
-              'Could not clear memories: ${_displayError(error)}',
+        final guidance = OperationFailureGuidance.from(
+          UserOperation.memoryClear,
+          error,
+          language: _speechLanguage,
         );
+        setState(() => _memoryStatus = guidance.displayMessage);
       }
     } finally {
       if (mounted) setState(() => _memoryBusy = false);
@@ -888,10 +907,14 @@ class _CameraScreenState extends State<CameraScreen>
       setState(() => _dashboardLiveConsent = confirmed);
     } catch (error) {
       if (!mounted || session != _sessionId) return;
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.dashboardLive,
+        error,
+        language: _speechLanguage,
+      );
       setState(() {
         _dashboardLiveConsent = false;
-        _errorMessage =
-            'Dashboard live view unavailable: ${_displayError(error)}';
+        _errorMessage = guidance.displayMessage;
       });
     } finally {
       if (mounted && session == _sessionId) {
@@ -918,7 +941,12 @@ class _CameraScreenState extends State<CameraScreen>
       await _speakVoiceAnswer(answer, session, turn);
     } catch (error) {
       if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
-      setState(() => _locationError = _displayError(error));
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.location,
+        error,
+        language: _speechLanguage,
+      );
+      setState(() => _locationError = guidance.displayMessage);
       final answer = _speechLanguage == 'ar'
           ? 'تعذر تحديد الموقع. تحقق من إذن الموقع وخدمة تحديد الموقع.'
           : 'Location is unavailable. Check location permission and the device location service.';
@@ -926,7 +954,7 @@ class _CameraScreenState extends State<CameraScreen>
         answer,
         session,
         turn,
-        error: _displayError(error),
+        error: guidance.displayMessage,
       );
     }
   }
@@ -953,8 +981,13 @@ class _CameraScreenState extends State<CameraScreen>
       );
     } catch (speechError) {
       if (mounted && session == _sessionId && turn == _voiceTurnId) {
+        final guidance = OperationFailureGuidance.from(
+          UserOperation.speechPlayback,
+          speechError,
+          language: _speechLanguage,
+        );
         setState(() {
-          _voiceError = 'Speech playback unavailable: $speechError';
+          _voiceError = guidance.displayMessage;
         });
       }
     } finally {
@@ -1066,16 +1099,25 @@ class _CameraScreenState extends State<CameraScreen>
 
         setState(() {
           _ocrPending = false;
-          _ocrError = 'Text recognition timed out. Please try again.';
+          _ocrError = OperationFailureGuidance.from(
+            UserOperation.textRecognition,
+            TimeoutException('text recognition timed out'),
+            language: _speechLanguage,
+          ).displayMessage;
         });
         alertCoordinator.endExplicitResponse();
       });
     } catch (error) {
       if (!mounted || session != _sessionId) return;
 
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.textRecognition,
+        error,
+        language: _speechLanguage,
+      );
       setState(() {
         _ocrPending = false;
-        _ocrError = error.toString();
+        _ocrError = guidance.displayMessage;
       });
       alertCoordinator.endExplicitResponse();
     }
@@ -1137,9 +1179,14 @@ class _CameraScreenState extends State<CameraScreen>
 
     _ocrTimeout?.cancel();
 
+    final guidance = OperationFailureGuidance.from(
+      UserOperation.textRecognition,
+      message,
+      language: _speechLanguage,
+    );
     setState(() {
       _ocrPending = false;
-      _ocrError = message;
+      _ocrError = guidance.displayMessage;
     });
     alertCoordinator.endExplicitResponse();
     _scheduleHandsFreeListening();
@@ -1153,10 +1200,15 @@ class _CameraScreenState extends State<CameraScreen>
         preferNatural: _naturalVoiceEnabled,
       );
     } catch (error) {
-      debugPrint('Speech playback unavailable: $error');
+      debugPrint('Speech playback unavailable.');
       if (mounted) {
+        final guidance = OperationFailureGuidance.from(
+          UserOperation.speechPlayback,
+          error,
+          language: language ?? _speechLanguage,
+        );
         setState(() {
-          _ocrError = 'Speech playback unavailable: $error';
+          _ocrError = guidance.displayMessage;
         });
       }
     }

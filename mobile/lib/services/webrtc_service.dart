@@ -799,8 +799,16 @@ class WebRTCService {
               final id = decoded['requestId'];
               final text = decoded['message'];
 
-              if (id is String && text is String) {
-                onOCRError(id, text);
+              if (id is String &&
+                  id.isNotEmpty &&
+                  id.length <= 128 &&
+                  text is String) {
+                onOCRError(
+                  id,
+                  text.length <= 500
+                      ? text
+                      : 'Text recognition returned an invalid error response.',
+                );
               }
               break;
 
@@ -864,8 +872,8 @@ class WebRTCService {
               }
               break;
           }
-        } catch (error) {
-          debugPrint('WebRTC: Invalid message: $error');
+        } catch (_) {
+          debugPrint('WebRTC: Ignored an invalid data-channel message.');
         }
       };
 
@@ -973,8 +981,7 @@ class WebRTCService {
 
       if (response.statusCode != 200) {
         throw StateError(
-          'WebRTC signaling HTTP ${response.statusCode}: '
-          '${response.body}',
+          'WebRTC signaling failed with HTTP ${response.statusCode}',
         );
       }
 
@@ -1010,7 +1017,7 @@ class WebRTCService {
       await configureDashboardLiveView(enabled: _dashboardLiveConsent);
       _ensureCurrentConnection(connectionGeneration);
     } catch (error) {
-      debugPrint('WebRTC: Connection failed: $error');
+      debugPrint('WebRTC: Connection failed (${error.runtimeType}).');
       if (connectionGeneration == _connectionGeneration) {
         await _disposeResources(resetDashboardConsent: false);
       }

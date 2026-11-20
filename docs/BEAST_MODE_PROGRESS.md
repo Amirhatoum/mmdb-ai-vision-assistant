@@ -104,9 +104,9 @@ than represented by mocks or configuration alone.
   why the phone-recognizer fallback remains.
 - [x] Restrict sherpa's Android native dependency graph to the supported
   official arm64 plugin, install Android SDK Platform 34 and build a real debug
-  APK from the final client source. The current 179,093,995-byte artifact has
+  APK from the final client source. The current 179,093,032-byte artifact has
   SHA-256
-  `C03EBC1ED67304DAB833A3638208E2D62D173F38741FDEE433A358EF113072FC`,
+  `FC8E3A3FBA112DD56D939CB7BBB62F83489CDE4FE0EF9478DD2C05377A9C1692`,
   application ID `com.mmdbvision.mobile`, minimum SDK 24 and target SDK 36.
   APK inspection confirms the KWS model assets and sherpa/ONNX Runtime JNI
   libraries are present; physical microphone acceptance remains paused.
@@ -249,7 +249,7 @@ than represented by mocks or configuration alone.
   disables restart and hands-free rearming, hides raw exception details, and
   gives bounded English/Arabic guidance to close the app if a privacy indicator
   remains active. Flutter analysis, all 76 tests and the arm64 APK build pass.
-  The current 179,093,995-byte artifact has SHA-256
+  That 179,093,995-byte artifact has SHA-256
   `C03EBC1ED67304DAB833A3638208E2D62D173F38741FDEE433A358EF113072FC`.
 - [x] Fail the Android development runner early on backend/JWT version skew.
   The short-lived token now exercises the real authenticated mobile preflight
@@ -266,6 +266,15 @@ than represented by mocks or configuration alone.
   rejected outside validation so it cannot bypass physical-device safeguards.
   PowerShell parsing, the full host validation and the negative real-launch
   guard test pass.
+- [x] Bound speech-recognition failures at the mobile trust boundary. Raw
+  engine/plugin strings, platform paths and vendor details are neither shown
+  nor spoken; English/Arabic guidance distinguishes microphone permission,
+  missing language support, transient retryable conditions and unavailable
+  input. Permission, locale and unknown failures no longer create hands-free
+  listening loops, while transient no-match/timeout/network/busy failures may
+  retry. Flutter analysis, all 81 tests and the arm64 APK build pass. The
+  current 179,093,032-byte artifact has SHA-256
+  `FC8E3A3FBA112DD56D939CB7BBB62F83489CDE4FE0EF9478DD2C05377A9C1692`.
 
 ## Active implementation work
 

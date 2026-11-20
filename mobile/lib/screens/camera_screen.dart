@@ -13,6 +13,7 @@ import '../services/ocr_language.dart';
 import '../services/resource_cleanup_guidance.dart';
 import '../services/speech_service.dart';
 import '../services/startup_failure_guidance.dart';
+import '../services/voice_input_failure_guidance.dart';
 import '../services/voice_command_processor.dart';
 import '../services/webrtc_service.dart';
 
@@ -201,11 +202,15 @@ class _CameraScreenState extends State<CameraScreen>
         },
         onError: (error) {
           if (!mounted || session != _sessionId) return;
+          final guidance = VoiceInputFailureGuidance.from(
+            error,
+            language: _speechLanguage,
+          );
           setState(() {
             _offlineWakeUnavailable = true;
             _offlineWakeReady = false;
             _voiceError =
-                'Offline wake word unavailable; using the installed phone recognizer. ${_displayError(error)}';
+                'Offline wake word unavailable; using the installed phone recognizer. ${guidance.displayMessage}';
           });
           _scheduleHandsFreeListening(const Duration(seconds: 1));
         },
@@ -267,18 +272,29 @@ class _CameraScreenState extends State<CameraScreen>
         },
         onError: (message) {
           if (!mounted || session != _sessionId) return;
+          final guidance = VoiceInputFailureGuidance.from(
+            message,
+            language: _speechLanguage,
+          );
           setState(() {
             _voiceStatus = 'Say Start Assistant or use the start button';
-            _voiceError = message;
+            _voiceError = guidance.displayMessage;
           });
-          if (!message.toLowerCase().contains('permission')) {
+          if (guidance.retryable) {
             _scheduleHandsFreeListening(const Duration(seconds: 2));
           }
         },
       );
     } catch (error) {
       if (mounted && session == _sessionId) {
-        setState(() => _voiceError = _displayError(error));
+        final guidance = VoiceInputFailureGuidance.from(
+          error,
+          language: _speechLanguage,
+        );
+        setState(() => _voiceError = guidance.displayMessage);
+        if (guidance.retryable) {
+          _scheduleHandsFreeListening(const Duration(seconds: 2));
+        }
       }
     } finally {
       _handsFreeArming = false;
@@ -487,31 +503,47 @@ class _CameraScreenState extends State<CameraScreen>
 
   void _handleAutomaticVoiceError(String message, int session, int turn) {
     if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+    final guidance = VoiceInputFailureGuidance.from(
+      message,
+      language: _speechLanguage,
+    );
     setState(() {
       _voiceState = VoiceInteractionState.idle;
       _voiceStatus = 'Ready for a spoken or typed question';
-      _voiceError = message;
+      _voiceError = guidance.displayMessage;
     });
-    if (!message.toLowerCase().contains('permission')) {
+    if (guidance.retryable) {
       _scheduleHandsFreeListening(const Duration(seconds: 2));
     }
   }
 
   void _handleVoiceError(String message, int session, int turn) {
     if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+    final guidance = VoiceInputFailureGuidance.from(
+      message,
+      language: _speechLanguage,
+    );
     setState(() {
       _voiceState = VoiceInteractionState.error;
       _voiceStatus = 'Voice input unavailable — type your question below';
-      _voiceError = message;
+      _voiceError = guidance.displayMessage;
     });
-    unawaited(_announceVoiceError(message, session, turn));
+    unawaited(
+      _announceVoiceError(
+        guidance.spokenMessage,
+        session,
+        turn,
+        retryable: guidance.retryable,
+      ),
+    );
   }
 
   Future<void> _announceVoiceError(
     String message,
     int session,
-    int turn,
-  ) async {
+    int turn, {
+    required bool retryable,
+  }) async {
     try {
       await speechService.stopListening();
       await speechService.speak(message, language: _speechLanguage);
@@ -524,7 +556,7 @@ class _CameraScreenState extends State<CameraScreen>
           _voiceStatus = 'Ready for a spoken or typed question';
         });
         alertCoordinator.endExplicitResponse();
-        _scheduleHandsFreeListening();
+        if (retryable) _scheduleHandsFreeListening();
       }
     }
   }

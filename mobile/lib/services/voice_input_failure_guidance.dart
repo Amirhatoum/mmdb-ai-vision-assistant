@@ -1,0 +1,87 @@
+enum VoiceInputFailureKind {
+  microphonePermission,
+  languageUnavailable,
+  transient,
+  unavailable,
+}
+
+class VoiceInputFailureGuidance {
+  final VoiceInputFailureKind kind;
+  final String displayMessage;
+  final String spokenMessage;
+  final bool retryable;
+
+  const VoiceInputFailureGuidance({
+    required this.kind,
+    required this.displayMessage,
+    required this.spokenMessage,
+    required this.retryable,
+  });
+
+  factory VoiceInputFailureGuidance.from(
+    Object error, {
+    required String language,
+  }) {
+    final arabic = language.toLowerCase().startsWith('ar');
+    final normalized = error.toString().toLowerCase();
+
+    if (normalized.contains('permission') ||
+        normalized.contains('microphone') ||
+        normalized.contains('denied')) {
+      final message = arabic
+          ? 'إذن الميكروفون مطلوب. فعّله من إعدادات الهاتف، أو استخدم السؤال المكتوب.'
+          : 'Microphone permission is required. Enable it in phone settings or use the typed question.';
+      return VoiceInputFailureGuidance(
+        kind: VoiceInputFailureKind.microphonePermission,
+        displayMessage: message,
+        spokenMessage: message,
+        retryable: false,
+      );
+    }
+
+    if (normalized.contains('locale') ||
+        normalized.contains('language pack') ||
+        normalized.contains('not installed')) {
+      final message = arabic
+          ? 'لغة التعرّف على الكلام غير مثبتة على الهاتف. ثبّت حزمة اللغة، أو استخدم السؤال المكتوب.'
+          : 'The speech-recognition language is not installed. Install the language pack or use the typed question.';
+      return VoiceInputFailureGuidance(
+        kind: VoiceInputFailureKind.languageUnavailable,
+        displayMessage: message,
+        spokenMessage: message,
+        retryable: false,
+      );
+    }
+
+    const transientMarkers = {
+      'no_match',
+      'no match',
+      'speech_timeout',
+      'timeout',
+      'network',
+      'busy',
+      'temporarily',
+    };
+    if (transientMarkers.any(normalized.contains)) {
+      final message = arabic
+          ? 'لم ألتقط الكلام بوضوح. حاول مرة أخرى، أو استخدم السؤال المكتوب.'
+          : 'I did not catch that clearly. Try again or use the typed question.';
+      return VoiceInputFailureGuidance(
+        kind: VoiceInputFailureKind.transient,
+        displayMessage: message,
+        spokenMessage: message,
+        retryable: true,
+      );
+    }
+
+    final message = arabic
+        ? 'الإدخال الصوتي غير متاح. يمكنك استخدام السؤال المكتوب.'
+        : 'Voice input is unavailable. You can use the typed question.';
+    return VoiceInputFailureGuidance(
+      kind: VoiceInputFailureKind.unavailable,
+      displayMessage: message,
+      spokenMessage: message,
+      retryable: false,
+    );
+  }
+}

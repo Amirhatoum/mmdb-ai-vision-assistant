@@ -180,6 +180,11 @@ Transient sessions still use bounded 1/2/4/8-second recovery. A successful
 recovery is announced once; exhaustion announces that the camera is off before
 hands-free start listening resumes. Routine alerts wait for these status
 messages and continue afterward only if their evidence is still fresh.
+Speech-recognition failures also stay bounded: raw engine and plugin details
+are never displayed or spoken. Permission and missing-language failures direct
+the user to phone settings or the typed question without creating an automatic
+retry loop; only transient no-match, timeout, busy or network failures rearm
+foreground listening.
 Stop Assistant uses best-effort cleanup across recognition, speech, data
 channel, peer connection, camera tracks and media streams. An early cleanup
 error cannot skip later camera-release attempts; if any step still reports a

@@ -106,7 +106,7 @@ than represented by mocks or configuration alone.
   official arm64 plugin, install Android SDK Platform 34 and build a real debug
   APK from the final client source. The current 179,081,542-byte artifact has
   SHA-256
-  `BB441488C1FF11471B6CF69970231F5534234158DEDF37B87420FB498F8DB996`,
+  `026FBD1437D7F07910956127E9CD1384B295A29AACE94229231186E2CDDC5195`,
   application ID `com.mmdbvision.mobile`, minimum SDK 24 and target SDK 36.
   APK inspection confirms the KWS model assets and sherpa/ONNX Runtime JNI
   libraries are present; physical microphone acceptance remains paused.
@@ -199,6 +199,13 @@ than represented by mocks or configuration alone.
   search, questions and embeddings without rendering arbitrary health JSON or
   provider error text. Responsive layout, malformed-payload tests and the
   production build pass; the dashboard suite is now 7 tests.
+- [x] Harden Android development credential handling and transport defaults.
+  App backup and device-to-device restore are disabled in every variant;
+  release explicitly rejects cleartext traffic while a scoped debug-manifest
+  override retains the ADB-reversed local HTTP workflow. Both merged manifests
+  were inspected after successful Gradle processing. Flutter analysis and all
+  58 tests pass; the rebuilt arm64 debug APK is 179,081,542 bytes with SHA-256
+  `026FBD1437D7F07910956127E9CD1384B295A29AACE94229231186E2CDDC5195`.
 
 ## Active implementation work
 

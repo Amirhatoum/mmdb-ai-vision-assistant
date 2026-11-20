@@ -10,6 +10,9 @@ Flutter creates an authenticated WebRTC offer with `POST /webrtc/offer`. The req
 uses `Authorization: Bearer <JWT>` and the backend binds the resulting session
 to the JWT subject. Android development credentials are delivered through the
 debug-only native bridge; they are not Dart defines or part of the APK.
+Application backup and device-to-device restore are disabled on Android. The
+release manifest rejects cleartext traffic; only the debug variant permits
+HTTP for the local ADB-reversed development route.
 
 The WebRTC data channel label is `detections`. Messages are UTF-8 JSON, use
 `"version": 1`, and are capped at 8 KiB inbound and 12 KiB outbound. Unknown

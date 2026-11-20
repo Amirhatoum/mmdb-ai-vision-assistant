@@ -149,6 +149,10 @@ retained; this flag does not install or start PostgreSQL.
 This mechanism is debug-only. Android native code refuses to expose the private
 configuration to a non-debuggable build. Production still requires a real
 identity provider, platform-backed credential storage and HTTPS signaling.
+Android backup and device-to-device restore are disabled for the application,
+so the short-lived debug credential cannot enter a platform backup. The main
+manifest also rejects cleartext traffic; only the debug manifest explicitly
+permits local HTTP for the ADB-reversed development endpoint.
 
 ## Optional Gemini configuration
 

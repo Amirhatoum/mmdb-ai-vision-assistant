@@ -206,6 +206,16 @@ than represented by mocks or configuration alone.
   were inspected after successful Gradle processing. Flutter analysis and all
   58 tests pass; the rebuilt arm64 debug APK is 179,081,542 bytes with SHA-256
   `026FBD1437D7F07910956127E9CD1384B295A29AACE94229231186E2CDDC5195`.
+- [x] Restore a coherent native one-command development runtime. The launcher
+  now pins and later restores every local AI endpoint, including object search,
+  speech, privacy, health and metrics, so inherited shell variables cannot
+  split a session across services. Windows `truststore` is declared as the
+  direct dependency used by the canonical FastAPI entry point, first-run host
+  setup is documented, and fallback-audit failures preserve bounded log tails.
+  A clean host environment passes `pip check`, Ruff, all 47 Python tests and
+  an isolated AI/Go audit with deliberately poisoned inherited endpoints. The
+  supported launcher passes Python, Go, Flutter and FFmpeg preflight and stops
+  truthfully at the currently disconnected physical Android device.
 
 ## Active implementation work
 

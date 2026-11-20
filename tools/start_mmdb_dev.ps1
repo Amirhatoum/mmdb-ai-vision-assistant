@@ -31,7 +31,12 @@ $environmentNames = @(
     "AI_OCR_URL",
     "AI_SCENE_URL",
     "AI_QUESTION_URL",
+    "AI_OBJECT_SEARCH_URL",
     "AI_EMBEDDING_URL",
+    "AI_HEALTH_URL",
+    "AI_METRICS_URL",
+    "AI_PRIVACY_URL",
+    "AI_SPEECH_URL",
     "GEMINI_API_KEY",
     "MMDB_LOCAL_MEMORY_PATH",
     "FFMPEG_PATH",
@@ -522,7 +527,12 @@ try {
     $env:AI_OCR_URL = "http://127.0.0.1:8000/vision/ocr"
     $env:AI_SCENE_URL = "http://127.0.0.1:8000/vision/scene"
     $env:AI_QUESTION_URL = "http://127.0.0.1:8000/vision/question"
+    $env:AI_OBJECT_SEARCH_URL = "http://127.0.0.1:8000/vision/search"
     $env:AI_EMBEDDING_URL = "http://127.0.0.1:8000/embeddings/text"
+    $env:AI_HEALTH_URL = "http://127.0.0.1:8000/health"
+    $env:AI_METRICS_URL = "http://127.0.0.1:8000/metrics/perception"
+    $env:AI_PRIVACY_URL = "http://127.0.0.1:8000/privacy/redact"
+    $env:AI_SPEECH_URL = "http://127.0.0.1:8000/speech/transcribe"
     $memoryDirectory = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "MMDBVision"
     New-Item -ItemType Directory -Path $memoryDirectory -Force | Out-Null
     $env:MMDB_LOCAL_MEMORY_PATH = Join-Path $memoryDirectory "visual-observations.json"

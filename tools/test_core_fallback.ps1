@@ -35,7 +35,12 @@ $environmentNames = @(
     "AI_OCR_URL",
     "AI_SCENE_URL",
     "AI_QUESTION_URL",
+    "AI_OBJECT_SEARCH_URL",
     "AI_EMBEDDING_URL",
+    "AI_HEALTH_URL",
+    "AI_METRICS_URL",
+    "AI_PRIVACY_URL",
+    "AI_SPEECH_URL",
     "MMDB_SCENE_ANALYSIS_ENABLED",
     "MMDB_VLM_ENABLED",
     "MMDB_EMBEDDINGS_ENABLED",
@@ -145,7 +150,12 @@ try {
     $env:AI_OCR_URL = "http://127.0.0.1:$AIPort/vision/ocr"
     $env:AI_SCENE_URL = "http://127.0.0.1:$AIPort/vision/scene"
     $env:AI_QUESTION_URL = "http://127.0.0.1:$AIPort/vision/question"
+    $env:AI_OBJECT_SEARCH_URL = "http://127.0.0.1:$AIPort/vision/search"
     $env:AI_EMBEDDING_URL = "http://127.0.0.1:$AIPort/embeddings/text"
+    $env:AI_HEALTH_URL = "http://127.0.0.1:$AIPort/health"
+    $env:AI_METRICS_URL = "http://127.0.0.1:$AIPort/metrics/perception"
+    $env:AI_PRIVACY_URL = "http://127.0.0.1:$AIPort/privacy/redact"
+    $env:AI_SPEECH_URL = "http://127.0.0.1:$AIPort/speech/transcribe"
     $env:MMDB_SCENE_ANALYSIS_ENABLED = "false"
     $env:MMDB_VLM_ENABLED = "false"
     $env:MMDB_EMBEDDINGS_ENABLED = "false"
@@ -178,6 +188,9 @@ try {
     }
 
     $python = Join-Path $repoRoot "ai-service\.venv\Scripts\python.exe"
+    if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
+        throw "The AI virtual environment is missing at $python. Create it and install requirements.txt before running the fallback audit."
+    }
     $aiProcess = Start-Process `
         -FilePath $python `
         -ArgumentList @(
@@ -238,6 +251,23 @@ try {
     Write-Host "Backend database: $($backendHealth.database)"
     Write-Host "Backend memory: $($backendHealth.memory)"
     Write-Host "Generated credentials in service logs: absent"
+}
+catch {
+    foreach ($logPath in @(
+        $aiStdout,
+        $aiStderr,
+        $backendStdout,
+        $backendStderr
+    )) {
+        if (Test-Path -LiteralPath $logPath -PathType Leaf) {
+            $lines = @(Get-Content -LiteralPath $logPath -Tail 40)
+            if ($lines.Count -gt 0) {
+                Write-Warning "$(Split-Path $logPath -Leaf) tail:"
+                $lines | ForEach-Object { Write-Warning $_ }
+            }
+        }
+    }
+    throw
 }
 finally {
     foreach ($process in @($backendProcess, $aiProcess)) {

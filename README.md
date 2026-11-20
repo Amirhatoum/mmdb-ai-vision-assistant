@@ -114,6 +114,21 @@ contains no fabricated records or simulated camera feed.
 
 ## One-command Android development (PowerShell)
 
+For a first native run on Windows, create the ignored project environment and
+install the core detector plus the EasyOCR fallback once:
+
+```powershell
+python -m venv .\ai-service\.venv
+.\ai-service\.venv\Scripts\python.exe -m pip install --no-cache-dir `
+  -r .\ai-service\requirements.txt `
+  -r .\ai-service\requirements-ocr.txt
+```
+
+Keep the approved `ai-service/yolo11n.pt` checkpoint local; the application
+never downloads model weights at runtime. Optional PaddleOCR, depth, specialist
+and open-vocabulary packages have separate requirements and operations in
+[perception model operations](docs/perception-model-operations.md).
+
 Connect one physical Android device with USB or wireless debugging, then run
 this from the repository root:
 
@@ -140,6 +155,9 @@ into the debuggable app's private storage, launches Flutter and cleans up the
 processes, reverse and credential file on exit. The token is not printed,
 placed in a Dart define, Gradle argument or repository file. A stable,
 non-secret development user UUID is kept under the Windows user's LocalAppData.
+Every Go-to-AI endpoint is pinned to the same loopback service for the run and
+the caller's prior environment is restored on exit, preventing stale shell
+variables from splitting one session across different AI services.
 
 Press `q` in the Flutter terminal to stop the app and all services. A normal
 camera-only run explicitly disables inherited database variables. Pass
@@ -238,6 +256,10 @@ $env:AI_SCENE_URL = "http://127.0.0.1:8000/vision/scene"
 $env:AI_QUESTION_URL = "http://127.0.0.1:8000/vision/question"
 $env:AI_OBJECT_SEARCH_URL = "http://127.0.0.1:8000/vision/search"
 $env:AI_EMBEDDING_URL = "http://127.0.0.1:8000/embeddings/text"
+$env:AI_HEALTH_URL = "http://127.0.0.1:8000/health"
+$env:AI_METRICS_URL = "http://127.0.0.1:8000/metrics/perception"
+$env:AI_PRIVACY_URL = "http://127.0.0.1:8000/privacy/redact"
+$env:AI_SPEECH_URL = "http://127.0.0.1:8000/speech/transcribe"
 Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
 Remove-Item Env:PGHOST -ErrorAction SilentlyContinue
 Set-Location .\backend

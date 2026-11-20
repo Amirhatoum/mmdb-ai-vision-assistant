@@ -53,7 +53,21 @@ it('shows privacy-safe perception latency and failure telemetry', async () => {
         database: 'ready',
         memory: 'postgres-vector',
         conversation: 'postgres',
-        ai: { status: 'ok' },
+        ai: {
+          status: 'ok',
+          components: {
+            perception: {
+              profile: 'balanced',
+              device: 'cpu',
+              models: {
+                general: { status: 'ready' },
+                hazard: { status: 'configured' },
+              },
+              depth: { status: 'ready' },
+            },
+            ocr: { status: 'ready' },
+          },
+        },
         perception: {
           status: 'ready',
           requests: 10,
@@ -97,6 +111,8 @@ it('shows privacy-safe perception latency and failure telemetry', async () => {
   expect(screen.getByText('1 / 10')).toBeInTheDocument()
   expect(screen.getByText(/72 ms recent p95/)).toBeInTheDocument()
   expect(screen.getByText('10.0% since the AI service started')).toBeInTheDocument()
+  expect(screen.getByText('Pothole specialist')).toBeInTheDocument()
+  expect(screen.getByText('balanced · cpu')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Live vision' }))
   expect(await screen.findByText(/275 ms capture-to-result · 190 ms AI/)).toBeInTheDocument()
 })

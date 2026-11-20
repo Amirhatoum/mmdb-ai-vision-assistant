@@ -77,6 +77,8 @@ textarea { resize: vertical; }
 .metric-card.accent { border-color: #268f70; background: linear-gradient(145deg, #12382f, #0b2221); }
 .metric-card.warning { border-color: #73582c; }
 .split-grid { display: grid; grid-template-columns: 1.1fr .9fr; gap: 1rem; margin-top: 1rem; }
+.ai-readiness-panel { grid-column: 1 / -1; }
+.module-readiness-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 1.5rem; }
 .panel { border: 1px solid var(--line); border-radius: 1.1rem; padding: 1.4rem; background: #0c1928e6; }
 .panel-title { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.2rem; }
 .panel-title h3 { margin: 0; }
@@ -157,7 +159,7 @@ dd { margin: 0; }
   .sidebar-user code { margin: 0; }
   .sidebar-user button { margin-left: auto; }
   .content { padding: 2rem 1rem; }
-  .split-grid, .settings-grid { grid-template-columns: 1fr; }
+  .split-grid, .settings-grid, .module-readiness-list { grid-template-columns: 1fr; }
   .metric-grid { grid-template-columns: 1fr 1fr; }
   .camera-stage { min-height: 380px; }
   .memory-card { grid-template-columns: auto 1fr; }

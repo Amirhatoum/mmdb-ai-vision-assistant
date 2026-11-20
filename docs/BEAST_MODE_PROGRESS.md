@@ -193,6 +193,12 @@ than represented by mocks or configuration alone.
   dashboard 5 tests and the production build pass. Ruff is not installed in
   the currently retained slim AI image or host environment; Python execution
   and the complete unit suite remain green.
+- [x] Expose detailed AI capability readiness in the authenticated operations
+  console. An allowlisted, length-bounded parser shows the general detector,
+  validated specialists, segmentation, relative depth, OCR, speech, object
+  search, questions and embeddings without rendering arbitrary health JSON or
+  provider error text. Responsive layout, malformed-payload tests and the
+  production build pass; the dashboard suite is now 7 tests.
 
 ## Active implementation work
 

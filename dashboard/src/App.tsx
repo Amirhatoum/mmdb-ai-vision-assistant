@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, DashboardApi } from './api'
+import { aiReadinessSummary } from './health'
 import { observationFreshness } from './telemetry'
 import type {
   ConversationTurn,
@@ -114,6 +115,7 @@ function Overview({ api }: { api: DashboardApi }) {
   const perception = system?.perception
   const perceptionReady = perception?.status === 'ready'
   const hasPerceptionSamples = perceptionReady && perception.requests > 0
+  const aiReadiness = aiReadinessSummary(system?.ai)
 
   return (
     <section aria-labelledby="overview-title">
@@ -150,6 +152,16 @@ function Overview({ api }: { api: DashboardApi }) {
                 <span key={`${item.name}-${index}`}><b>{item.name}</b> {Math.round(item.confidence * 100)}%</span>
               ))}
             </div>
+          )}
+        </article>
+        <article className="panel ai-readiness-panel">
+          <div className="panel-title"><h3>AI module readiness</h3><span>{aiReadiness.profile} · {aiReadiness.device}</span></div>
+          {aiReadiness.items.length === 0 ? <EmptyState text="AI module details are unavailable." /> : (
+            <dl className="readiness-list module-readiness-list">
+              {aiReadiness.items.map((item) => (
+                <div key={item.label}><dt>{item.label}</dt><dd><StatusPill value={item.status} /></dd></div>
+              ))}
+            </dl>
           )}
         </article>
       </div>

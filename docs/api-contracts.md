@@ -97,6 +97,9 @@ and failures, all-time average/last/maximum processing milliseconds, plus a
 nearest-rank p95 over at most the latest 128 durations. The backend fetches the
 private AI metrics route with its service token. These counters contain no
 frames, detections, questions, locations or user identifiers.
+The console reads only an allowlisted subset of `ai.components` for module
+readiness. Unknown keys, free-form errors and overlong status strings are not
+rendered.
 
 `GET /api/v1/live/sessions` is owner-scoped and adds `aiProcessingMs` and
 `pipelineLatencyMs` for the latest detection. `frameCapturedAt`, `detectionAt`

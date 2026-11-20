@@ -104,9 +104,9 @@ than represented by mocks or configuration alone.
   why the phone-recognizer fallback remains.
 - [x] Restrict sherpa's Android native dependency graph to the supported
   official arm64 plugin, install Android SDK Platform 34 and build a real debug
-  APK from the final client source. The current 179,085,288-byte artifact has
+  APK from the final client source. The current 179,089,226-byte artifact has
   SHA-256
-  `E42EE699D1E051D5EB70D9FE6B9831054BF84445616F6EABA977A555E223CF43`,
+  `A02F9B5502D7D2C3513A823498D535A02D1BE88E6F474E50630C80AA3B7D5562`,
   application ID `com.mmdbvision.mobile`, minimum SDK 24 and target SDK 36.
   APK inspection confirms the KWS model assets and sherpa/ONNX Runtime JNI
   libraries are present; physical microphone acceptance remains paused.
@@ -222,9 +222,18 @@ than represented by mocks or configuration alone.
   seconds and maps unreachable, rejected, stale or incompatible backends to
   actionable errors before constructing WebRTC or opening the camera. Go
   test/vet/build, Flutter analysis, all 63 Flutter tests, the isolated real
-  authenticated route audit and the arm64 APK build pass. The current artifact
-  is 179,085,288 bytes with SHA-256
+  authenticated route audit and the arm64 APK build pass. That artifact was
+  179,085,288 bytes with SHA-256
   `E42EE699D1E051D5EB70D9FE6B9831054BF84445616F6EABA977A555E223CF43`.
+- [x] Make startup failures usable without relying on vision or raw diagnostics.
+  Authentication, backend reachability/version, timeout, camera-permission and
+  unknown failures map to bounded English/Arabic display and speech guidance;
+  raw HTTP bodies, platform paths and exception text are never announced.
+  Speech mute remains authoritative and foreground Start Assistant listening
+  rearms only after the local failure announcement completes. Flutter analysis,
+  all 69 tests and the arm64 APK build pass. The current 179,089,226-byte
+  artifact has SHA-256
+  `A02F9B5502D7D2C3513A823498D535A02D1BE88E6F474E50630C80AA3B7D5562`.
 
 ## Active implementation work
 

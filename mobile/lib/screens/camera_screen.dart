@@ -9,6 +9,7 @@ import '../services/keyword_activation_service.dart';
 import '../services/location_service.dart';
 import '../services/ocr_language.dart';
 import '../services/speech_service.dart';
+import '../services/startup_failure_guidance.dart';
 import '../services/voice_command_processor.dart';
 import '../services/webrtc_service.dart';
 
@@ -1221,17 +1222,33 @@ class _CameraScreenState extends State<CameraScreen>
         return;
       }
 
+      final guidance = StartupFailureGuidance.from(
+        error,
+        language: _speechLanguage,
+      );
       setState(() {
         _assistantActive = false;
         _isStarting = false;
         _connectionReady = false;
         _connectionRecovering = false;
         _status = 'Unable to connect';
-        _errorMessage = error.toString();
+        _errorMessage = guidance.displayMessage;
         _latestResult = null;
         _latestScene = null;
       });
-      _scheduleHandsFreeListening(const Duration(seconds: 2));
+      await _announceStartupFailure(guidance.spokenMessage, session);
+      _scheduleHandsFreeListening(const Duration(milliseconds: 700));
+    }
+  }
+
+  Future<void> _announceStartupFailure(String message, int session) async {
+    if (_speechMuted || !mounted || session != _sessionId) return;
+    try {
+      await speechService.stopListening();
+      if (!mounted || session != _sessionId || _speechMuted) return;
+      await speechService.speak(message, language: _speechLanguage);
+    } catch (error) {
+      debugPrint('Startup failure announcement unavailable: $error');
     }
   }
 

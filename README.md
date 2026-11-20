@@ -162,6 +162,10 @@ On Start Assistant, the app performs a five-second authenticated protocol
 preflight before requesting camera access. Unreachable, unauthorized, stale or
 incompatible backends therefore fail with an actionable message instead of
 opening the camera and waiting through WebRTC negotiation.
+When startup still fails, the app converts authentication, compatibility,
+timeout and camera-permission failures into bounded English/Arabic guidance,
+announces it locally unless speech is muted, and never speaks a raw server or
+platform error. Hands-free Start Assistant listening resumes after the message.
 
 Press `q` in the Flutter terminal to stop the app and all services. A normal
 camera-only run explicitly disables inherited database variables. Pass

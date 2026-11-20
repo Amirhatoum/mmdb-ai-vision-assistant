@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
+from math import ceil
 from threading import Lock
 from time import perf_counter
 
@@ -34,6 +36,7 @@ class _Metrics:
     total_ms: float = 0
     last_ms: int = 0
     maximum_ms: int = 0
+    recent_ms: deque[int] = field(default_factory=lambda: deque(maxlen=128))
 
 
 class UltralyticsModule:
@@ -356,12 +359,16 @@ class PerceptionEngine:
             average = (
                 self._metrics.total_ms / self._metrics.requests if self._metrics.requests else 0
             )
+            recent = sorted(self._metrics.recent_ms)
+            p95 = recent[ceil(len(recent) * 0.95) - 1] if recent else 0
             return {
                 "requests": self._metrics.requests,
                 "failures": self._metrics.failures,
                 "averageProcessingMs": round(average, 1),
                 "lastProcessingMs": self._metrics.last_ms,
                 "maximumProcessingMs": self._metrics.maximum_ms,
+                "recentSampleCount": len(recent),
+                "p95ProcessingMs": p95,
             }
 
     def infer(self, image: np.ndarray) -> dict:
@@ -488,3 +495,4 @@ class PerceptionEngine:
             self._metrics.total_ms += elapsed_ms
             self._metrics.last_ms = elapsed_ms
             self._metrics.maximum_ms = max(self._metrics.maximum_ms, elapsed_ms)
+            self._metrics.recent_ms.append(elapsed_ms)

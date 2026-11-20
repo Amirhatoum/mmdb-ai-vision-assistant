@@ -184,6 +184,15 @@ than represented by mocks or configuration alone.
   even if misconfigured as `kind: hazard`. An initial signaling failure now
   also rearms foreground Start Assistant listening instead of stranding the
   hands-free state. Flutter analysis, all 58 tests and the arm64 APK build pass.
+- [x] Make operational latency telemetry resistant to outliers and empty-state
+  lies. The AI service keeps only the latest 128 integer durations and reports
+  nearest-rank p95 without frame/user content; Go validates the new counters;
+  the dashboard labels owner-scoped observations `fresh`, `stale`,
+  `clock-skew` or `waiting`. Unknown session timestamps are now omitted from
+  JSON instead of appearing as year 1. Python 47 tests, Go tests/vet/build,
+  dashboard 5 tests and the production build pass. Ruff is not installed in
+  the currently retained slim AI image or host environment; Python execution
+  and the complete unit suite remain green.
 
 ## Active implementation work
 

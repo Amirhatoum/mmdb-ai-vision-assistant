@@ -4,7 +4,11 @@ import unittest
 
 import numpy as np
 
-from perception_engine import serialize_ground_segmentation, serialize_result
+from perception_engine import (
+    PerceptionEngine,
+    serialize_ground_segmentation,
+    serialize_result,
+)
 from relative_depth import relative_proximity_for_boxes
 
 
@@ -37,6 +41,23 @@ class _Result:
 
 
 class PerceptionContractTests(unittest.TestCase):
+    def test_metrics_report_bounded_recent_p95_without_frame_data(self):
+        engine = PerceptionEngine()
+        for elapsed_ms in range(1, 101):
+            engine._record(elapsed_ms, failed=elapsed_ms == 100)
+
+        metrics = engine.metrics()
+        self.assertEqual(metrics["requests"], 100)
+        self.assertEqual(metrics["failures"], 1)
+        self.assertEqual(metrics["recentSampleCount"], 100)
+        self.assertEqual(metrics["p95ProcessingMs"], 95)
+        self.assertNotIn("objects", metrics)
+        self.assertNotIn("image", metrics)
+
+        for elapsed_ms in range(101, 141):
+            engine._record(elapsed_ms, failed=False)
+        self.assertEqual(engine.metrics()["recentSampleCount"], 128)
+
     def test_detection_has_direction_and_no_fake_meter_distance(self):
         result = serialize_result(_Result(), 200, 200, kind="object", source="yolo26n")[0]
         self.assertEqual(result["spatialPosition"], "center")

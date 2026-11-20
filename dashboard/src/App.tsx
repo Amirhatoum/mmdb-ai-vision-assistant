@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, DashboardApi } from './api'
+import { observationFreshness } from './telemetry'
 import type {
   ConversationTurn,
   LiveSession,
@@ -29,7 +30,7 @@ function errorMessage(error: unknown) {
 }
 
 function StatusPill({ value }: { value: string }) {
-  const good = ['ok', 'ready', 'postgres', 'postgres-vector', 'local-text'].includes(value)
+  const good = ['ok', 'ready', 'fresh', 'postgres', 'postgres-vector', 'local-text'].includes(value)
   return <span className={`status-pill ${good ? 'good' : 'warn'}`}>{value}</span>
 }
 
@@ -126,7 +127,7 @@ function Overview({ api }: { api: DashboardApi }) {
         <article className="metric-card"><span>Active sessions</span><strong>{system?.activeSessions ?? '—'}</strong><small>Authenticated WebRTC peers</small></article>
         <article className="metric-card"><span>Current detections</span><strong>{detections.length}</strong><small>From the user’s active sessions</small></article>
         <article className="metric-card warning"><span>Priority observations</span><strong>{warnings.length}</strong><small>High-priority or hazard-labeled</small></article>
-        <article className="metric-card"><span>AI frame latency</span><strong>{hasPerceptionSamples ? `${perception.lastProcessingMs} ms` : '—'}</strong><small>{hasPerceptionSamples ? `${perception.averageProcessingMs.toFixed(1)} ms average · ${perception.maximumProcessingMs} ms maximum` : 'No in-process telemetry samples'}</small></article>
+        <article className="metric-card"><span>AI frame latency</span><strong>{hasPerceptionSamples ? `${perception.lastProcessingMs} ms` : '—'}</strong><small>{hasPerceptionSamples ? `${perception.averageProcessingMs.toFixed(1)} ms average · ${perception.recentSampleCount ? `${perception.p95ProcessingMs} ms recent p95 · ` : ''}${perception.maximumProcessingMs} ms maximum` : 'No in-process telemetry samples'}</small></article>
         <article className={`metric-card ${perceptionReady && perception.failures > 0 ? 'warning' : ''}`}><span>AI inference failures</span><strong>{perceptionReady ? `${perception.failures} / ${perception.requests}` : '—'}</strong><small>{perceptionReady ? `${(perception.failureRate * 100).toFixed(1)}% since the AI service started` : 'Telemetry unavailable'}</small></article>
       </div>
       <div className="split-grid">
@@ -214,6 +215,7 @@ function LiveVision({ api }: { api: DashboardApi }) {
   }, [api, selected])
 
   const session = sessions.find((item) => item.sessionId === selected)
+  const freshness = observationFreshness(session?.detectionAt)
   return (
     <section aria-labelledby="live-title">
       <div className="page-heading"><div><p className="eyebrow">Consent protected</p><h2 id="live-title">Live vision</h2></div></div>
@@ -239,7 +241,7 @@ function LiveVision({ api }: { api: DashboardApi }) {
           <div className="panel-title"><h3>Detection monitor</h3><span>{session?.objects?.length ?? 0}</span></div>
           {session?.detectionAt && (
             <p className="telemetry-line">
-              Latest frame {formatTime(session.detectionAt)} · {session.pipelineLatencyMs} ms capture-to-result · {session.aiProcessingMs} ms AI
+              <StatusPill value={freshness} /> Latest frame {formatTime(session.detectionAt)} · {session.pipelineLatencyMs} ms capture-to-result · {session.aiProcessingMs} ms AI
             </p>
           )}
           {session?.groundSegmentation?.status === 'observed' && (

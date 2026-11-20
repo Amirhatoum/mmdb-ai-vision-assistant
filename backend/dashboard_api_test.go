@@ -89,7 +89,8 @@ func TestDashboardSnapshotReportsPerSessionPipelineFreshness(t *testing.T) {
 	session.stateMu.Unlock()
 
 	snapshot := session.dashboardSnapshot()
-	if !snapshot.DetectionAt.Equal(capturedAt) ||
+	if snapshot.DetectionAt == nil || !snapshot.DetectionAt.Equal(capturedAt) ||
+		snapshot.DetectionProcessedAt == nil ||
 		!snapshot.DetectionProcessedAt.Equal(processedAt) ||
 		snapshot.AIProcessingMS != 190 || snapshot.PipelineLatencyMS != 275 {
 		t.Fatalf("unexpected session telemetry: %+v", snapshot)
@@ -100,6 +101,25 @@ func TestDashboardSnapshotReportsPerSessionPipelineFreshness(t *testing.T) {
 	session.stateMu.Unlock()
 	if latency := session.dashboardSnapshot().PipelineLatencyMS; latency != 0 {
 		t.Fatalf("negative clock delta must be clamped, got %d", latency)
+	}
+}
+
+func TestDashboardSnapshotOmitsUnknownTimestamps(t *testing.T) {
+	session := newVisionSession(memoryOwnerOne)
+	t.Cleanup(session.close)
+
+	payload, err := json.Marshal(session.dashboardSnapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"frameCapturedAt", "detectionAt", "detectionProcessedAt"} {
+		if _, exists := decoded[field]; exists {
+			t.Fatalf("unknown timestamp %q leaked into dashboard JSON: %s", field, payload)
+		}
 	}
 }
 
@@ -163,6 +183,7 @@ func TestDashboardPerceptionMetricsAreAuthenticatedAndBounded(t *testing.T) {
 		writeDashboardJSON(w, http.StatusOK, map[string]any{
 			"requests": 10, "failures": 2, "averageProcessingMs": 41.5,
 			"lastProcessingMs": 38, "maximumProcessingMs": 97,
+			"recentSampleCount": 10, "p95ProcessingMs": 88,
 		})
 	}))
 	t.Cleanup(server.Close)
@@ -172,7 +193,8 @@ func TestDashboardPerceptionMetricsAreAuthenticatedAndBounded(t *testing.T) {
 	metrics := requestAIPerceptionMetrics(context.Background())
 	if metrics.Status != "ready" || metrics.Requests != 10 || metrics.Failures != 2 ||
 		metrics.FailureRate != 0.2 || metrics.AverageProcessingMS != 41.5 ||
-		metrics.LastProcessingMS != 38 || metrics.MaximumProcessingMS != 97 {
+		metrics.LastProcessingMS != 38 || metrics.MaximumProcessingMS != 97 ||
+		metrics.RecentSampleCount != 10 || metrics.P95ProcessingMS != 88 {
 		t.Fatalf("unexpected perception metrics: %+v", metrics)
 	}
 }

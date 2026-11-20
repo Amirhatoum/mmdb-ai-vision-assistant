@@ -31,6 +31,8 @@ type dashboardPerceptionMetrics struct {
 	AverageProcessingMS float64 `json:"averageProcessingMs"`
 	LastProcessingMS    int64   `json:"lastProcessingMs"`
 	MaximumProcessingMS int64   `json:"maximumProcessingMs"`
+	RecentSampleCount   int64   `json:"recentSampleCount"`
+	P95ProcessingMS     int64   `json:"p95ProcessingMs"`
 }
 
 func registerDashboardRoutes(mux *http.ServeMux) {
@@ -185,6 +187,8 @@ func requestAIPerceptionMetrics(ctx context.Context) dashboardPerceptionMetrics 
 		AverageProcessingMS float64 `json:"averageProcessingMs"`
 		LastProcessingMS    int64   `json:"lastProcessingMs"`
 		MaximumProcessingMS int64   `json:"maximumProcessingMs"`
+		RecentSampleCount   int64   `json:"recentSampleCount"`
+		P95ProcessingMS     int64   `json:"p95ProcessingMs"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(response.Body, 16*1024))
 	if decoder.Decode(&payload) != nil ||
@@ -193,10 +197,16 @@ func requestAIPerceptionMetrics(ctx context.Context) dashboardPerceptionMetrics 
 		payload.AverageProcessingMS < 0 || payload.AverageProcessingMS > 3_600_000 ||
 		payload.LastProcessingMS < 0 || payload.LastProcessingMS > 3_600_000 ||
 		payload.MaximumProcessingMS < 0 || payload.MaximumProcessingMS > 3_600_000 ||
+		payload.RecentSampleCount < 0 || payload.RecentSampleCount > 128 ||
+		payload.RecentSampleCount > payload.Requests ||
+		payload.P95ProcessingMS < 0 || payload.P95ProcessingMS > 3_600_000 ||
+		(payload.RecentSampleCount == 0 && payload.P95ProcessingMS != 0) ||
 		(payload.Requests == 0 && (payload.AverageProcessingMS != 0 ||
-			payload.LastProcessingMS != 0 || payload.MaximumProcessingMS != 0)) ||
+			payload.LastProcessingMS != 0 || payload.MaximumProcessingMS != 0 ||
+			payload.RecentSampleCount != 0 || payload.P95ProcessingMS != 0)) ||
 		payload.AverageProcessingMS > float64(payload.MaximumProcessingMS) ||
-		payload.LastProcessingMS > payload.MaximumProcessingMS {
+		payload.LastProcessingMS > payload.MaximumProcessingMS ||
+		payload.P95ProcessingMS > payload.MaximumProcessingMS {
 		return result
 	}
 	failureRate := float64(0)
@@ -211,6 +221,8 @@ func requestAIPerceptionMetrics(ctx context.Context) dashboardPerceptionMetrics 
 		AverageProcessingMS: payload.AverageProcessingMS,
 		LastProcessingMS:    payload.LastProcessingMS,
 		MaximumProcessingMS: payload.MaximumProcessingMS,
+		RecentSampleCount:   payload.RecentSampleCount,
+		P95ProcessingMS:     payload.P95ProcessingMS,
 	}
 }
 

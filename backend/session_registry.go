@@ -64,9 +64,9 @@ func (s *VisionSession) setLiveViewConsent(enabled bool) {
 type dashboardLiveSession struct {
 	SessionID            string              `json:"sessionId"`
 	StartedAt            time.Time           `json:"startedAt"`
-	FrameCapturedAt      time.Time           `json:"frameCapturedAt,omitempty"`
-	DetectionAt          time.Time           `json:"detectionAt,omitempty"`
-	DetectionProcessedAt time.Time           `json:"detectionProcessedAt,omitempty"`
+	FrameCapturedAt      *time.Time          `json:"frameCapturedAt,omitempty"`
+	DetectionAt          *time.Time          `json:"detectionAt,omitempty"`
+	DetectionProcessedAt *time.Time          `json:"detectionProcessedAt,omitempty"`
 	AIProcessingMS       int                 `json:"aiProcessingMs"`
 	PipelineLatencyMS    int64               `json:"pipelineLatencyMs"`
 	LiveViewConsent      bool                `json:"liveViewConsent"`
@@ -92,15 +92,23 @@ func (s *VisionSession) dashboardSnapshot() dashboardLiveSession {
 	return dashboardLiveSession{
 		SessionID:            s.sessionID,
 		StartedAt:            s.startedAt,
-		FrameCapturedAt:      s.latestFrameAt,
-		DetectionAt:          s.latestDetectionAt,
-		DetectionProcessedAt: s.latestDetectionProcessedAt,
+		FrameCapturedAt:      optionalTimestamp(s.latestFrameAt),
+		DetectionAt:          optionalTimestamp(s.latestDetectionAt),
+		DetectionProcessedAt: optionalTimestamp(s.latestDetectionProcessedAt),
 		AIProcessingMS:       s.latestDetections.ProcessingMS,
 		PipelineLatencyMS:    pipelineLatency,
 		LiveViewConsent:      s.liveViewConsent,
 		Objects:              objects,
 		GroundSegmentation:   ground,
 	}
+}
+
+func optionalTimestamp(value time.Time) *time.Time {
+	if value.IsZero() {
+		return nil
+	}
+	copyValue := value
+	return &copyValue
 }
 
 func (s *VisionSession) consentedFrame() (RawFrame, time.Time, bool) {

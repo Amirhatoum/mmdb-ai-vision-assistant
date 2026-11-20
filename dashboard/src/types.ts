@@ -33,6 +33,8 @@ export type SystemStatus = {
     averageProcessingMs: number
     lastProcessingMs: number
     maximumProcessingMs: number
+    recentSampleCount: number
+    p95ProcessingMs: number
   }
   activeSessions: number
   checkedAt: string

@@ -62,6 +62,8 @@ it('shows privacy-safe perception latency and failure telemetry', async () => {
           averageProcessingMs: 35.4,
           lastProcessingMs: 42,
           maximumProcessingMs: 80,
+          recentSampleCount: 10,
+          p95ProcessingMs: 72,
         },
         activeSessions: 0,
         checkedAt: '2026-11-20T00:00:00Z',
@@ -93,6 +95,7 @@ it('shows privacy-safe perception latency and failure telemetry', async () => {
 
   expect(await screen.findByText('42 ms')).toBeInTheDocument()
   expect(screen.getByText('1 / 10')).toBeInTheDocument()
+  expect(screen.getByText(/72 ms recent p95/)).toBeInTheDocument()
   expect(screen.getByText('10.0% since the AI service started')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Live vision' }))
   expect(await screen.findByText(/275 ms capture-to-result · 190 ms AI/)).toBeInTheDocument()

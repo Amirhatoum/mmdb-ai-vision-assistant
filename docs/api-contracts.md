@@ -90,6 +90,20 @@ Python process. Failure falls back to local evidence or text memory search in
 the Go layer; it never silently labels fallback output as provider-backed or
 semantic.
 
+## Authenticated dashboard telemetry
+
+`GET /api/v1/system` includes validated AI perception counters: total requests
+and failures, all-time average/last/maximum processing milliseconds, plus a
+nearest-rank p95 over at most the latest 128 durations. The backend fetches the
+private AI metrics route with its service token. These counters contain no
+frames, detections, questions, locations or user identifiers.
+
+`GET /api/v1/live/sessions` is owner-scoped and adds `aiProcessingMs` and
+`pipelineLatencyMs` for the latest detection. `frameCapturedAt`, `detectionAt`
+and `detectionProcessedAt` are omitted until real timestamps exist; zero/year-1
+placeholders are forbidden. The dashboard derives fresh/stale/clock-skew state
+locally and never turns freshness into a route-safety conclusion.
+
 ## Retention and isolation
 
 Local development memory uses a stable per-development-user UUID and a private

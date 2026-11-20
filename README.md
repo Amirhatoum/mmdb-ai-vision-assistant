@@ -338,9 +338,9 @@ Implemented and automated/integration tested:
 - authenticated React dashboard with real backend data and mobile-controlled
   transient live view, plus aggregate dependency health that cannot remain
   green when AI, memory, conversation or a configured database is unavailable;
-  privacy-safe AI request/failure/latency counters and per-session
-  capture-to-result timing expose pipeline health without storing frame or
-  user content;
+  privacy-safe AI request/failure/average/recent-p95 latency counters,
+  per-session capture-to-result timing and fresh/stale/clock-skew labels expose
+  pipeline health without storing frame or user content;
 - secure disabled-by-default ElevenLabs proxy/mobile playback with persistent
   usage limit and immediate Flutter TTS fallback;
 - local foreground sherpa-onnx Start Assistant activation plus authenticated,

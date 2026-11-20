@@ -1231,6 +1231,7 @@ class _CameraScreenState extends State<CameraScreen>
         _latestResult = null;
         _latestScene = null;
       });
+      _scheduleHandsFreeListening(const Duration(seconds: 2));
     }
   }
 

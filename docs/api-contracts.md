@@ -58,6 +58,10 @@ Each detection object includes `name`, `confidence`, `source`, `kind`,
 Proximity is only `near`, `mid`, `far` or `unknown`; it is relative within a
 frame and must never be announced as meters. `visualPriority` is a box-geometry
 attention heuristic, not a calibrated distance or safety conclusion.
+Receiving `kind: hazard` does not by itself authorize proactive speech. The
+mobile warning policy separately allowlists only locally validated specialist
+classes; currently that set contains `pothole`. Unsupported labels remain
+visible as diagnostic observations but are not spoken as hazards.
 
 `groundSegmentation` contains bounded model-labeled surface coverage only; it
 never states that a path is safe. Each region carries `confidenceAvailable`.

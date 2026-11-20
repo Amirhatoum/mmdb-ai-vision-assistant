@@ -228,6 +228,10 @@ class SceneAlertCoordinator {
       'chair',
       'bench',
     };
+    // Keep proactive safety speech aligned with locally qualified specialist
+    // weights. A model/configuration change must not silently turn an
+    // unvalidated class label into a spoken hazard claim.
+    const supportedHazardClasses = {'pothole'};
     final candidates = result.objects
         .where((item) {
           final name = item.name.toLowerCase();
@@ -237,7 +241,8 @@ class SceneAlertCoordinator {
               item.visualPriority == 'high' || item.relativeProximity == 'near';
           if (!visuallyRelevant) return false;
           if (item.kind == 'hazard') {
-            return item.confidence >= config.hazardConfidence;
+            return supportedHazardClasses.contains(name) &&
+                item.confidence >= config.hazardConfidence;
           }
           return item.kind == 'object' &&
               obstacleClasses.contains(name) &&
@@ -284,7 +289,9 @@ class SceneAlertCoordinator {
         _ => 'في الأمام',
       };
       return hazard
-          ? 'يوجد خطر محتمل $where. تابع بحذر.'
+          ? name == 'pothole'
+                ? 'قد تكون هناك حفرة في الطريق $where. تابع بحذر.'
+                : 'يوجد خطر محتمل $where. تابع بحذر.'
           : 'يوجد عائق محتمل $where. تابع بحذر.';
     }
     final where = switch (direction) {

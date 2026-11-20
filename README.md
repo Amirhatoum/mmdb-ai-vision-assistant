@@ -327,7 +327,8 @@ Implemented and automated/integration tested:
   continuous question turns, self-speech suppression and explicit resource
   release;
 - silent-by-default observation with confirmed priority warnings, conservative
-  high-confidence pedestrian-relevant traffic-sign announcements and cooldowns;
+  high-confidence pedestrian-relevant traffic-sign announcements, a
+  validated pothole-only specialist speech allowlist and cooldowns;
 - authenticated WebRTC, VP8/FFmpeg decode, bounded local perception and
   question/OCR/memory commands over one user-owned session, with bounded
   1/2/4/8-second mobile reconnection and stale-attempt cancellation;

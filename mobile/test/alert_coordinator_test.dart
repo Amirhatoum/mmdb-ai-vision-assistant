@@ -141,16 +141,61 @@ void main() {
 
       await coordinator.beginExplicitResponse();
       coordinator.processDetections(
-        obstacleResult(now, name: 'stairs', kind: 'hazard'),
+        obstacleResult(now, name: 'pothole', kind: 'hazard'),
       );
       now = now.add(const Duration(seconds: 1));
       coordinator.processDetections(
-        obstacleResult(now, name: 'stairs', kind: 'hazard'),
+        obstacleResult(now, name: 'pothole', kind: 'hazard'),
       );
       await coordinator.idle;
 
       expect(cancellations, 1);
-      expect(spoken.single, contains('Possible stairs ahead'));
+      expect(spoken.single, contains('Possible pothole ahead'));
+    },
+  );
+
+  test('unsupported specialist hazard labels remain silent', () async {
+    var now = origin;
+    final spoken = <String>[];
+    final coordinator = SceneAlertCoordinator(
+      speaker: (text, _) async => spoken.add(text),
+      cancelSpeech: () async {},
+      now: () => now,
+    )..startSession();
+
+    coordinator.processDetections(
+      obstacleResult(now, name: 'stairs', kind: 'hazard'),
+    );
+    now = now.add(const Duration(seconds: 1));
+    coordinator.processDetections(
+      obstacleResult(now, name: 'stairs', kind: 'hazard'),
+    );
+    await coordinator.idle;
+
+    expect(spoken, isEmpty);
+  });
+
+  test(
+    'Arabic pothole warning names the validated hazard uncertainly',
+    () async {
+      var now = origin;
+      final spoken = <String>[];
+      final coordinator = SceneAlertCoordinator(
+        speaker: (text, _) async => spoken.add(text),
+        cancelSpeech: () async {},
+        now: () => now,
+      )..startSession(language: 'ar');
+
+      coordinator.processDetections(
+        obstacleResult(now, name: 'pothole', kind: 'hazard'),
+      );
+      now = now.add(const Duration(seconds: 1));
+      coordinator.processDetections(
+        obstacleResult(now, name: 'pothole', kind: 'hazard'),
+      );
+      await coordinator.idle;
+
+      expect(spoken.single, contains('قد تكون هناك حفرة في الطريق'));
     },
   );
 

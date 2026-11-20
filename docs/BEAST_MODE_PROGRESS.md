@@ -104,9 +104,9 @@ than represented by mocks or configuration alone.
   why the phone-recognizer fallback remains.
 - [x] Restrict sherpa's Android native dependency graph to the supported
   official arm64 plugin, install Android SDK Platform 34 and build a real debug
-  APK from the final client source. The current 179,081,172-byte artifact has
+  APK from the final client source. The current 179,081,542-byte artifact has
   SHA-256
-  `7E4DE862C4AD5968C03138A83E4D6028DC4A7944118AF7613D099D2223EE04C4`,
+  `BB441488C1FF11471B6CF69970231F5534234158DEDF37B87420FB498F8DB996`,
   application ID `com.mmdbvision.mobile`, minimum SDK 24 and target SDK 36.
   APK inspection confirms the KWS model assets and sherpa/ONNX Runtime JNI
   libraries are present; physical microphone acceptance remains paused.
@@ -178,6 +178,12 @@ than represented by mocks or configuration alone.
   identifiers are added to the metrics path. Focused Go tests, the full Go
   test/vet/build gate, all four dashboard tests and the production Vite build
   pass.
+- [x] Fail closed on spoken specialist hazard classes. The validated pothole
+  checkpoint can produce confirmed, explicitly uncertain English/Arabic
+  warnings, while unsupported upstream labels such as stairs remain silent
+  even if misconfigured as `kind: hazard`. An initial signaling failure now
+  also rearms foreground Start Assistant listening instead of stranding the
+  hands-free state. Flutter analysis, all 58 tests and the arm64 APK build pass.
 
 ## Active implementation work
 

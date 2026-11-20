@@ -19,7 +19,7 @@
 6. `VisionSession.publishDetections` and `publishSceneObservation` send timestamps and observations over the existing `detections` WebRTC data channel.
 7. `WebRTCService` validates JSON, enum values, lengths, normalized box geometry and timestamps.
 8. `SceneAlertCoordinator` requires recent observations and two distinct timestamps. It deduplicates through feature cooldowns, allows a confirmed door state change, and invokes `SpeechService.speak` in English or Arabic.
-9. Stop, disconnect or app disposal advances both session and speech generations, clears pending alerts and stops active routine TTS. Go cancels the scene HTTP request through the WebRTC session context.
+9. Stop or app disposal advances both session and speech generations, clears pending alerts and stops active routine TTS. A transient disconnect suppresses stale actions and attempts bounded 1/2/4/8-second reconnection; exhaustion releases the camera. Go cancels the scene HTTP request through the WebRTC session context.
 
 No direction is produced without a valid box. No physical distance is inferred from box size. No raw image, location, key or provider response body is logged.
 
@@ -32,10 +32,12 @@ No direction is produced without a valid box. No physical distance is inferred f
 | `GEMINI_MODEL` | `gemini-2.5-flash-lite` | Backend-only provider model name. |
 | `GEMINI_API_KEY` | empty | Backend-only key. Required only when external analysis is enabled. |
 | Alert maximum age | 8 seconds | Older observations cannot speak. |
-| Future clock tolerance | 2 seconds | Rejects implausibly future timestamps. |
-| Confirmation count/window | 2 observations / 12 seconds | Distinct frames required for dog, door and barrier. |
+| Future clock tolerance | 10 seconds | Tolerates ordinary phone/server skew while rejecting implausible timestamps. |
+| Confirmation count/window | 2 observations / 12 seconds | Distinct frames required for dogs, doors, barriers, priority obstacles, validated hazards and supported traffic signs. |
 | Dog YOLO threshold | 0.55 | Model score gate; not interpreted as a physical-distance estimate. |
 | Dog / door / barrier cooldown | 30 / 20 / 30 seconds | Repeated-state anti-chatter limits. Confirmed door state changes bypass the old-state cooldown. |
+| Specialist hazard threshold / cooldown | 0.45 / 12 seconds | Only the validated `pothole` class may speak; every other hazard label is silent. |
+| Traffic-sign threshold / cooldown | 0.85 / 45 seconds | Only the six explicitly supported pedestrian-relevant sign labels may speak. |
 
 The thresholds are test-covered defaults, not field-calibrated safety thresholds. VLM output has no numeric confidence because language-model confidence is not treated as a calibrated probability.
 
@@ -43,7 +45,7 @@ Gemini is optional and can have free-tier or paid-tier quotas; review the provid
 
 ## Automated validation
 
-- Flutter tests cover box/timestamp parsing, anti-spam cooldown, stale rejection, open-to-closed transition, unclear abstention, Stop/disconnect rejection, Arabic selection, explicit Read/Ask coordination and screen-contained dog suppression.
+- Flutter tests cover box/timestamp parsing, anti-spam cooldown, stale rejection, open-to-closed transition, unclear abstention, Stop/disconnect rejection, English/Arabic validated pothole wording, unsupported-hazard silence, supported-sign thresholds, explicit Read/Ask coordination and screen-contained dog suppression.
 - Go tests reject unsupported `safe` path and `locked` door states.
 - Python tests validate enum abstention, bounded structured parsing, backend header key handling and missing-key degradation without network access.
 - Existing OCR tests still require the project's OpenCV/EasyOCR dependencies.

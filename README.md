@@ -191,6 +191,12 @@ recovery guidance instead of backend, provider, file-path or plugin details.
 Oversized OCR error frames are rejected at the mobile data-channel boundary.
 Read Text success, server rejection, local request failure and timeout all
 release the explicit-response state and resume enabled hands-free listening.
+Question completion is generation-scoped: a late callback from an older turn
+cannot release a newer turn or resume a stale listener. Completed, retryable,
+canceled and interrupted turns return to idle and rearm only when appropriate;
+permission/language failures, mute, disabled hands-free mode and backgrounded
+apps remain stopped. Moving the app to the background stops an active assistant
+and releases camera, microphone, speech and WebRTC resources.
 Stop Assistant uses best-effort cleanup across recognition, speech, data
 channel, peer connection, camera tracks and media streams. An early cleanup
 error cannot skip later camera-release attempts; if any step still reports a

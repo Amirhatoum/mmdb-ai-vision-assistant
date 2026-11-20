@@ -91,6 +91,18 @@ void main() {
     expect(guidance.displayMessage, isNot(contains('/private')));
   });
 
+  test('speech-control failure fails closed without engine detail', () {
+    final guidance = OperationFailureGuidance.from(
+      UserOperation.speechControl,
+      'vendor mute call failed at /private/audio',
+      language: 'en',
+    );
+
+    expect(guidance.kind, OperationFailureKind.speechControl);
+    expect(guidance.displayMessage, contains('remains muted'));
+    expect(guidance.displayMessage, isNot(contains('vendor')));
+  });
+
   test('Arabic guidance remains localized', () {
     final guidance = OperationFailureGuidance.from(
       UserOperation.textRecognition,

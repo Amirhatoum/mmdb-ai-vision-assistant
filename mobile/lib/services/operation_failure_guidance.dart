@@ -8,6 +8,7 @@ enum OperationFailureKind {
   dashboardLive,
   textRecognition,
   connection,
+  speechControl,
   speechPlayback,
 }
 
@@ -20,6 +21,7 @@ enum UserOperation {
   memoryClear,
   dashboardLive,
   textRecognition,
+  speechControl,
   speechPlayback,
 }
 
@@ -148,6 +150,14 @@ class OperationFailureGuidance {
           displayMessage: arabic
               ? 'تشغيل الصوت غير متاح. اقرأ النتيجة على الشاشة أو حاول مرة أخرى.'
               : 'Speech playback is unavailable. Read the result on screen or try again.',
+        );
+
+      case UserOperation.speechControl:
+        return OperationFailureGuidance(
+          kind: OperationFailureKind.speechControl,
+          displayMessage: arabic
+              ? 'تعذر تغيير إعدادات الصوت. أُبقي الصوت مكتوماً؛ أغلق التطبيق وافتحه ثم حاول مرة أخرى.'
+              : 'Speech controls could not be changed. Speech remains muted; close and reopen the app, then try again.',
         );
     }
   }

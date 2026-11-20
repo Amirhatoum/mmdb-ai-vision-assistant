@@ -104,9 +104,9 @@ than represented by mocks or configuration alone.
   why the phone-recognizer fallback remains.
 - [x] Restrict sherpa's Android native dependency graph to the supported
   official arm64 plugin, install Android SDK Platform 34 and build a real debug
-  APK from the final client source. The current 179,101,534-byte artifact has
+  APK from the final client source. The current 179,108,222-byte artifact has
   SHA-256
-  `171BA111EEA42F9E84B81ECA976ABAF0772EA115C2792B0777D72A9C2DD91BFA`,
+  `2E43308FD5577E961C82E42397B3283E6126D79E2C06C9AC0CB0557334391B48`,
   application ID `com.mmdbvision.mobile`, minimum SDK 24 and target SDK 36.
   APK inspection confirms the KWS model assets and sherpa/ONNX Runtime JNI
   libraries are present; physical microphone acceptance remains paused.
@@ -291,8 +291,20 @@ than represented by mocks or configuration alone.
   Camera-renderer initialization also uses bounded English/Arabic recovery
   guidance, while TTS inventory, engine, voice-guidance and status logs no
   longer echo raw plugin errors. Flutter analysis, all 89 tests and the arm64
-  APK build pass. The current 179,101,534-byte artifact has SHA-256
+  APK build pass. That 179,101,534-byte artifact has SHA-256
   `171BA111EEA42F9E84B81ECA976ABAF0772EA115C2792B0777D72A9C2DD91BFA`.
+- [x] Complete the voice-turn lifecycle audit with generation-scoped explicit
+  response leases. A stale completion cannot release alert suppression owned
+  by a newer question or session. Completed answers and retryable failures
+  return to idle listening; terminal permission/language failures do not loop;
+  cancellation, Stop Speaking and interrupted setup recover even when platform
+  stop calls fail; disabling hands-free or muting remains stopped. App
+  backgrounding invalidates the active turn, stops foreground listeners and
+  stops an active assistant so camera/WebRTC cleanup runs. Speech-control
+  failure fails closed to muted with bounded English/Arabic guidance. Flutter
+  analysis, all 98 tests and the arm64 APK build pass. The current
+  179,108,222-byte artifact has SHA-256
+  `2E43308FD5577E961C82E42397B3283E6126D79E2C06C9AC0CB0557334391B48`.
 
 ## Active implementation work
 

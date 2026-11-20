@@ -16,6 +16,7 @@ import '../services/speech_service.dart';
 import '../services/startup_failure_guidance.dart';
 import '../services/voice_input_failure_guidance.dart';
 import '../services/voice_command_processor.dart';
+import '../services/voice_turn_recovery.dart';
 import '../services/webrtc_service.dart';
 
 class CameraScreen extends StatefulWidget {
@@ -70,6 +71,7 @@ class _CameraScreenState extends State<CameraScreen>
   bool _offlineWakeUnavailable = false;
   bool _naturalVoiceEnabled = false;
   bool _resourceCleanupFailed = false;
+  bool _appInForeground = true;
 
   String _status = 'Ready to start';
   String? _errorMessage;
@@ -99,6 +101,10 @@ class _CameraScreenState extends State<CameraScreen>
   int _sessionId = 0;
   int _voiceTurnId = 0;
   int _connectionRecoveryAttempts = 0;
+  int? _voiceExplicitResponseLease;
+  int? _voiceExplicitResponseSession;
+  int? _voiceExplicitResponseTurn;
+  int? _ocrExplicitResponseLease;
 
   bool get _voiceListening =>
       _voiceState == VoiceInteractionState.listening ||
@@ -108,6 +114,66 @@ class _CameraScreenState extends State<CameraScreen>
       _voiceState == VoiceInteractionState.understanding;
 
   bool get _voiceSpeaking => _voiceState == VoiceInteractionState.speaking;
+
+  bool _isCurrentVoiceTurn(int session, int turn) {
+    return mounted && session == _sessionId && turn == _voiceTurnId;
+  }
+
+  Future<bool> _beginVoiceExplicitResponse(int session, int turn) async {
+    final lease = await alertCoordinator.beginExplicitResponse();
+    if (!_isCurrentVoiceTurn(session, turn)) {
+      alertCoordinator.endExplicitResponse(lease);
+      return false;
+    }
+    _voiceExplicitResponseLease = lease;
+    _voiceExplicitResponseSession = session;
+    _voiceExplicitResponseTurn = turn;
+    return true;
+  }
+
+  void _releaseVoiceExplicitResponse(int session, int turn) {
+    if (_voiceExplicitResponseSession != session ||
+        _voiceExplicitResponseTurn != turn) {
+      return;
+    }
+    final lease = _voiceExplicitResponseLease;
+    _voiceExplicitResponseLease = null;
+    _voiceExplicitResponseSession = null;
+    _voiceExplicitResponseTurn = null;
+    if (lease != null) alertCoordinator.endExplicitResponse(lease);
+  }
+
+  int? _takeOCRExplicitResponseLease() {
+    final lease = _ocrExplicitResponseLease;
+    _ocrExplicitResponseLease = null;
+    return lease;
+  }
+
+  void _releaseOCRExplicitResponse() {
+    final lease = _takeOCRExplicitResponseLease();
+    if (lease != null) alertCoordinator.endExplicitResponse(lease);
+  }
+
+  void _finishVoiceTurn(
+    int session,
+    int turn,
+    VoiceTurnOutcome outcome, {
+    bool releaseExplicitResponse = true,
+    Duration rearmDelay = const Duration(milliseconds: 400),
+  }) {
+    if (!_isCurrentVoiceTurn(session, turn)) return;
+    final directive = VoiceTurnRecoveryPolicy.forOutcome(outcome);
+    setState(() {
+      _voiceState = directive.state;
+      _voiceStatus = directive.status;
+    });
+    if (releaseExplicitResponse) {
+      _releaseVoiceExplicitResponse(session, turn);
+    }
+    if (directive.rearmHandsFree) {
+      _scheduleHandsFreeListening(rearmDelay);
+    }
+  }
 
   @override
   void initState() {
@@ -159,6 +225,7 @@ class _CameraScreenState extends State<CameraScreen>
   ]) {
     _handsFreeTimer?.cancel();
     if (!mounted ||
+        !_appInForeground ||
         !_handsFreeEnabled ||
         _speechMuted ||
         _resourceCleanupFailed ||
@@ -434,13 +501,16 @@ class _CameraScreenState extends State<CameraScreen>
     final session = _sessionId;
     final turn = ++_voiceTurnId;
     if (!automatic) {
-      await alertCoordinator.beginExplicitResponse();
+      if (!await _beginVoiceExplicitResponse(session, turn)) return;
     }
     if (!mounted ||
         session != _sessionId ||
         turn != _voiceTurnId ||
         !_assistantActive ||
         !_connectionReady) {
+      if (!automatic) {
+        _finishVoiceTurn(session, turn, VoiceTurnOutcome.interrupted);
+      }
       return;
     }
 
@@ -492,7 +562,7 @@ class _CameraScreenState extends State<CameraScreen>
         onQuestion: (question) {
           unawaited(() async {
             if (automatic) {
-              await alertCoordinator.beginExplicitResponse();
+              if (!await _beginVoiceExplicitResponse(session, turn)) return;
             }
             await _handleVoiceQuestion(question, session, turn);
           }());
@@ -513,14 +583,15 @@ class _CameraScreenState extends State<CameraScreen>
       message,
       language: _speechLanguage,
     );
-    setState(() {
-      _voiceState = VoiceInteractionState.idle;
-      _voiceStatus = 'Ready for a spoken or typed question';
-      _voiceError = guidance.displayMessage;
-    });
-    if (guidance.retryable) {
-      _scheduleHandsFreeListening(const Duration(seconds: 2));
-    }
+    setState(() => _voiceError = guidance.displayMessage);
+    _finishVoiceTurn(
+      session,
+      turn,
+      guidance.retryable
+          ? VoiceTurnOutcome.retryableFailure
+          : VoiceTurnOutcome.terminalInputFailure,
+      rearmDelay: const Duration(seconds: 2),
+    );
   }
 
   void _handleVoiceError(Object message, int session, int turn) {
@@ -556,28 +627,36 @@ class _CameraScreenState extends State<CameraScreen>
     } catch (error) {
       debugPrint('Could not speak voice-input guidance.');
     } finally {
-      if (mounted && session == _sessionId && turn == _voiceTurnId) {
-        setState(() {
-          _voiceState = VoiceInteractionState.idle;
-          _voiceStatus = 'Ready for a spoken or typed question';
-        });
-        alertCoordinator.endExplicitResponse();
-        if (retryable) _scheduleHandsFreeListening();
-      }
+      _finishVoiceTurn(
+        session,
+        turn,
+        retryable
+            ? VoiceTurnOutcome.retryableFailure
+            : VoiceTurnOutcome.terminalInputFailure,
+      );
     }
   }
 
   Future<void> _cancelVoiceInput() async {
-    ++_voiceTurnId;
-    await speechService.stopListening();
-    if (!mounted) return;
-    setState(() {
-      _voiceState = VoiceInteractionState.idle;
-      _voiceStatus = 'Listening cancelled';
-      _liveTranscript = '';
-    });
-    alertCoordinator.endExplicitResponse();
-    _scheduleHandsFreeListening();
+    final session = _sessionId;
+    final canceledTurn = _voiceTurnId;
+    final turn = ++_voiceTurnId;
+    try {
+      await speechService.stopListening();
+    } catch (_) {
+      debugPrint('Voice input cancellation reported an error.');
+    } finally {
+      _releaseVoiceExplicitResponse(session, canceledTurn);
+      if (mounted) {
+        setState(() => _liveTranscript = '');
+        _finishVoiceTurn(
+          session,
+          turn,
+          VoiceTurnOutcome.canceled,
+          releaseExplicitResponse: false,
+        );
+      }
+    }
   }
 
   Future<void> _submitTypedQuestion() async {
@@ -595,8 +674,7 @@ class _CameraScreenState extends State<CameraScreen>
     _typedQuestionController.clear();
     await speechService.stopListening();
     await speechService.stopSpeaking();
-    await alertCoordinator.beginExplicitResponse();
-    if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+    if (!await _beginVoiceExplicitResponse(session, turn)) return;
     await _handleVoiceQuestion(question, session, turn);
   }
 
@@ -610,6 +688,7 @@ class _CameraScreenState extends State<CameraScreen>
         turn != _voiceTurnId ||
         !_assistantActive ||
         !_connectionReady) {
+      _finishVoiceTurn(session, turn, VoiceTurnOutcome.interrupted);
       return;
     }
 
@@ -630,12 +709,7 @@ class _CameraScreenState extends State<CameraScreen>
 
     switch (command.action) {
       case VoiceCommandAction.startAssistant:
-        setState(() {
-          _voiceState = VoiceInteractionState.idle;
-          _voiceStatus = 'Assistant is already active';
-        });
-        alertCoordinator.endExplicitResponse();
-        _scheduleHandsFreeListening();
+        _finishVoiceTurn(session, turn, VoiceTurnOutcome.completed);
         return;
 
       case VoiceCommandAction.askVision:
@@ -651,7 +725,7 @@ class _CameraScreenState extends State<CameraScreen>
           _voiceState = VoiceInteractionState.understanding;
           _voiceStatus = 'Reading visible text...';
         });
-        alertCoordinator.endExplicitResponse();
+        _releaseVoiceExplicitResponse(session, turn);
         await _readText();
         return;
 
@@ -671,14 +745,7 @@ class _CameraScreenState extends State<CameraScreen>
 
       case VoiceCommandAction.stopSpeaking:
         await speechService.stopSpeaking();
-        if (mounted && session == _sessionId && turn == _voiceTurnId) {
-          setState(() {
-            _voiceState = VoiceInteractionState.idle;
-            _voiceStatus = 'Speech stopped';
-          });
-          alertCoordinator.endExplicitResponse();
-          _scheduleHandsFreeListening();
-        }
+        _finishVoiceTurn(session, turn, VoiceTurnOutcome.speechStopped);
         return;
 
       case VoiceCommandAction.stopAssistant:
@@ -971,6 +1038,7 @@ class _CameraScreenState extends State<CameraScreen>
     String? error,
   }) async {
     if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+    var outcome = VoiceTurnOutcome.completed;
     setState(() {
       _voiceState = VoiceInteractionState.speaking;
       _voiceStatus = 'Speaking answer...';
@@ -985,6 +1053,7 @@ class _CameraScreenState extends State<CameraScreen>
         preferNatural: _naturalVoiceEnabled,
       );
     } catch (speechError) {
+      outcome = VoiceTurnOutcome.retryableFailure;
       if (mounted && session == _sessionId && turn == _voiceTurnId) {
         final guidance = OperationFailureGuidance.from(
           UserOperation.speechPlayback,
@@ -996,14 +1065,7 @@ class _CameraScreenState extends State<CameraScreen>
         });
       }
     } finally {
-      if (mounted && session == _sessionId && turn == _voiceTurnId) {
-        setState(() {
-          _voiceState = VoiceInteractionState.idle;
-          _voiceStatus = 'Ready for a spoken or typed question';
-        });
-        alertCoordinator.endExplicitResponse();
-        _scheduleHandsFreeListening();
-      }
+      _finishVoiceTurn(session, turn, outcome);
     }
   }
 
@@ -1013,36 +1075,86 @@ class _CameraScreenState extends State<CameraScreen>
 
     final session = _sessionId;
     final turn = ++_voiceTurnId;
-    await alertCoordinator.beginExplicitResponse();
-    if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+    if (!await _beginVoiceExplicitResponse(session, turn)) return;
     await _speakVoiceAnswer(answer, session, turn);
   }
 
   Future<void> _stopSpeech() async {
-    ++_voiceTurnId;
-    await speechService.stopSpeaking();
-    if (!mounted) return;
-    setState(() {
-      _voiceState = VoiceInteractionState.idle;
-      _voiceStatus = 'Speech stopped';
-    });
-    alertCoordinator.endExplicitResponse();
-    _scheduleHandsFreeListening();
+    final session = _sessionId;
+    final stoppedTurn = _voiceTurnId;
+    final turn = ++_voiceTurnId;
+    try {
+      await speechService.stopSpeaking();
+    } catch (_) {
+      debugPrint('Speech cancellation reported an error.');
+    } finally {
+      _releaseVoiceExplicitResponse(session, stoppedTurn);
+      _finishVoiceTurn(
+        session,
+        turn,
+        VoiceTurnOutcome.speechStopped,
+        releaseExplicitResponse: false,
+      );
+    }
   }
 
   Future<void> _setSpeechMuted(bool value) async {
     setState(() => _speechMuted = value);
-    if (value) ++_voiceTurnId;
-    await speechService.setMuted(value);
-    await alertCoordinator.setMuted(value || _alertsMuted);
-    if (mounted && value) {
+    int? mutedSession;
+    int? mutedTurn;
+    if (value) {
+      mutedSession = _sessionId;
+      mutedTurn = _voiceTurnId;
+      ++_voiceTurnId;
+    }
+    var controlsFailed = false;
+    try {
+      await runBestEffortCleanup([
+        () => speechService.setMuted(value),
+        () => alertCoordinator.setMuted(value || _alertsMuted),
+      ]);
+    } catch (_) {
+      controlsFailed = true;
+      try {
+        await runBestEffortCleanup([
+          () => speechService.setMuted(true),
+          () => speechService.stopSpeaking(),
+          () => alertCoordinator.setMuted(true),
+        ]);
+      } catch (_) {
+        // The UI still fails closed and requires an app restart.
+      }
+    } finally {
+      if (value) {
+        _releaseVoiceExplicitResponse(mutedSession!, mutedTurn!);
+        _releaseOCRExplicitResponse();
+        alertCoordinator.endExplicitResponse();
+      }
+    }
+
+    if (!mounted) return;
+    if (controlsFailed) {
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.speechControl,
+        StateError('speech control unavailable'),
+        language: _speechLanguage,
+      );
+      setState(() {
+        _speechMuted = true;
+        _voiceState = VoiceInteractionState.idle;
+        _voiceStatus = 'Speech controls unavailable';
+        _voiceError = guidance.displayMessage;
+      });
+      return;
+    }
+
+    if (value) {
       setState(() {
         _voiceState = VoiceInteractionState.idle;
         _voiceStatus = 'Speech muted; answers remain visible';
       });
-      alertCoordinator.endExplicitResponse();
       _scheduleHandsFreeListening();
-    } else if (mounted) {
+    } else {
       _scheduleHandsFreeListening();
     }
   }
@@ -1059,10 +1171,25 @@ class _CameraScreenState extends State<CameraScreen>
           : 'Hands-free foreground listening is off';
     });
     if (!value) {
-      ++_voiceTurnId;
-      await keywordActivationService.stop();
-      await speechService.stopListening();
-      if (mounted) setState(() => _voiceState = VoiceInteractionState.idle);
+      final session = _sessionId;
+      final disabledTurn = _voiceTurnId;
+      final turn = ++_voiceTurnId;
+      try {
+        await runBestEffortCleanup([
+          () => keywordActivationService.stop(),
+          () => speechService.stopListening(),
+        ]);
+      } catch (_) {
+        debugPrint('Hands-free input cancellation reported an error.');
+      } finally {
+        _releaseVoiceExplicitResponse(session, disabledTurn);
+        _finishVoiceTurn(
+          session,
+          turn,
+          VoiceTurnOutcome.handsFreeDisabled,
+          releaseExplicitResponse: false,
+        );
+      }
       return;
     }
     _scheduleHandsFreeListening();
@@ -1072,17 +1199,19 @@ class _CameraScreenState extends State<CameraScreen>
     if (!_assistantActive || !_connectionReady || _ocrPending) return;
 
     final session = _sessionId;
-    await alertCoordinator.beginExplicitResponse();
+    final explicitResponseLease = await alertCoordinator
+        .beginExplicitResponse();
     if (!mounted ||
         session != _sessionId ||
         !_assistantActive ||
         !_connectionReady) {
+      alertCoordinator.endExplicitResponse(explicitResponseLease);
       if (mounted && session == _sessionId) {
-        alertCoordinator.endExplicitResponse();
         _scheduleHandsFreeListening();
       }
       return;
     }
+    _ocrExplicitResponseLease = explicitResponseLease;
 
     setState(() {
       _ocrPending = true;
@@ -1114,7 +1243,7 @@ class _CameraScreenState extends State<CameraScreen>
             language: _speechLanguage,
           ).displayMessage;
         });
-        alertCoordinator.endExplicitResponse();
+        _releaseOCRExplicitResponse();
         _scheduleHandsFreeListening();
       });
     } catch (error) {
@@ -1129,7 +1258,7 @@ class _CameraScreenState extends State<CameraScreen>
         _ocrPending = false;
         _ocrError = guidance.displayMessage;
       });
-      alertCoordinator.endExplicitResponse();
+      _releaseOCRExplicitResponse();
       _scheduleHandsFreeListening();
     }
   }
@@ -1143,6 +1272,7 @@ class _CameraScreenState extends State<CameraScreen>
     }
 
     _ocrTimeout?.cancel();
+    final explicitResponseLease = _takeOCRExplicitResponseLease();
 
     setState(() {
       _ocrPending = false;
@@ -1160,10 +1290,17 @@ class _CameraScreenState extends State<CameraScreen>
           ? _speechLanguage
           : selectOCRSpeechLanguage(result.text, fallback: _speechLanguage);
       unawaited(
-        _speakExplicitText(spokenText, session, language: speechLanguage),
+        _speakExplicitText(
+          spokenText,
+          session,
+          language: speechLanguage,
+          explicitResponseLease: explicitResponseLease,
+        ),
       );
     } else {
-      alertCoordinator.endExplicitResponse();
+      if (explicitResponseLease != null) {
+        alertCoordinator.endExplicitResponse(explicitResponseLease);
+      }
       _scheduleHandsFreeListening();
     }
   }
@@ -1172,12 +1309,15 @@ class _CameraScreenState extends State<CameraScreen>
     String text,
     int session, {
     String? language,
+    int? explicitResponseLease,
   }) async {
     try {
       await _speakText(text, language: language);
     } finally {
       if (mounted && session == _sessionId) {
-        alertCoordinator.endExplicitResponse();
+        if (explicitResponseLease != null) {
+          alertCoordinator.endExplicitResponse(explicitResponseLease);
+        }
         _scheduleHandsFreeListening();
       }
     }
@@ -1199,7 +1339,7 @@ class _CameraScreenState extends State<CameraScreen>
       _ocrPending = false;
       _ocrError = guidance.displayMessage;
     });
-    alertCoordinator.endExplicitResponse();
+    _releaseOCRExplicitResponse();
     _scheduleHandsFreeListening();
   }
 
@@ -1230,11 +1370,13 @@ class _CameraScreenState extends State<CameraScreen>
     final message = _speechLanguage == 'ar'
         ? 'مرحباً. الصوت يعمل في تطبيق إم إم دي بي فيجن.'
         : 'Hello. MMDB Vision speech is working.';
-    await alertCoordinator.beginExplicitResponse();
+    final explicitResponseLease = await alertCoordinator
+        .beginExplicitResponse();
     try {
       await _speakText(message);
     } finally {
-      alertCoordinator.endExplicitResponse();
+      alertCoordinator.endExplicitResponse(explicitResponseLease);
+      _scheduleHandsFreeListening();
     }
   }
 
@@ -1353,17 +1495,18 @@ class _CameraScreenState extends State<CameraScreen>
 
   Future<void> _announceStatus(String message, int session) async {
     if (_speechMuted || !mounted || session != _sessionId) return;
-    var explicitResponse = false;
+    int? explicitResponseLease;
     try {
-      await alertCoordinator.beginExplicitResponse();
-      explicitResponse = true;
+      explicitResponseLease = await alertCoordinator.beginExplicitResponse();
       await speechService.stopListening();
       if (!mounted || session != _sessionId || _speechMuted) return;
       await speechService.speak(message, language: _speechLanguage);
     } catch (_) {
       debugPrint('Status announcement unavailable.');
     } finally {
-      if (explicitResponse) alertCoordinator.endExplicitResponse();
+      if (explicitResponseLease != null) {
+        alertCoordinator.endExplicitResponse(explicitResponseLease);
+      }
     }
   }
 
@@ -1512,6 +1655,10 @@ class _CameraScreenState extends State<CameraScreen>
     ++_voiceTurnId;
     _ocrTimeout?.cancel();
     await alertCoordinator.cancelSession();
+    _voiceExplicitResponseLease = null;
+    _voiceExplicitResponseSession = null;
+    _voiceExplicitResponseTurn = null;
+    _ocrExplicitResponseLease = null;
     var cleanupSucceeded = false;
 
     setState(() {
@@ -1580,16 +1727,48 @@ class _CameraScreenState extends State<CameraScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _appInForeground = true;
+      _scheduleHandsFreeListening(const Duration(milliseconds: 800));
+      return;
+    }
+
+    _appInForeground = false;
+    _handsFreeTimer?.cancel();
+
     if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       if (_assistantActive || _isStarting) {
-        unawaited(_stopAssistant());
+        unawaited(_stopAssistant(finalStatus: 'Paused — assistant stopped'));
+      } else {
+        unawaited(speechService.stopListening());
+        unawaited(speechService.stopSpeaking());
+        unawaited(keywordActivationService.stop());
       }
-      _handsFreeTimer?.cancel();
+      return;
+    }
+
+    if (state == AppLifecycleState.inactive) {
+      final session = _sessionId;
+      final interruptedTurn = _voiceTurnId;
+      ++_voiceTurnId;
+      _releaseVoiceExplicitResponse(session, interruptedTurn);
+      _releaseOCRExplicitResponse();
+      _ocrTimeout?.cancel();
       unawaited(speechService.stopListening());
+      unawaited(speechService.stopSpeaking());
       unawaited(keywordActivationService.stop());
-    } else if (state == AppLifecycleState.resumed) {
-      _scheduleHandsFreeListening(const Duration(milliseconds: 800));
+      if (mounted) {
+        final directive = VoiceTurnRecoveryPolicy.forOutcome(
+          VoiceTurnOutcome.appBackgrounded,
+        );
+        setState(() {
+          _voiceState = directive.state;
+          _voiceStatus = directive.status;
+          _ocrPending = false;
+        });
+      }
     }
   }
 

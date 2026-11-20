@@ -65,6 +65,7 @@ class SceneAlertCoordinator {
   String _language = 'en';
   int _sessionGeneration = 0;
   int _speechGeneration = 0;
+  int _explicitResponseGeneration = 0;
 
   Future<void> get idle => _speechChain;
   bool get muted => _muted;
@@ -72,6 +73,7 @@ class SceneAlertCoordinator {
   void startSession({String language = 'en'}) {
     _sessionGeneration++;
     _speechGeneration++;
+    _explicitResponseGeneration++;
     _active = true;
     _language = language.startsWith('ar') ? 'ar' : 'en';
     _explicitResponse = false;
@@ -94,15 +96,25 @@ class SceneAlertCoordinator {
     }
   }
 
-  Future<void> beginExplicitResponse() async {
+  Future<int> beginExplicitResponse() async {
+    final generation = ++_explicitResponseGeneration;
     _explicitResponse = true;
     _speechGeneration++;
     if (_routineSpeaking) {
-      await cancelSpeech();
+      try {
+        await cancelSpeech();
+      } catch (_) {
+        // The explicit user response remains authoritative even when a
+        // platform speech engine reports a cancellation failure.
+      }
     }
+    return generation;
   }
 
-  void endExplicitResponse() {
+  void endExplicitResponse([int? generation]) {
+    if (generation != null && generation != _explicitResponseGeneration) {
+      return;
+    }
     _explicitResponse = false;
     if (!_active || _muted || _pending.isEmpty) return;
 
@@ -118,6 +130,7 @@ class SceneAlertCoordinator {
     _active = false;
     _sessionGeneration++;
     _speechGeneration++;
+    _explicitResponseGeneration++;
     _explicitResponse = false;
     _resetObservations();
     if (_routineSpeaking) {

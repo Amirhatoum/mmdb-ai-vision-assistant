@@ -544,6 +544,83 @@ void main() {
     },
   );
 
+  test('an older response lease cannot release a newer question', () async {
+    var now = origin;
+    final spoken = <String>[];
+    final coordinator = SceneAlertCoordinator(
+      speaker: (text, _) async => spoken.add(text),
+      cancelSpeech: () async {},
+      now: () => now,
+    )..startSession();
+
+    final first = await coordinator.beginExplicitResponse();
+    final second = await coordinator.beginExplicitResponse();
+    coordinator.processScene(scene(now, path: 'blocked'));
+    now = now.add(const Duration(seconds: 1));
+    coordinator.processScene(scene(now, path: 'blocked'));
+
+    coordinator.endExplicitResponse(first);
+    await coordinator.idle;
+    expect(spoken, isEmpty);
+
+    coordinator.endExplicitResponse(second);
+    await coordinator.idle;
+    expect(spoken, ['A barrier appears to block the path ahead.']);
+  });
+
+  test('speech cancellation failure cannot block an explicit answer', () async {
+    var now = origin;
+    final speechStarted = Completer<void>();
+    final releaseSpeech = Completer<void>();
+    final coordinator = SceneAlertCoordinator(
+      speaker: (_, _) async {
+        speechStarted.complete();
+        await releaseSpeech.future;
+      },
+      cancelSpeech: () async =>
+          throw StateError('platform cancellation failed'),
+      now: () => now,
+    )..startSession();
+
+    coordinator.processScene(scene(now, path: 'blocked'));
+    now = now.add(const Duration(seconds: 1));
+    coordinator.processScene(scene(now, path: 'blocked'));
+    await speechStarted.future;
+
+    final lease = await coordinator.beginExplicitResponse();
+    expect(lease, greaterThan(0));
+
+    releaseSpeech.complete();
+    await coordinator.idle;
+    coordinator.endExplicitResponse(lease);
+  });
+
+  test('a response lease is invalid after session cancellation', () async {
+    var now = origin;
+    final spoken = <String>[];
+    final coordinator = SceneAlertCoordinator(
+      speaker: (text, _) async => spoken.add(text),
+      cancelSpeech: () async {},
+      now: () => now,
+    )..startSession();
+
+    final lease = await coordinator.beginExplicitResponse();
+    await coordinator.cancelSession();
+    coordinator.startSession();
+    final current = await coordinator.beginExplicitResponse();
+    coordinator.processScene(scene(now, path: 'blocked'));
+    now = now.add(const Duration(seconds: 1));
+    coordinator.processScene(scene(now, path: 'blocked'));
+
+    coordinator.endExplicitResponse(lease);
+    await coordinator.idle;
+    expect(spoken, isEmpty);
+
+    coordinator.endExplicitResponse(current);
+    await coordinator.idle;
+    expect(spoken, ['A barrier appears to block the path ahead.']);
+  });
+
   test(
     'screen-contained dog detection is not announced as a nearby animal',
     () async {

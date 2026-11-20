@@ -272,8 +272,8 @@ than represented by mocks or configuration alone.
   missing language support, transient retryable conditions and unavailable
   input. Permission, locale and unknown failures no longer create hands-free
   listening loops, while transient no-match/timeout/network/busy failures may
-  retry. Flutter analysis, all 81 tests and the arm64 APK build pass. The
-  That 179,093,032-byte artifact has SHA-256
+  retry. Flutter analysis, all 81 tests and the arm64 APK build pass. That
+  179,093,032-byte artifact has SHA-256
   `FC8E3A3FBA112DD56D939CB7BBB62F83489CDE4FE0EF9478DD2C05377A9C1692`.
 - [x] Bound every remaining user-facing mobile operation failure. Location,
   visual analysis, memory search/settings/deletion, dashboard live view, OCR
@@ -305,6 +305,44 @@ than represented by mocks or configuration alone.
   analysis, all 98 tests and the arm64 APK build pass. The current
   179,108,222-byte artifact has SHA-256
   `2E43308FD5577E961C82E42397B3283E6126D79E2C06C9AC0CB0557334391B48`.
+- [x] Re-run the complete hardware-independent gate after the voice lifecycle
+  audit. Flutter analysis, all 98 mobile tests and the arm64 APK build pass;
+  Go test/vet/build pass; Ruff, Python bytecode compilation, dependency checks
+  and all 47 Python `unittest` cases pass; all 7 dashboard tests, TypeScript
+  checking, the production Vite build and production-dependency audit pass.
+  Base and isolated Compose rendering, host-only readiness, the isolated
+  AI/Go fallback and authenticated mobile preflight also pass. The Windows Go
+  installation has CGO disabled, so `go test -race ./...` remains an explicit
+  host-toolchain limitation rather than a claimed pass; Linux CI retains the
+  race gate.
+- [x] Repair and validate the retained PostgreSQL schema without recreating the
+  protected stack. The additive schema migration ran atomically, the complete
+  RLS script passed and rolled its test transaction back, and an isolated real
+  pgvector integration passed protected media save/read/delete, semantic
+  retrieval, owner isolation and conversation persistence. The current Go
+  source then served authenticated dashboard session, system and conversation
+  APIs on a temporary loopback port against that database: status was `ok`,
+  database `ready`, memory `postgres-vector` and conversations `postgres`.
+  The temporary process and forwarding container were removed; the three
+  original Compose containers remain healthy and were not recreated.
+
+## Mandatory Beast Mode reconciliation
+
+- All currently obtainable computer-side requirements in the original
+  directives have an implemented and tested path: camera/WebRTC perception,
+  bounded bilingual voice interaction, OCR and transcription fallbacks,
+  evidence-qualified detector/depth/segmentation orchestration, private visual
+  memory and conversations, authenticated dashboard operations, Compose and
+  development tooling.
+- Evidence-driven architecture decisions remain intentional: Pion/FFmpeg are
+  retained, YOLO26 is selectable while the locally stronger YOLO11 remains the
+  default, and unsupported hazard labels remain silent rather than being
+  inferred from unrelated classes.
+- No additional mandatory feature is both unblocked and computer-verifiable at
+  this checkpoint. The unfinished work requires physical hardware, paid
+  provider authorization, licensed replacement model assets or production
+  deployment credentials and is listed below. This is not an end-to-end
+  completion declaration.
 
 ## Active implementation work
 

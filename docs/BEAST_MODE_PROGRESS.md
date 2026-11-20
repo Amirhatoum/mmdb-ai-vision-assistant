@@ -104,9 +104,9 @@ than represented by mocks or configuration alone.
   why the phone-recognizer fallback remains.
 - [x] Restrict sherpa's Android native dependency graph to the supported
   official arm64 plugin, install Android SDK Platform 34 and build a real debug
-  APK from the final client source. The current 179,089,226-byte artifact has
+  APK from the final client source. The current 179,090,869-byte artifact has
   SHA-256
-  `A02F9B5502D7D2C3513A823498D535A02D1BE88E6F474E50630C80AA3B7D5562`,
+  `0412AC9662F10FFD518AF88904BD8D348D1E63249913026A25D016F9BF5263DC`,
   application ID `com.mmdbvision.mobile`, minimum SDK 24 and target SDK 36.
   APK inspection confirms the KWS model assets and sherpa/ONNX Runtime JNI
   libraries are present; physical microphone acceptance remains paused.
@@ -231,9 +231,17 @@ than represented by mocks or configuration alone.
   raw HTTP bodies, platform paths and exception text are never announced.
   Speech mute remains authoritative and foreground Start Assistant listening
   rearms only after the local failure announcement completes. Flutter analysis,
-  all 69 tests and the arm64 APK build pass. The current 179,089,226-byte
+  all 69 tests and the arm64 APK build pass. That 179,089,226-byte
   artifact has SHA-256
   `A02F9B5502D7D2C3513A823498D535A02D1BE88E6F474E50630C80AA3B7D5562`.
+- [x] Announce the final outcome of bounded live-session recovery. English and
+  Arabic users hear one mute-respecting restored message, or a clear exhausted
+  message that says the camera is off before Start Assistant listening rearms.
+  Status speech is coordinated as an explicit response, so routine perception
+  alerts wait and only fresh queued evidence resumes afterward. Flutter
+  analysis, all 71 tests and the arm64 APK build pass. The current
+  179,090,869-byte artifact has SHA-256
+  `0412AC9662F10FFD518AF88904BD8D348D1E63249913026A25D016F9BF5263DC`.
 
 ## Active implementation work
 

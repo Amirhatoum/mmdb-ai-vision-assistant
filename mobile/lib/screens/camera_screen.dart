@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../services/alert_coordinator.dart';
+import '../services/connection_recovery_guidance.dart';
 import '../services/connection_recovery_policy.dart';
 import '../services/keyword_activation_service.dart';
 import '../services/location_service.dart';
@@ -1206,6 +1207,12 @@ class _CameraScreenState extends State<CameraScreen>
           _memoryStatus = _memoryConfigurationStatus(memoryConfiguration);
         }
       });
+      if (recovering) {
+        final guidance = ConnectionRecoveryGuidance.forLanguage(
+          _speechLanguage,
+        );
+        await _announceStatus(guidance.restored, session);
+      }
       _scheduleHandsFreeListening(const Duration(milliseconds: 600));
     } catch (error) {
       if (!mounted || session != _sessionId) return;
@@ -1236,19 +1243,24 @@ class _CameraScreenState extends State<CameraScreen>
         _latestResult = null;
         _latestScene = null;
       });
-      await _announceStartupFailure(guidance.spokenMessage, session);
+      await _announceStatus(guidance.spokenMessage, session);
       _scheduleHandsFreeListening(const Duration(milliseconds: 700));
     }
   }
 
-  Future<void> _announceStartupFailure(String message, int session) async {
+  Future<void> _announceStatus(String message, int session) async {
     if (_speechMuted || !mounted || session != _sessionId) return;
+    var explicitResponse = false;
     try {
+      await alertCoordinator.beginExplicitResponse();
+      explicitResponse = true;
       await speechService.stopListening();
       if (!mounted || session != _sessionId || _speechMuted) return;
       await speechService.speak(message, language: _speechLanguage);
     } catch (error) {
-      debugPrint('Startup failure announcement unavailable: $error');
+      debugPrint('Status announcement unavailable: $error');
+    } finally {
+      if (explicitResponse) alertCoordinator.endExplicitResponse();
     }
   }
 
@@ -1323,12 +1335,14 @@ class _CameraScreenState extends State<CameraScreen>
     final attempt = _connectionRecoveryAttempts + 1;
     final delay = _connectionRecoveryPolicy.delayForAttempt(attempt);
     if (delay == null) {
+      final guidance = ConnectionRecoveryGuidance.forLanguage(_speechLanguage);
       unawaited(
         _stopAssistant(
           finalStatus: 'Connection lost',
           finalError:
               'The live connection could not be restored after '
               '${_connectionRecoveryPolicy.maximumAttempts} attempts.',
+          finalAnnouncement: guidance.exhausted,
         ),
       );
       return;
@@ -1385,12 +1399,13 @@ class _CameraScreenState extends State<CameraScreen>
   Future<void> _stopAssistant({
     String finalStatus = 'Ready to start',
     String? finalError,
+    String? finalAnnouncement,
   }) async {
     if (_isStopping) return;
 
     _handsFreeTimer?.cancel();
     _cancelConnectionRecovery();
-    ++_sessionId;
+    final stopSession = ++_sessionId;
     ++_voiceTurnId;
     _ocrTimeout?.cancel();
     await alertCoordinator.cancelSession();
@@ -1433,6 +1448,9 @@ class _CameraScreenState extends State<CameraScreen>
         _status = finalStatus;
         _errorMessage = finalError;
       });
+      if (finalAnnouncement != null) {
+        await _announceStatus(finalAnnouncement, stopSession);
+      }
     } catch (error) {
       if (!mounted) return;
 

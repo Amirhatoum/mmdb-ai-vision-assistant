@@ -104,6 +104,7 @@ dd { margin: 0; }
 .live-badge { position: absolute; top: 1rem; left: 1rem; padding: .45rem .7rem; border-radius: .45rem; background: #a80f2fe6; font-size: .72rem; font-weight: 800; letter-spacing: .08em; }
 .privacy-caption { color: var(--muted); font-size: .8rem; margin: 0; padding: .8rem 1rem; background: var(--panel); }
 .detection-panel { max-height: 720px; overflow: auto; }
+.telemetry-line { color: var(--muted); font-size: .78rem; margin: -.55rem 0 1rem; }
 .detection-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .7rem; }
 .detection-list li { padding: .9rem; border: 1px solid var(--line); border-radius: .8rem; background: #0a1521; }
 .detection-list small { display: block; color: var(--muted); margin-top: .25rem; }

@@ -38,15 +38,16 @@ type VisionSession struct {
 	memoryMediaConsent    bool
 	liveViewConsent       bool
 
-	stateMu           sync.RWMutex
-	latestFrame       RawFrame
-	latestFrameAt     time.Time
-	latestDetections  DetectionResult
-	latestDetectionAt time.Time
-	latestScene       *SceneObservation
-	latestSceneAt     time.Time
-	latestOCRText     string
-	latestOCRAt       time.Time
+	stateMu                    sync.RWMutex
+	latestFrame                RawFrame
+	latestFrameAt              time.Time
+	latestDetections           DetectionResult
+	latestDetectionAt          time.Time
+	latestDetectionProcessedAt time.Time
+	latestScene                *SceneObservation
+	latestSceneAt              time.Time
+	latestOCRText              string
+	latestOCRAt                time.Time
 }
 
 func newVisionSession(userID string) *VisionSession {
@@ -129,6 +130,7 @@ func (s *VisionSession) publishDetections(
 	s.stateMu.Lock()
 	s.latestDetections = result
 	s.latestDetectionAt = capturedAt
+	s.latestDetectionProcessedAt = processedAt
 	s.stateMu.Unlock()
 	s.maybeRememberDetections(result, capturedAt)
 	objects := result.Objects

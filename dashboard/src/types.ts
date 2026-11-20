@@ -25,6 +25,15 @@ export type SystemStatus = {
   memory: string
   conversation: string
   ai: Record<string, unknown>
+  perception: {
+    status: string
+    requests: number
+    failures: number
+    failureRate: number
+    averageProcessingMs: number
+    lastProcessingMs: number
+    maximumProcessingMs: number
+  }
   activeSessions: number
   checkedAt: string
 }
@@ -34,6 +43,9 @@ export type LiveSession = {
   startedAt: string
   frameCapturedAt?: string
   detectionAt?: string
+  detectionProcessedAt?: string
+  aiProcessingMs: number
+  pipelineLatencyMs: number
   liveViewConsent: boolean
   objects: Detection[]
   groundSegmentation?: GroundSegmentation

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../services/alert_coordinator.dart';
+import '../services/connection_recovery_policy.dart';
 import '../services/keyword_activation_service.dart';
 import '../services/location_service.dart';
 import '../services/ocr_language.dart';
@@ -22,6 +23,7 @@ class _CameraScreenState extends State<CameraScreen>
     with WidgetsBindingObserver {
   static const detectionLifetime = Duration(seconds: 10);
   static const clockSkewTolerance = Duration(seconds: 10);
+  static const _connectionRecoveryPolicy = ConnectionRecoveryPolicy();
 
   final WebRTCService webRTCService = WebRTCService();
   final LocationService locationService = LocationService();
@@ -36,11 +38,14 @@ class _CameraScreenState extends State<CameraScreen>
   Timer? _freshnessTimer;
   Timer? _ocrTimeout;
   Timer? _handsFreeTimer;
+  Timer? _connectionRecoveryTimer;
 
   bool _rendererReady = false;
   bool _isStarting = false;
   bool _isStopping = false;
   bool _assistantActive = false;
+  bool _connectionReady = false;
+  bool _connectionRecovering = false;
   bool _locationLoading = false;
   bool _ocrPending = false;
   bool _speakOCR = true;
@@ -86,6 +91,7 @@ class _CameraScreenState extends State<CameraScreen>
 
   int _sessionId = 0;
   int _voiceTurnId = 0;
+  int _connectionRecoveryAttempts = 0;
 
   bool get _voiceListening =>
       _voiceState == VoiceInteractionState.listening ||
@@ -144,6 +150,7 @@ class _CameraScreenState extends State<CameraScreen>
         !_handsFreeEnabled ||
         _speechMuted ||
         _isStopping ||
+        (_assistantActive && !_connectionReady) ||
         _voiceUnderstanding ||
         _voiceSpeaking) {
       return;
@@ -298,7 +305,10 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   void _receiveDetections(VisionResult result, int session) {
-    if (!mounted || session != _sessionId || !_assistantActive) {
+    if (!mounted ||
+        session != _sessionId ||
+        !_assistantActive ||
+        !_connectionReady) {
       return;
     }
 
@@ -318,7 +328,12 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   void _receiveSceneObservation(SceneObservation result, int session) {
-    if (!mounted || session != _sessionId || !_assistantActive) return;
+    if (!mounted ||
+        session != _sessionId ||
+        !_assistantActive ||
+        !_connectionReady) {
+      return;
+    }
 
     final age = DateTime.now().toUtc().difference(result.capturedAt);
     if (age > detectionLifetime || age < -clockSkewTolerance) return;
@@ -381,7 +396,12 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Future<void> _startVoiceInput({bool automatic = false}) async {
-    if (!_assistantActive || _voiceListening || _voiceUnderstanding) return;
+    if (!_assistantActive ||
+        !_connectionReady ||
+        _voiceListening ||
+        _voiceUnderstanding) {
+      return;
+    }
 
     final session = _sessionId;
     final turn = ++_voiceTurnId;
@@ -391,7 +411,8 @@ class _CameraScreenState extends State<CameraScreen>
     if (!mounted ||
         session != _sessionId ||
         turn != _voiceTurnId ||
-        !_assistantActive) {
+        !_assistantActive ||
+        !_connectionReady) {
       return;
     }
 
@@ -517,7 +538,12 @@ class _CameraScreenState extends State<CameraScreen>
 
   Future<void> _submitTypedQuestion() async {
     final question = _typedQuestionController.text.trim();
-    if (question.isEmpty || !_assistantActive || _voiceUnderstanding) return;
+    if (question.isEmpty ||
+        !_assistantActive ||
+        !_connectionReady ||
+        _voiceUnderstanding) {
+      return;
+    }
 
     final session = _sessionId;
     final turn = ++_voiceTurnId;
@@ -538,7 +564,8 @@ class _CameraScreenState extends State<CameraScreen>
     if (!mounted ||
         session != _sessionId ||
         turn != _voiceTurnId ||
-        !_assistantActive) {
+        !_assistantActive ||
+        !_connectionReady) {
       return;
     }
 
@@ -564,7 +591,6 @@ class _CameraScreenState extends State<CameraScreen>
           _voiceStatus = 'Assistant is already active';
         });
         alertCoordinator.endExplicitResponse();
-        _scheduleHandsFreeListening();
         _scheduleHandsFreeListening();
         return;
 
@@ -732,7 +758,7 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Future<void> _configureMemoryPreferences() async {
-    if (_memoryBusy) return;
+    if (!_assistantActive || !_connectionReady || _memoryBusy) return;
     final session = _sessionId;
     setState(() {
       _memoryBusy = true;
@@ -766,7 +792,7 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Future<void> _confirmAndClearMemories() async {
-    if (!_assistantActive || _memoryBusy) return;
+    if (!_assistantActive || !_connectionReady || _memoryBusy) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -813,7 +839,7 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Future<void> _configureDashboardLiveView(bool enabled) async {
-    if (!_assistantActive || _dashboardLiveBusy) return;
+    if (!_assistantActive || !_connectionReady || _dashboardLiveBusy) return;
     final session = _sessionId;
     setState(() => _dashboardLiveBusy = true);
     try {
@@ -967,11 +993,16 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Future<void> _readText() async {
-    if (!_assistantActive || _ocrPending) return;
+    if (!_assistantActive || !_connectionReady || _ocrPending) return;
 
     final session = _sessionId;
     await alertCoordinator.beginExplicitResponse();
-    if (!mounted || session != _sessionId || !_assistantActive) return;
+    if (!mounted ||
+        session != _sessionId ||
+        !_assistantActive ||
+        !_connectionReady) {
+      return;
+    }
 
     setState(() {
       _ocrPending = true;
@@ -1111,12 +1142,14 @@ class _CameraScreenState extends State<CameraScreen>
       return;
     }
 
+    _cancelConnectionRecovery();
     await keywordActivationService.stop();
 
     final session = ++_sessionId;
 
     setState(() {
       _isStarting = true;
+      _connectionReady = false;
       _status = 'Connecting...';
       _errorMessage = null;
       _latestResult = null;
@@ -1129,48 +1162,16 @@ class _CameraScreenState extends State<CameraScreen>
       _lastMemorySearch = null;
     });
 
+    await _connectAssistantSession(session, recovering: false);
+  }
+
+  Future<void> _connectAssistantSession(
+    int session, {
+    required bool recovering,
+  }) async {
     try {
       await webRTCService.connect(
-        onStateChanged: (state) {
-          if (!mounted || session != _sessionId) return;
-
-          setState(() {
-            switch (state) {
-              case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
-                _status = 'Live stream connected';
-                break;
-
-              case RTCPeerConnectionState.RTCPeerConnectionStateConnecting:
-                _status = 'Connecting...';
-                break;
-
-              case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
-                _status = 'Connection interrupted';
-                _latestResult = null;
-                _latestScene = null;
-                unawaited(alertCoordinator.cancelSession());
-                break;
-
-              case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
-                _status = 'Connection failed';
-                _latestResult = null;
-                _latestScene = null;
-                _errorMessage = 'The live connection was lost.';
-                unawaited(alertCoordinator.cancelSession());
-                break;
-
-              case RTCPeerConnectionState.RTCPeerConnectionStateClosed:
-                _status = 'Assistant stopped';
-                _latestResult = null;
-                _latestScene = null;
-                unawaited(alertCoordinator.cancelSession());
-                break;
-
-              default:
-                break;
-            }
-          });
-        },
+        onStateChanged: (state) => _handleConnectionState(state, session),
         onDetections: (result) => _receiveDetections(result, session),
         onSceneObservation: (result) =>
             _receiveSceneObservation(result, session),
@@ -1191,6 +1192,11 @@ class _CameraScreenState extends State<CameraScreen>
       setState(() {
         _assistantActive = true;
         _isStarting = false;
+        _connectionReady = true;
+        _connectionRecovering = false;
+        _connectionRecoveryAttempts = 0;
+        _errorMessage = null;
+        _status = recovering ? 'Live stream restored' : 'Live stream connected';
         if (memoryConfiguration != null) {
           _memoryConfiguration = memoryConfiguration;
           _memoryEnabled = memoryConfiguration.enabled;
@@ -1203,9 +1209,23 @@ class _CameraScreenState extends State<CameraScreen>
     } catch (error) {
       if (!mounted || session != _sessionId) return;
 
+      if (recovering && _assistantActive && !_isStopping) {
+        setState(() {
+          _connectionReady = false;
+          _connectionRecovering = false;
+          _status = 'Reconnect attempt failed';
+          _latestResult = null;
+          _latestScene = null;
+        });
+        _scheduleConnectionRecovery(session);
+        return;
+      }
+
       setState(() {
         _assistantActive = false;
         _isStarting = false;
+        _connectionReady = false;
+        _connectionRecovering = false;
         _status = 'Unable to connect';
         _errorMessage = error.toString();
         _latestResult = null;
@@ -1214,10 +1234,144 @@ class _CameraScreenState extends State<CameraScreen>
     }
   }
 
-  Future<void> _stopAssistant() async {
+  void _handleConnectionState(RTCPeerConnectionState state, int session) {
+    if (!mounted || session != _sessionId) return;
+
+    var shouldRecover = false;
+    setState(() {
+      switch (state) {
+        case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
+          _connectionRecoveryTimer?.cancel();
+          _connectionRecoveryTimer = null;
+          if (!_connectionRecovering) {
+            _connectionRecoveryAttempts = 0;
+          }
+          _connectionReady = true;
+          _errorMessage = null;
+          _status = _connectionRecovering
+              ? 'Finalizing restored connection...'
+              : 'Live stream connected';
+          break;
+
+        case RTCPeerConnectionState.RTCPeerConnectionStateConnecting:
+          _connectionReady = false;
+          _status = _connectionRecovering
+              ? 'Restoring live connection...'
+              : 'Connecting...';
+          break;
+
+        case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
+        case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
+          _connectionReady = false;
+          _latestResult = null;
+          _latestScene = null;
+          shouldRecover = _assistantActive && !_isStopping;
+          _status = shouldRecover
+              ? 'Connection interrupted; recovery scheduled'
+              : 'Connection interrupted';
+          break;
+
+        case RTCPeerConnectionState.RTCPeerConnectionStateClosed:
+          _connectionReady = false;
+          _latestResult = null;
+          _latestScene = null;
+          if (!_isStopping && !_connectionRecovering) {
+            _status = 'Assistant stopped';
+          }
+          break;
+
+        default:
+          break;
+      }
+    });
+
+    if (shouldRecover) {
+      unawaited(alertCoordinator.cancelSession());
+      _scheduleConnectionRecovery(session);
+    }
+  }
+
+  void _scheduleConnectionRecovery(int session) {
+    if (!mounted ||
+        session != _sessionId ||
+        !_assistantActive ||
+        _isStopping ||
+        _connectionReady ||
+        _connectionRecovering ||
+        _connectionRecoveryTimer != null) {
+      return;
+    }
+
+    final attempt = _connectionRecoveryAttempts + 1;
+    final delay = _connectionRecoveryPolicy.delayForAttempt(attempt);
+    if (delay == null) {
+      unawaited(
+        _stopAssistant(
+          finalStatus: 'Connection lost',
+          finalError:
+              'The live connection could not be restored after '
+              '${_connectionRecoveryPolicy.maximumAttempts} attempts.',
+        ),
+      );
+      return;
+    }
+
+    _connectionRecoveryAttempts = attempt;
+    setState(() {
+      _status =
+          'Reconnecting in ${delay.inSeconds}s '
+          '($attempt/${_connectionRecoveryPolicy.maximumAttempts})';
+    });
+    _connectionRecoveryTimer = Timer(delay, () {
+      _connectionRecoveryTimer = null;
+      if (!mounted ||
+          session != _sessionId ||
+          !_assistantActive ||
+          _isStopping ||
+          _connectionReady) {
+        return;
+      }
+      unawaited(_recoverConnection(session));
+    });
+  }
+
+  Future<void> _recoverConnection(int session) async {
+    if (!mounted ||
+        session != _sessionId ||
+        !_assistantActive ||
+        _isStopping ||
+        _connectionReady ||
+        _connectionRecovering) {
+      return;
+    }
+
+    setState(() {
+      _connectionRecovering = true;
+      _status =
+          'Restoring connection '
+          '($_connectionRecoveryAttempts/'
+          '${_connectionRecoveryPolicy.maximumAttempts})...';
+      _errorMessage = null;
+    });
+    _renderer.srcObject = null;
+    await _connectAssistantSession(session, recovering: true);
+  }
+
+  void _cancelConnectionRecovery() {
+    _connectionRecoveryTimer?.cancel();
+    _connectionRecoveryTimer = null;
+    _connectionRecoveryAttempts = 0;
+    _connectionRecovering = false;
+  }
+
+  Future<void> _stopAssistant({
+    String finalStatus = 'Ready to start',
+    String? finalError,
+  }) async {
     if (_isStopping) return;
 
     _handsFreeTimer?.cancel();
+    _cancelConnectionRecovery();
     ++_sessionId;
     ++_voiceTurnId;
     _ocrTimeout?.cancel();
@@ -1227,6 +1381,7 @@ class _CameraScreenState extends State<CameraScreen>
       _isStopping = true;
       _assistantActive = false;
       _isStarting = false;
+      _connectionReady = false;
       _status = 'Stopping...';
       _latestResult = null;
       _latestScene = null;
@@ -1257,8 +1412,8 @@ class _CameraScreenState extends State<CameraScreen>
       if (!mounted) return;
 
       setState(() {
-        _status = 'Ready to start';
-        _errorMessage = null;
+        _status = finalStatus;
+        _errorMessage = finalError;
       });
     } catch (error) {
       if (!mounted) return;
@@ -1297,6 +1452,7 @@ class _CameraScreenState extends State<CameraScreen>
     _freshnessTimer?.cancel();
     _ocrTimeout?.cancel();
     _handsFreeTimer?.cancel();
+    _connectionRecoveryTimer?.cancel();
     _typedQuestionController.dispose();
 
     ++_sessionId;
@@ -1429,7 +1585,9 @@ class _CameraScreenState extends State<CameraScreen>
           ),
           const SizedBox(height: 8),
           ElevatedButton.icon(
-            onPressed: _assistantActive && !_ocrPending ? _readText : null,
+            onPressed: _assistantActive && _connectionReady && !_ocrPending
+                ? _readText
+                : null,
             icon: const Icon(Icons.document_scanner_outlined),
             label: Text(_ocrPending ? 'Reading text...' : 'Read text now'),
           ),
@@ -1577,7 +1735,8 @@ class _CameraScreenState extends State<CameraScreen>
           SizedBox(
             height: 56,
             child: ElevatedButton.icon(
-              onPressed: !_assistantActive || _voiceUnderstanding
+              onPressed:
+                  !_assistantActive || !_connectionReady || _voiceUnderstanding
                   ? null
                   : _voiceListening
                   ? _cancelVoiceInput
@@ -1654,7 +1813,8 @@ class _CameraScreenState extends State<CameraScreen>
           const SizedBox(height: 10),
           TextField(
             controller: _typedQuestionController,
-            enabled: _assistantActive && !_voiceUnderstanding,
+            enabled:
+                _assistantActive && _connectionReady && !_voiceUnderstanding,
             textDirection: rightToLeft ? TextDirection.rtl : TextDirection.ltr,
             textInputAction: TextInputAction.send,
             onSubmitted: (_) => unawaited(_submitTypedQuestion()),
@@ -1668,7 +1828,8 @@ class _CameraScreenState extends State<CameraScreen>
               hintStyle: const TextStyle(color: Colors.white38),
               suffixIcon: IconButton(
                 tooltip: 'Send typed question',
-                onPressed: _assistantActive && !_voiceUnderstanding
+                onPressed:
+                    _assistantActive && _connectionReady && !_voiceUnderstanding
                     ? _submitTypedQuestion
                     : null,
                 icon: const Icon(Icons.send),
@@ -1872,7 +2033,7 @@ class _CameraScreenState extends State<CameraScreen>
               style: TextStyle(color: Colors.white54, fontSize: 11),
             ),
             value: _memoryEnabled,
-            onChanged: _assistantActive && !_memoryBusy
+            onChanged: _assistantActive && _connectionReady && !_memoryBusy
                 ? (value) {
                     setState(() {
                       _memoryEnabled = value;
@@ -1896,7 +2057,11 @@ class _CameraScreenState extends State<CameraScreen>
               style: TextStyle(color: Colors.white54, fontSize: 11),
             ),
             value: _protectedMediaConsent,
-            onChanged: _assistantActive && _memoryEnabled && !_memoryBusy
+            onChanged:
+                _assistantActive &&
+                    _connectionReady &&
+                    _memoryEnabled &&
+                    !_memoryBusy
                 ? (value) {
                     setState(() => _protectedMediaConsent = value);
                     unawaited(_configureMemoryPreferences());
@@ -1914,7 +2079,11 @@ class _CameraScreenState extends State<CameraScreen>
               style: TextStyle(color: Colors.white54, fontSize: 11),
             ),
             value: _semanticMemoryConsent,
-            onChanged: _assistantActive && _memoryEnabled && !_memoryBusy
+            onChanged:
+                _assistantActive &&
+                    _connectionReady &&
+                    _memoryEnabled &&
+                    !_memoryBusy
                 ? (value) {
                     setState(() => _semanticMemoryConsent = value);
                     unawaited(_configureMemoryPreferences());
@@ -1932,12 +2101,13 @@ class _CameraScreenState extends State<CameraScreen>
               style: TextStyle(color: Colors.white54, fontSize: 11),
             ),
             value: _dashboardLiveConsent,
-            onChanged: _assistantActive && !_dashboardLiveBusy
+            onChanged:
+                _assistantActive && _connectionReady && !_dashboardLiveBusy
                 ? (value) => unawaited(_configureDashboardLiveView(value))
                 : null,
           ),
           OutlinedButton.icon(
-            onPressed: _assistantActive && !_memoryBusy
+            onPressed: _assistantActive && _connectionReady && !_memoryBusy
                 ? _confirmAndClearMemories
                 : null,
             icon: const Icon(Icons.delete_outline),
@@ -2070,11 +2240,16 @@ class _CameraScreenState extends State<CameraScreen>
                   active: _voiceListening,
                 ),
                 _StatusIndicator(
-                  icon: _assistantActive
+                  icon: _connectionReady
                       ? Icons.cloud_done_outlined
                       : Icons.cloud_off_outlined,
-                  text: _assistantActive ? 'Connected' : 'Disconnected',
-                  active: _assistantActive,
+                  text: _connectionReady
+                      ? 'Connected'
+                      : _connectionRecovering ||
+                            _connectionRecoveryTimer != null
+                      ? 'Reconnecting'
+                      : 'Disconnected',
+                  active: _connectionReady,
                 ),
               ],
             ),
@@ -2107,7 +2282,7 @@ class _CameraScreenState extends State<CameraScreen>
                 onPressed: busy || !_rendererReady
                     ? null
                     : _assistantActive
-                    ? _stopAssistant
+                    ? () => _stopAssistant()
                     : _startAssistant,
                 icon: Icon(
                   _assistantActive
@@ -2119,6 +2294,9 @@ class _CameraScreenState extends State<CameraScreen>
                       ? 'Connecting...'
                       : _isStopping
                       ? 'Stopping...'
+                      : _connectionRecovering ||
+                            _connectionRecoveryTimer != null
+                      ? 'Stop reconnecting'
                       : _assistantActive
                       ? 'Stop Assistant'
                       : 'Start Assistant',
@@ -2144,7 +2322,10 @@ class _CameraScreenState extends State<CameraScreen>
             children: [
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: !_assistantActive || _voiceUnderstanding
+                  onPressed:
+                      !_assistantActive ||
+                          !_connectionReady ||
+                          _voiceUnderstanding
                       ? null
                       : _voiceListening
                       ? _cancelVoiceInput
@@ -2156,7 +2337,8 @@ class _CameraScreenState extends State<CameraScreen>
               const SizedBox(width: 8),
               Expanded(
                 child: OutlinedButton.icon(
-                  onPressed: _assistantActive && !_ocrPending
+                  onPressed:
+                      _assistantActive && _connectionReady && !_ocrPending
                       ? _readText
                       : null,
                   icon: const Icon(Icons.document_scanner_outlined),

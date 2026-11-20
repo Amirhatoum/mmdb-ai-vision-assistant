@@ -329,13 +329,17 @@ Implemented and automated/integration tested:
 - silent-by-default observation with confirmed priority warnings, conservative
   high-confidence pedestrian-relevant traffic-sign announcements and cooldowns;
 - authenticated WebRTC, VP8/FFmpeg decode, bounded local perception and
-  question/OCR/memory commands over one user-owned session;
+  question/OCR/memory commands over one user-owned session, with bounded
+  1/2/4/8-second mobile reconnection and stale-attempt cancellation;
 - local/PostgreSQL visual memory, real pgvector semantic retrieval, conversation
   history, RLS isolation, retention/deletion and protected-media cleanup;
 - fail-closed in-memory YuNet/person anonymization before optional JPEG storage;
 - authenticated React dashboard with real backend data and mobile-controlled
   transient live view, plus aggregate dependency health that cannot remain
   green when AI, memory, conversation or a configured database is unavailable;
+  privacy-safe AI request/failure/latency counters and per-session
+  capture-to-result timing expose pipeline health without storing frame or
+  user content;
 - secure disabled-by-default ElevenLabs proxy/mobile playback with persistent
   usage limit and immediate Flutter TTS fallback;
 - local foreground sherpa-onnx Start Assistant activation plus authenticated,

@@ -77,6 +77,32 @@ func TestDashboardLiveFrameRequiresExplicitCurrentConsent(t *testing.T) {
 	}
 }
 
+func TestDashboardSnapshotReportsPerSessionPipelineFreshness(t *testing.T) {
+	session := newVisionSession(memoryOwnerOne)
+	t.Cleanup(session.close)
+	capturedAt := time.Date(2026, 11, 20, 1, 2, 3, 0, time.UTC)
+	processedAt := capturedAt.Add(275 * time.Millisecond)
+	session.stateMu.Lock()
+	session.latestDetections = DetectionResult{ProcessingMS: 190}
+	session.latestDetectionAt = capturedAt
+	session.latestDetectionProcessedAt = processedAt
+	session.stateMu.Unlock()
+
+	snapshot := session.dashboardSnapshot()
+	if !snapshot.DetectionAt.Equal(capturedAt) ||
+		!snapshot.DetectionProcessedAt.Equal(processedAt) ||
+		snapshot.AIProcessingMS != 190 || snapshot.PipelineLatencyMS != 275 {
+		t.Fatalf("unexpected session telemetry: %+v", snapshot)
+	}
+
+	session.stateMu.Lock()
+	session.latestDetectionProcessedAt = capturedAt.Add(-time.Second)
+	session.stateMu.Unlock()
+	if latency := session.dashboardSnapshot().PipelineLatencyMS; latency != 0 {
+		t.Fatalf("negative clock delta must be clamped, got %d", latency)
+	}
+}
+
 func TestDashboardOverallStatusRequiresEveryCoreService(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -123,5 +149,46 @@ func TestDashboardOverallStatusRequiresEveryCoreService(t *testing.T) {
 				t.Fatalf("expected %q, got %q", test.expected, actual)
 			}
 		})
+	}
+}
+
+func TestDashboardPerceptionMetricsAreAuthenticatedAndBounded(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/metrics/perception" {
+			t.Fatalf("unexpected metrics path %q", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer service-secret" {
+			t.Fatalf("missing service authentication")
+		}
+		writeDashboardJSON(w, http.StatusOK, map[string]any{
+			"requests": 10, "failures": 2, "averageProcessingMs": 41.5,
+			"lastProcessingMs": 38, "maximumProcessingMs": 97,
+		})
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("AI_METRICS_URL", server.URL+"/metrics/perception")
+	t.Setenv("AI_SERVICE_TOKEN", "service-secret")
+
+	metrics := requestAIPerceptionMetrics(context.Background())
+	if metrics.Status != "ready" || metrics.Requests != 10 || metrics.Failures != 2 ||
+		metrics.FailureRate != 0.2 || metrics.AverageProcessingMS != 41.5 ||
+		metrics.LastProcessingMS != 38 || metrics.MaximumProcessingMS != 97 {
+		t.Fatalf("unexpected perception metrics: %+v", metrics)
+	}
+}
+
+func TestDashboardPerceptionMetricsRejectInvalidCounters(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeDashboardJSON(w, http.StatusOK, map[string]any{
+			"requests": 1, "failures": 2, "averageProcessingMs": 10,
+			"lastProcessingMs": 10, "maximumProcessingMs": 10,
+		})
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("AI_METRICS_URL", server.URL)
+
+	metrics := requestAIPerceptionMetrics(context.Background())
+	if metrics.Status != "unavailable" {
+		t.Fatalf("invalid counters were accepted: %+v", metrics)
 	}
 }

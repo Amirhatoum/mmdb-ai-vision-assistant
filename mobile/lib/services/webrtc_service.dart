@@ -637,6 +637,7 @@ class WebRTCService {
   RTCPeerConnection? _peerConnection;
   MediaStream? _localStream;
   RTCDataChannel? _detectionChannel;
+  int _connectionGeneration = 0;
 
   int _ocrSequence = 0;
   int _assistantSequence = 0;
@@ -672,11 +673,14 @@ class WebRTCService {
     required void Function(VisualMemoryObservationSaved)
     onMemoryObservationSaved,
   }) async {
-    await dispose();
+    final connectionGeneration = ++_connectionGeneration;
+    await _disposeResources(resetDashboardConsent: false);
+    _ensureCurrentConnection(connectionGeneration);
     _dataChannelReady = Completer<void>();
 
     try {
       final endpoint = await _resolveSignalingUrl();
+      _ensureCurrentConnection(connectionGeneration);
       if (endpoint.isEmpty) {
         throw StateError(
           'MMDB_SIGNALING_URL is required on iOS and other non-Android platforms',
@@ -697,6 +701,7 @@ class WebRTCService {
 
       // Validate before requesting camera access or creating a peer connection.
       final authorization = await _authService.authorizationHeaderAsync();
+      _ensureCurrentConnection(connectionGeneration);
 
       final configuredIceUrls = iceUrls
           .split(',')
@@ -714,6 +719,11 @@ class WebRTCService {
       }
 
       final pc = await createPeerConnection({'iceServers': iceServers});
+      if (connectionGeneration != _connectionGeneration) {
+        await pc.close();
+        await pc.dispose();
+        _ensureCurrentConnection(connectionGeneration);
+      }
 
       _peerConnection = pc;
 
@@ -730,6 +740,10 @@ class WebRTCService {
         'detections',
         RTCDataChannelInit(),
       );
+      if (connectionGeneration != _connectionGeneration) {
+        await channel.close();
+        _ensureCurrentConnection(connectionGeneration);
+      }
 
       _detectionChannel = channel;
 
@@ -856,18 +870,27 @@ class WebRTCService {
           'frameRate': {'ideal': 15, 'max': 20},
         },
       });
+      if (connectionGeneration != _connectionGeneration) {
+        for (final track in stream.getTracks()) {
+          await track.stop();
+        }
+        await stream.dispose();
+        _ensureCurrentConnection(connectionGeneration);
+      }
 
       _localStream = stream;
 
       for (final track in stream.getVideoTracks()) {
         debugPrint('WebRTC: Camera settings = ${track.getSettings()}');
         await pc.addTrack(track, stream);
+        _ensureCurrentConnection(connectionGeneration);
       }
 
       // IMPORTANT:
       // Our Go/FFmpeg decoder currently supports VP8.
       // Force the phone to offer VP8, not H264.
       await _configureVP8(pc);
+      _ensureCurrentConnection(connectionGeneration);
 
       final iceComplete = Completer<void>();
 
@@ -889,14 +912,18 @@ class WebRTCService {
         'offerToReceiveAudio': false,
         'offerToReceiveVideo': false,
       });
+      _ensureCurrentConnection(connectionGeneration);
       await pc.setLocalDescription(offer);
+      _ensureCurrentConnection(connectionGeneration);
 
       if (pc.iceGatheringState !=
           RTCIceGatheringState.RTCIceGatheringStateComplete) {
         await iceComplete.future.timeout(const Duration(seconds: 15));
+        _ensureCurrentConnection(connectionGeneration);
       }
 
       final local = await pc.getLocalDescription();
+      _ensureCurrentConnection(connectionGeneration);
 
       if (local == null || local.sdp == null) {
         throw StateError('WebRTC local offer unavailable');
@@ -925,6 +952,7 @@ class WebRTCService {
             body: jsonEncode(local.toMap()),
           )
           .timeout(const Duration(seconds: 20));
+      _ensureCurrentConnection(connectionGeneration);
 
       debugPrint('WebRTC: Signaling HTTP ${response.statusCode}');
 
@@ -953,6 +981,7 @@ class WebRTCService {
       }
 
       await pc.setRemoteDescription(RTCSessionDescription(sdp, type));
+      _ensureCurrentConnection(connectionGeneration);
 
       debugPrint('WebRTC: Remote SDP answer applied');
       final ready = _dataChannelReady;
@@ -960,16 +989,27 @@ class WebRTCService {
         throw StateError('Vision data channel initialization failed');
       }
       await ready.future.timeout(const Duration(seconds: 15));
+      _ensureCurrentConnection(connectionGeneration);
       await configureMemory(
         enabled: _memoryEnabled,
         semanticConsent: _memorySemanticConsent,
         mediaConsent: _memoryMediaConsent,
       );
+      _ensureCurrentConnection(connectionGeneration);
       await configureDashboardLiveView(enabled: _dashboardLiveConsent);
+      _ensureCurrentConnection(connectionGeneration);
     } catch (error) {
       debugPrint('WebRTC: Connection failed: $error');
-      await dispose();
+      if (connectionGeneration == _connectionGeneration) {
+        await _disposeResources(resetDashboardConsent: false);
+      }
       rethrow;
+    }
+  }
+
+  void _ensureCurrentConnection(int generation) {
+    if (generation != _connectionGeneration) {
+      throw StateError('WebRTC connection attempt was cancelled');
     }
   }
 
@@ -1200,6 +1240,11 @@ class WebRTCService {
   }
 
   Future<void> dispose() async {
+    _connectionGeneration++;
+    await _disposeResources(resetDashboardConsent: true);
+  }
+
+  Future<void> _disposeResources({required bool resetDashboardConsent}) async {
     final pc = _peerConnection;
     final stream = _localStream;
     final channel = _detectionChannel;
@@ -1239,7 +1284,9 @@ class WebRTCService {
     _memoryClearRequests.clear();
     _memoryConfigurationRequests.clear();
     _dashboardLiveRequests.clear();
-    _dashboardLiveConsent = false;
+    if (resetDashboardConsent) {
+      _dashboardLiveConsent = false;
+    }
     for (final request in pendingMemorySearch) {
       if (!request.isCompleted) {
         request.completeError(StateError('Memory connection closed'));

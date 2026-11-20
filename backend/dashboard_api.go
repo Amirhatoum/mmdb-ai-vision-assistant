@@ -13,13 +13,24 @@ import (
 )
 
 type dashboardSystemResponse struct {
-	Status         string         `json:"status"`
-	Database       string         `json:"database"`
-	Memory         string         `json:"memory"`
-	Conversation   string         `json:"conversation"`
-	AI             map[string]any `json:"ai"`
-	ActiveSessions int            `json:"activeSessions"`
-	CheckedAt      time.Time      `json:"checkedAt"`
+	Status         string                     `json:"status"`
+	Database       string                     `json:"database"`
+	Memory         string                     `json:"memory"`
+	Conversation   string                     `json:"conversation"`
+	AI             map[string]any             `json:"ai"`
+	Perception     dashboardPerceptionMetrics `json:"perception"`
+	ActiveSessions int                        `json:"activeSessions"`
+	CheckedAt      time.Time                  `json:"checkedAt"`
+}
+
+type dashboardPerceptionMetrics struct {
+	Status              string  `json:"status"`
+	Requests            int64   `json:"requests"`
+	Failures            int64   `json:"failures"`
+	FailureRate         float64 `json:"failureRate"`
+	AverageProcessingMS float64 `json:"averageProcessingMs"`
+	LastProcessingMS    int64   `json:"lastProcessingMs"`
+	MaximumProcessingMS int64   `json:"maximumProcessingMs"`
 }
 
 func registerDashboardRoutes(mux *http.ServeMux) {
@@ -131,6 +142,78 @@ func requestAIHealth(ctx context.Context) map[string]any {
 	return result
 }
 
+func requestAIPerceptionMetrics(ctx context.Context) dashboardPerceptionMetrics {
+	result := dashboardPerceptionMetrics{Status: "unavailable"}
+	endpoint := strings.TrimSpace(os.Getenv("AI_METRICS_URL"))
+	if endpoint == "" {
+		healthEndpoint := strings.TrimSpace(os.Getenv("AI_HEALTH_URL"))
+		if healthEndpoint == "" {
+			healthEndpoint = "http://127.0.0.1:8000/health"
+		}
+		parsed, err := url.Parse(healthEndpoint)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+			return result
+		}
+		parsed.Path = "/metrics/perception"
+		parsed.RawPath = ""
+		parsed.RawQuery = ""
+		parsed.Fragment = ""
+		endpoint = parsed.String()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return result
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(os.Getenv("AI_SERVICE_TOKEN")))
+	client := &http.Client{
+		Timeout: 3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		return result
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return result
+	}
+	var payload struct {
+		Requests            int64   `json:"requests"`
+		Failures            int64   `json:"failures"`
+		AverageProcessingMS float64 `json:"averageProcessingMs"`
+		LastProcessingMS    int64   `json:"lastProcessingMs"`
+		MaximumProcessingMS int64   `json:"maximumProcessingMs"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(response.Body, 16*1024))
+	if decoder.Decode(&payload) != nil ||
+		payload.Requests < 0 || payload.Failures < 0 ||
+		payload.Failures > payload.Requests ||
+		payload.AverageProcessingMS < 0 || payload.AverageProcessingMS > 3_600_000 ||
+		payload.LastProcessingMS < 0 || payload.LastProcessingMS > 3_600_000 ||
+		payload.MaximumProcessingMS < 0 || payload.MaximumProcessingMS > 3_600_000 ||
+		(payload.Requests == 0 && (payload.AverageProcessingMS != 0 ||
+			payload.LastProcessingMS != 0 || payload.MaximumProcessingMS != 0)) ||
+		payload.AverageProcessingMS > float64(payload.MaximumProcessingMS) ||
+		payload.LastProcessingMS > payload.MaximumProcessingMS {
+		return result
+	}
+	failureRate := float64(0)
+	if payload.Requests > 0 {
+		failureRate = float64(payload.Failures) / float64(payload.Requests)
+	}
+	return dashboardPerceptionMetrics{
+		Status:              "ready",
+		Requests:            payload.Requests,
+		Failures:            payload.Failures,
+		FailureRate:         failureRate,
+		AverageProcessingMS: payload.AverageProcessingMS,
+		LastProcessingMS:    payload.LastProcessingMS,
+		MaximumProcessingMS: payload.MaximumProcessingMS,
+	}
+}
+
 func dashboardOverallStatus(
 	database string,
 	memory string,
@@ -156,13 +239,19 @@ func handleDashboardSystem(w http.ResponseWriter, r *http.Request) {
 	database := databaseStatus(ctx)
 	memory := memoryStoreStatus()
 	conversation := conversationStoreStatus()
-	ai := requestAIHealth(ctx)
+	aiResult := make(chan map[string]any, 1)
+	perceptionResult := make(chan dashboardPerceptionMetrics, 1)
+	go func() { aiResult <- requestAIHealth(ctx) }()
+	go func() { perceptionResult <- requestAIPerceptionMetrics(ctx) }()
+	ai := <-aiResult
+	perception := <-perceptionResult
 	writeDashboardJSON(w, http.StatusOK, dashboardSystemResponse{
 		Status:         dashboardOverallStatus(database, memory, conversation, ai),
 		Database:       database,
 		Memory:         memory,
 		Conversation:   conversation,
 		AI:             ai,
+		Perception:     perception,
 		ActiveSessions: activeVisionSessionCount(),
 		CheckedAt:      time.Now().UTC(),
 	})

@@ -104,9 +104,9 @@ than represented by mocks or configuration alone.
   why the phone-recognizer fallback remains.
 - [x] Restrict sherpa's Android native dependency graph to the supported
   official arm64 plugin, install Android SDK Platform 34 and build a real debug
-  APK from the final client source. The current 179,075,230-byte artifact has
+  APK from the final client source. The current 179,081,172-byte artifact has
   SHA-256
-  `E1208659ED0D6A8E4590242C1FD2E17F7889DE1D871738D11A01799E5A822943`,
+  `7E4DE862C4AD5968C03138A83E4D6028DC4A7944118AF7613D099D2223EE04C4`,
   application ID `com.mmdbvision.mobile`, minimum SDK 24 and target SDK 36.
   APK inspection confirms the KWS model assets and sherpa/ONNX Runtime JNI
   libraries are present; physical microphone acceptance remains paused.
@@ -164,6 +164,20 @@ than represented by mocks or configuration alone.
   configured-database availability so the operations console cannot report an
   overall `ok` while a core service is unavailable. Focused table tests and the
   complete Go regression gate pass.
+- [x] Add bounded active-session WebRTC recovery in Flutter. A transient
+  disconnect now stops alerts and stale camera actions, retries after 1, 2, 4
+  and 8 seconds, restores memory/live-view configuration, and releases the
+  camera with an explicit failure after exhaustion. Generation checks cancel
+  stale ICE/HTTP continuations so Stop Assistant remains authoritative and an
+  older attempt cannot close a newer connection. Flutter analysis and all 56
+  tests pass.
+- [x] Surface privacy-safe perception operations telemetry. The authenticated
+  dashboard now shows validated in-process AI request/failure and
+  last/average/maximum latency counters, while each owner-scoped live session
+  reports AI and capture-to-result timing. No frame, labels, questions or user
+  identifiers are added to the metrics path. Focused Go tests, the full Go
+  test/vet/build gate, all four dashboard tests and the production Vite build
+  pass.
 
 ## Active implementation work
 

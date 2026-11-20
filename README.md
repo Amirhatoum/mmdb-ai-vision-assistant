@@ -326,14 +326,16 @@ Implemented and automated/integration tested:
 - full-screen camera-first Flutter UI with foreground spoken Start/Stop,
   continuous question turns, self-speech suppression and explicit resource
   release;
-- silent-by-default observation with confirmed priority warnings and cooldowns;
+- silent-by-default observation with confirmed priority warnings, conservative
+  high-confidence pedestrian-relevant traffic-sign announcements and cooldowns;
 - authenticated WebRTC, VP8/FFmpeg decode, bounded local perception and
   question/OCR/memory commands over one user-owned session;
 - local/PostgreSQL visual memory, real pgvector semantic retrieval, conversation
   history, RLS isolation, retention/deletion and protected-media cleanup;
 - fail-closed in-memory YuNet/person anonymization before optional JPEG storage;
 - authenticated React dashboard with real backend data and mobile-controlled
-  transient live view;
+  transient live view, plus aggregate dependency health that cannot remain
+  green when AI, memory, conversation or a configured database is unavailable;
 - secure disabled-by-default ElevenLabs proxy/mobile playback with persistent
   usage limit and immediate Flutter TTS fallback;
 - local foreground sherpa-onnx Start Assistant activation plus authenticated,
@@ -343,18 +345,22 @@ Implemented and automated/integration tested:
   specialists with measured limitations, plus a relative depth contract;
 - authenticated YOLOE-26 text-prompt search for explicit object-finding
   requests, isolated from continuous warnings and never treating a miss as
-  clearance.
+  clearance;
+- bounded database startup retry so ordinary PostgreSQL recovery does not
+  strand the backend in local fallback until a manual restart.
 
 Validated earlier on a TECNO KF8 Android 11 device: secure debug provisioning,
 camera-to-WebRTC transport, real YOLO inference, OCR transport, a grounded local
 question, English STT partial/final handling, Stop/Restart cleanup, and truthful
 Arabic-locale-unavailable guidance. The latest dashboard/privacy/natural-voice
-changes have an automated debug APK build but still require a new physical run.
+changes have an automated debug APK build and install/launch smoke test but
+still require an unlocked interactive camera/voice run.
 
 External blockers remain exact and visible: no paid ElevenLabs/Gemini approval
 or credentials; no validated curb/stair/drain/drop-off specialist; no validated
-Arabic keyword checkpoint; no connected Android/iOS device; and no production
-identity, TLS/TURN, signing or deployment environment. The YOLOE encoder and
+Arabic keyword checkpoint; no completed unlocked Android or iOS acceptance for
+the latest build; and no production identity, TLS/TURN, signing or deployment
+environment. The YOLOE encoder and
 Cityscapes-derived semantic checkpoint are research/non-commercial assets and
 must be replaced or relicensed for commercial use. Acquired models are pinned,
 locally measured and documented with failures; phone recognizer/TTS remains

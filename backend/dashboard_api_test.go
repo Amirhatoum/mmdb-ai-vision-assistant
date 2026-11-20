@@ -76,3 +76,52 @@ func TestDashboardLiveFrameRequiresExplicitCurrentConsent(t *testing.T) {
 			withConsent.Header().Get("Content-Type"), len(withConsent.Body.Bytes()))
 	}
 }
+
+func TestDashboardOverallStatusRequiresEveryCoreService(t *testing.T) {
+	tests := []struct {
+		name         string
+		database     string
+		memory       string
+		conversation string
+		ai           map[string]any
+		expected     string
+	}{
+		{
+			name: "all ready", database: "ready", memory: "postgres-vector",
+			conversation: "postgres", ai: map[string]any{"status": "ok"}, expected: "ok",
+		},
+		{
+			name: "database unavailable", database: "unavailable", memory: "local-text",
+			conversation: "local-text", ai: map[string]any{"status": "ok"}, expected: "degraded",
+		},
+		{
+			name: "memory unavailable", database: "disabled", memory: "unavailable",
+			conversation: "local-text", ai: map[string]any{"status": "ok"}, expected: "degraded",
+		},
+		{
+			name: "conversation unavailable", database: "ready", memory: "postgres-vector",
+			conversation: "unavailable", ai: map[string]any{"status": "ok"}, expected: "degraded",
+		},
+		{
+			name: "AI unavailable", database: "ready", memory: "postgres-vector",
+			conversation: "postgres", ai: map[string]any{"status": "unavailable"}, expected: "degraded",
+		},
+		{
+			name: "AI response missing status", database: "ready", memory: "postgres-vector",
+			conversation: "postgres", ai: map[string]any{}, expected: "degraded",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			actual := dashboardOverallStatus(
+				test.database,
+				test.memory,
+				test.conversation,
+				test.ai,
+			)
+			if actual != test.expected {
+				t.Fatalf("expected %q, got %q", test.expected, actual)
+			}
+		})
+	}
+}

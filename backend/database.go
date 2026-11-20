@@ -14,6 +14,62 @@ import (
 
 var databasePool *pgxpool.Pool
 
+const (
+	databaseStartupAttempts = 8
+	databaseAttemptTimeout  = 5 * time.Second
+	databaseRetryDelay      = 1500 * time.Millisecond
+)
+
+type databaseConnector func(context.Context) error
+
+func connectDatabaseWithRetry(
+	ctx context.Context,
+	attempts int,
+	attemptTimeout time.Duration,
+	retryDelay time.Duration,
+	connect databaseConnector,
+) error {
+	if attempts < 1 {
+		attempts = 1
+	}
+	if attemptTimeout <= 0 {
+		attemptTimeout = databaseAttemptTimeout
+	}
+	if retryDelay < 0 {
+		retryDelay = 0
+	}
+
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		attemptContext, cancel := context.WithTimeout(ctx, attemptTimeout)
+		lastErr = connect(attemptContext)
+		cancel()
+		if lastErr == nil {
+			return nil
+		}
+		if attempt == attempts {
+			break
+		}
+
+		timer := time.NewTimer(retryDelay)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return fmt.Errorf("connect to database after %d attempts: %w", attempts, lastErr)
+}
+
 func connectDatabase(ctx context.Context) error {
 	databaseURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	if databaseURL == "" && strings.TrimSpace(os.Getenv("PGHOST")) == "" {

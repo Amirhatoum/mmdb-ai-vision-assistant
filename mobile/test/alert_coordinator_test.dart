@@ -127,28 +127,126 @@ void main() {
     expect(spoken.single, isNot(contains('safe')));
   });
 
-  test('confirmed specialized hazard interrupts a conversational answer', () async {
+  test(
+    'confirmed specialized hazard interrupts a conversational answer',
+    () async {
+      var now = origin;
+      var cancellations = 0;
+      final spoken = <String>[];
+      final coordinator = SceneAlertCoordinator(
+        speaker: (text, _) async => spoken.add(text),
+        cancelSpeech: () async => cancellations++,
+        now: () => now,
+      )..startSession();
+
+      await coordinator.beginExplicitResponse();
+      coordinator.processDetections(
+        obstacleResult(now, name: 'stairs', kind: 'hazard'),
+      );
+      now = now.add(const Duration(seconds: 1));
+      coordinator.processDetections(
+        obstacleResult(now, name: 'stairs', kind: 'hazard'),
+      );
+      await coordinator.idle;
+
+      expect(cancellations, 1);
+      expect(spoken.single, contains('Possible stairs ahead'));
+    },
+  );
+
+  VisionResult trafficSignResult(
+    DateTime capturedAt, {
+    String name = 'roadwork sign',
+    double confidence = 0.92,
+    String position = 'center',
+  }) {
+    return VisionResult(
+      capturedAt: capturedAt,
+      processedAt: capturedAt.add(const Duration(milliseconds: 80)),
+      objects: [
+        VisionDetection(
+          name: name,
+          confidence: confidence,
+          kind: 'traffic-sign',
+          spatialPosition: position,
+          relativeProximity: 'unknown',
+          visualPriority: 'medium',
+          box: const NormalizedBox(
+            left: 0.35,
+            top: 0.2,
+            right: 0.65,
+            bottom: 0.7,
+          ),
+        ),
+      ],
+    );
+  }
+
+  test(
+    'confirmed pedestrian-relevant sign uses uncertainty language',
+    () async {
+      var now = origin;
+      final spoken = <String>[];
+      final coordinator = SceneAlertCoordinator(
+        speaker: (text, _) async => spoken.add(text),
+        cancelSpeech: () async {},
+        now: () => now,
+      )..startSession();
+
+      coordinator.processDetections(trafficSignResult(now));
+      now = now.add(const Duration(seconds: 1));
+      coordinator.processDetections(trafficSignResult(now));
+      await coordinator.idle;
+
+      expect(spoken, ['Possible roadwork sign ahead.']);
+      expect(spoken.single.toLowerCase(), isNot(contains('safe')));
+    },
+  );
+
+  test('low-confidence and unsupported traffic signs remain silent', () async {
     var now = origin;
-    var cancellations = 0;
     final spoken = <String>[];
     final coordinator = SceneAlertCoordinator(
       speaker: (text, _) async => spoken.add(text),
-      cancelSpeech: () async => cancellations++,
+      cancelSpeech: () async {},
       now: () => now,
     )..startSession();
 
-    await coordinator.beginExplicitResponse();
+    coordinator.processDetections(trafficSignResult(now, confidence: 0.7));
+    now = now.add(const Duration(seconds: 1));
+    coordinator.processDetections(trafficSignResult(now, confidence: 0.7));
+    now = now.add(const Duration(seconds: 1));
     coordinator.processDetections(
-      obstacleResult(now, name: 'stairs', kind: 'hazard'),
+      trafficSignResult(now, name: 'speed limit sign'),
     );
     now = now.add(const Duration(seconds: 1));
     coordinator.processDetections(
-      obstacleResult(now, name: 'stairs', kind: 'hazard'),
+      trafficSignResult(now, name: 'speed limit sign'),
     );
     await coordinator.idle;
 
-    expect(cancellations, 1);
-    expect(spoken.single, contains('Possible stairs ahead'));
+    expect(spoken, isEmpty);
+  });
+
+  test('Arabic traffic-sign alert remains explicitly uncertain', () async {
+    var now = origin;
+    final spoken = <String>[];
+    final coordinator = SceneAlertCoordinator(
+      speaker: (text, _) async => spoken.add(text),
+      cancelSpeech: () async {},
+      now: () => now,
+    )..startSession(language: 'ar');
+
+    coordinator.processDetections(
+      trafficSignResult(now, name: 'pedestrian crossing sign'),
+    );
+    now = now.add(const Duration(seconds: 1));
+    coordinator.processDetections(
+      trafficSignResult(now, name: 'pedestrian crossing sign'),
+    );
+    await coordinator.idle;
+
+    expect(spoken.single, 'قد تكون هناك إشارة ممر مشاة في الأمام.');
   });
 
   VisionResult dogResult(DateTime capturedAt, {double center = 0.5}) {

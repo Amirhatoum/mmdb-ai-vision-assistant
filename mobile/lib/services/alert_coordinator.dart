@@ -15,8 +15,10 @@ class AlertConfig {
   final Duration barrierCooldown;
   final Duration obstacleCooldown;
   final Duration hazardCooldown;
+  final Duration trafficSignCooldown;
   final double obstacleConfidence;
   final double hazardConfidence;
+  final double trafficSignConfidence;
 
   const AlertConfig({
     this.maximumAge = const Duration(seconds: 8),
@@ -29,8 +31,10 @@ class AlertConfig {
     this.barrierCooldown = const Duration(seconds: 30),
     this.obstacleCooldown = const Duration(seconds: 18),
     this.hazardCooldown = const Duration(seconds: 12),
+    this.trafficSignCooldown = const Duration(seconds: 45),
     this.obstacleConfidence = 0.55,
     this.hazardConfidence = 0.45,
+    this.trafficSignConfidence = 0.85,
   });
 }
 
@@ -139,6 +143,7 @@ class SceneAlertCoordinator {
     if (!_active || _muted || !_isFresh(result.capturedAt)) return;
 
     _processPriorityObstacle(result);
+    _processTrafficSign(result);
 
     final dogs = result.objects.where(
       (item) =>
@@ -170,6 +175,45 @@ class SceneAlertCoordinator {
       priority: 1,
       allowStateChangeDuringCooldown: false,
       text: _dogMessage(direction, tentative: tentative),
+    );
+  }
+
+  void _processTrafficSign(VisionResult result) {
+    const supported = {
+      'roadwork sign',
+      'pedestrian crossing sign',
+      'children crossing sign',
+      'poor road surface sign',
+      'stop sign',
+      'yield sign',
+    };
+    final candidates = result.objects
+        .where(
+          (item) =>
+              item.kind == 'traffic-sign' &&
+              item.box != null &&
+              item.confidence >= config.trafficSignConfidence &&
+              supported.contains(item.name.toLowerCase()),
+        )
+        .toList(growable: false);
+    if (candidates.isEmpty) return;
+
+    candidates.sort(
+      (left, right) => right.confidence.compareTo(left.confidence),
+    );
+    final candidate = candidates.first;
+    final name = candidate.name.toLowerCase();
+    final direction = candidate.spatialPosition == 'unknown'
+        ? _direction(candidate.box!)
+        : candidate.spatialPosition;
+    _confirm(
+      feature: 'traffic-sign:$name',
+      state: direction,
+      observedAt: result.capturedAt,
+      cooldown: config.trafficSignCooldown,
+      priority: 3,
+      allowStateChangeDuringCooldown: false,
+      text: _trafficSignMessage(name, direction),
     );
   }
 
@@ -252,6 +296,32 @@ class SceneAlertCoordinator {
       return 'Possible $name $where. Proceed carefully.';
     }
     return 'A $name is $where and may obstruct your path.';
+  }
+
+  String _trafficSignMessage(String name, String direction) {
+    if (_language == 'ar') {
+      final localizedName = switch (name) {
+        'roadwork sign' => 'إشارة أعمال طرق',
+        'pedestrian crossing sign' => 'إشارة ممر مشاة',
+        'children crossing sign' => 'إشارة عبور أطفال',
+        'poor road surface sign' => 'إشارة سطح طريق سيئ',
+        'stop sign' => 'إشارة توقف',
+        'yield sign' => 'إشارة إفساح الطريق',
+        _ => 'إشارة مرور',
+      };
+      final where = switch (direction) {
+        'left' => 'على اليسار',
+        'right' => 'على اليمين',
+        _ => 'في الأمام',
+      };
+      return 'قد تكون هناك $localizedName $where.';
+    }
+    final where = switch (direction) {
+      'left' => 'to your left',
+      'right' => 'to your right',
+      _ => 'ahead',
+    };
+    return 'Possible $name $where.';
   }
 
   void processScene(SceneObservation observation) {

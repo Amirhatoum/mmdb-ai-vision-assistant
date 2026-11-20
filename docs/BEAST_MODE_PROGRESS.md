@@ -1,6 +1,6 @@
 # MMDB Vision completion progress
 
-Last updated: 2026-11-19
+Last updated: 2026-11-20
 Branch: `beast-mode-upgrade`
 
 This file is the continuity ledger for the full-product implementation. A
@@ -104,8 +104,9 @@ than represented by mocks or configuration alone.
   why the phone-recognizer fallback remains.
 - [x] Restrict sherpa's Android native dependency graph to the supported
   official arm64 plugin, install Android SDK Platform 34 and build a real debug
-  APK from the final client source. The 154,801,049-byte artifact has SHA-256
-  `5FA67EF6241B445DDE29884262DDB7008B7B3788B8AF753E3AEA7370B2F016F9`,
+  APK from the final client source. The current 179,075,230-byte artifact has
+  SHA-256
+  `E1208659ED0D6A8E4590242C1FD2E17F7889DE1D871738D11A01799E5A822943`,
   application ID `com.mmdbvision.mobile`, minimum SDK 24 and target SDK 36.
   APK inspection confirms the KWS model assets and sherpa/ONNX Runtime JNI
   libraries are present; physical microphone acceptance remains paused.
@@ -148,6 +149,21 @@ than represented by mocks or configuration alone.
   and all 50 Flutter tests pass. The protected Compose containers and named
   PostgreSQL volume were not recreated; their original container identities
   returned healthy after Docker Desktop recovered from host disk exhaustion.
+- [x] Add bounded backend database startup recovery after a real cold-start
+  race left PostgreSQL healthy but the backend permanently degraded. The
+  backend now performs up to eight cancellation-aware, five-second connection
+  attempts across a bounded 45-second startup window before selecting its
+  local fallback. Focused retry/failure/cancellation tests and the full Go
+  test/vet/build gate pass.
+- [x] Connect validated traffic-sign detections to conservative mobile speech.
+  Roadwork, pedestrian/children crossing, poor-surface, stop and yield signs
+  require confidence >=0.85 plus two distinct frames, use a 45-second cooldown
+  and explicitly uncertain English/Arabic wording. Low-confidence and
+  unsupported signs remain silent; Flutter analysis and all 53 tests pass.
+- [x] Make dashboard system health aggregate AI, memory, conversation and
+  configured-database availability so the operations console cannot report an
+  overall `ok` while a core service is unavailable. Focused table tests and the
+  complete Go regression gate pass.
 
 ## Active implementation work
 
@@ -167,7 +183,11 @@ than represented by mocks or configuration alone.
 - The qualified sherpa checkpoint is English-only. No suitably licensed and
   validated Arabic keyword checkpoint was found, so Arabic foreground start
   uses the installed phone recognizer instead of an unsupported claim.
-- No physical Android/iOS device is connected in the current environment.
+- An Android device was reachable over ADB on 2026-11-19; automated APK
+  install/launch, manifest/permission checks and crash-log inspection passed,
+  but the secure lock screen prevented visual, spoken and audible acceptance.
+  It disconnected before the 2026-11-20 build could be installed. No iOS
+  device is connected.
 - Production TLS/TURN, signing, deployment identity and secret-manager values
   are not available.
 - Flutter analysis/tests and arm64 sherpa APK packaging pass, but packaging

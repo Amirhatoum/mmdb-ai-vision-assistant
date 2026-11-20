@@ -54,8 +54,14 @@ func main() {
 		return
 	}
 
-	databaseContext, databaseCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	if err := connectDatabase(databaseContext); err != nil {
+	databaseContext, databaseCancel := context.WithTimeout(context.Background(), 45*time.Second)
+	if err := connectDatabaseWithRetry(
+		databaseContext,
+		databaseStartupAttempts,
+		databaseAttemptTimeout,
+		databaseRetryDelay,
+		connectDatabase,
+	); err != nil {
 		fmt.Println(
 			"Database unavailable; local memory fallback will be attempted and core vision will continue:",
 			err,

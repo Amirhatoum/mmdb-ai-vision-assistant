@@ -131,6 +131,22 @@ func requestAIHealth(ctx context.Context) map[string]any {
 	return result
 }
 
+func dashboardOverallStatus(
+	database string,
+	memory string,
+	conversation string,
+	ai map[string]any,
+) string {
+	if database == "unavailable" || memory == "unavailable" || conversation == "unavailable" {
+		return "degraded"
+	}
+	aiStatus, ok := ai["status"].(string)
+	if !ok || aiStatus != "ok" {
+		return "degraded"
+	}
+	return "ok"
+}
+
 func handleDashboardSystem(w http.ResponseWriter, r *http.Request) {
 	if !methodAllowed(w, r, http.MethodGet) {
 		return
@@ -138,16 +154,15 @@ func handleDashboardSystem(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
 	database := databaseStatus(ctx)
-	status := "ok"
-	if database == "unavailable" || memoryStoreStatus() == "unavailable" {
-		status = "degraded"
-	}
+	memory := memoryStoreStatus()
+	conversation := conversationStoreStatus()
+	ai := requestAIHealth(ctx)
 	writeDashboardJSON(w, http.StatusOK, dashboardSystemResponse{
-		Status:         status,
+		Status:         dashboardOverallStatus(database, memory, conversation, ai),
 		Database:       database,
-		Memory:         memoryStoreStatus(),
-		Conversation:   conversationStoreStatus(),
-		AI:             requestAIHealth(ctx),
+		Memory:         memory,
+		Conversation:   conversation,
+		AI:             ai,
 		ActiveSessions: activeVisionSessionCount(),
 		CheckedAt:      time.Now().UTC(),
 	})

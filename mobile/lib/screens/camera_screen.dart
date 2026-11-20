@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../services/alert_coordinator.dart';
+import '../services/best_effort_cleanup.dart';
 import '../services/connection_recovery_guidance.dart';
 import '../services/connection_recovery_policy.dart';
 import '../services/keyword_activation_service.dart';
 import '../services/location_service.dart';
 import '../services/ocr_language.dart';
+import '../services/resource_cleanup_guidance.dart';
 import '../services/speech_service.dart';
 import '../services/startup_failure_guidance.dart';
 import '../services/voice_command_processor.dart';
@@ -65,6 +67,7 @@ class _CameraScreenState extends State<CameraScreen>
   bool _offlineWakeReady = false;
   bool _offlineWakeUnavailable = false;
   bool _naturalVoiceEnabled = false;
+  bool _resourceCleanupFailed = false;
 
   String _status = 'Ready to start';
   String? _errorMessage;
@@ -151,6 +154,7 @@ class _CameraScreenState extends State<CameraScreen>
     if (!mounted ||
         !_handsFreeEnabled ||
         _speechMuted ||
+        _resourceCleanupFailed ||
         _isStopping ||
         (_assistantActive && !_connectionReady) ||
         _voiceUnderstanding ||
@@ -1140,7 +1144,11 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Future<void> _startAssistant() async {
-    if (!_rendererReady || _isStarting || _isStopping || _assistantActive) {
+    if (!_rendererReady ||
+        _isStarting ||
+        _isStopping ||
+        _assistantActive ||
+        _resourceCleanupFailed) {
       return;
     }
 
@@ -1409,6 +1417,7 @@ class _CameraScreenState extends State<CameraScreen>
     ++_voiceTurnId;
     _ocrTimeout?.cancel();
     await alertCoordinator.cancelSession();
+    var cleanupSucceeded = false;
 
     setState(() {
       _isStopping = true;
@@ -1438,9 +1447,11 @@ class _CameraScreenState extends State<CameraScreen>
     try {
       _renderer.srcObject = null;
 
-      await speechService.stopListening();
-      await speechService.stopSpeaking();
-      await webRTCService.dispose();
+      await runBestEffortCleanup([
+        () => speechService.stopListening(),
+        () => speechService.stopSpeaking(),
+        () => webRTCService.dispose(),
+      ]);
 
       if (!mounted) return;
 
@@ -1451,17 +1462,23 @@ class _CameraScreenState extends State<CameraScreen>
       if (finalAnnouncement != null) {
         await _announceStatus(finalAnnouncement, stopSession);
       }
-    } catch (error) {
+      cleanupSucceeded = true;
+    } catch (_) {
       if (!mounted) return;
 
+      final guidance = ResourceCleanupGuidance.forLanguage(_speechLanguage);
       setState(() {
-        _status = 'Unable to stop cleanly';
-        _errorMessage = error.toString();
+        _resourceCleanupFailed = true;
+        _status = 'Restart MMDB Vision';
+        _errorMessage = guidance.displayMessage;
       });
+      await _announceStatus(guidance.spokenMessage, stopSession);
     } finally {
       if (mounted) {
         setState(() => _isStopping = false);
-        _scheduleHandsFreeListening(const Duration(milliseconds: 700));
+        if (cleanupSucceeded) {
+          _scheduleHandsFreeListening(const Duration(milliseconds: 700));
+        }
       }
     }
   }
@@ -2398,7 +2415,7 @@ class _CameraScreenState extends State<CameraScreen>
 
   @override
   Widget build(BuildContext context) {
-    final busy = _isStarting || _isStopping;
+    final busy = _isStarting || _isStopping || _resourceCleanupFailed;
 
     return Scaffold(
       backgroundColor: const Color(0xFF0F172A),

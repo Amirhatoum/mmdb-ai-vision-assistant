@@ -104,9 +104,9 @@ than represented by mocks or configuration alone.
   why the phone-recognizer fallback remains.
 - [x] Restrict sherpa's Android native dependency graph to the supported
   official arm64 plugin, install Android SDK Platform 34 and build a real debug
-  APK from the final client source. The current 179,090,869-byte artifact has
+  APK from the final client source. The current 179,093,995-byte artifact has
   SHA-256
-  `0412AC9662F10FFD518AF88904BD8D348D1E63249913026A25D016F9BF5263DC`,
+  `C03EBC1ED67304DAB833A3638208E2D62D173F38741FDEE433A358EF113072FC`,
   application ID `com.mmdbvision.mobile`, minimum SDK 24 and target SDK 36.
   APK inspection confirms the KWS model assets and sherpa/ONNX Runtime JNI
   libraries are present; physical microphone acceptance remains paused.
@@ -239,9 +239,18 @@ than represented by mocks or configuration alone.
   message that says the camera is off before Start Assistant listening rearms.
   Status speech is coordinated as an explicit response, so routine perception
   alerts wait and only fresh queued evidence resumes afterward. Flutter
-  analysis, all 71 tests and the arm64 APK build pass. The current
+  analysis, all 71 tests and the arm64 APK build pass. That
   179,090,869-byte artifact has SHA-256
   `0412AC9662F10FFD518AF88904BD8D348D1E63249913026A25D016F9BF5263DC`.
+- [x] Make Stop Assistant cleanup best-effort and privacy-preserving. Speech
+  input/output, data channel, peer connection, every camera track, media stream
+  and final peer disposal are all attempted even when an earlier step fails;
+  the first error is rethrown only after all attempts. A residual failure
+  disables restart and hands-free rearming, hides raw exception details, and
+  gives bounded English/Arabic guidance to close the app if a privacy indicator
+  remains active. Flutter analysis, all 76 tests and the arm64 APK build pass.
+  The current 179,093,995-byte artifact has SHA-256
+  `C03EBC1ED67304DAB833A3638208E2D62D173F38741FDEE433A358EF113072FC`.
 
 ## Active implementation work
 

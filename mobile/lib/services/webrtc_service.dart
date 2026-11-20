@@ -6,6 +6,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:http/http.dart' as http;
 
 import 'auth_service.dart';
+import 'best_effort_cleanup.dart';
 import 'development_config_service.dart';
 import 'signaling_preflight_service.dart';
 
@@ -1321,24 +1322,28 @@ class WebRTCService {
     if (channel != null) {
       channel.onMessage = null;
       channel.onDataChannelState = null;
-      await channel.close();
     }
-
     if (pc != null) {
       pc.onConnectionState = null;
       pc.onIceConnectionState = null;
       pc.onIceGatheringState = null;
-      await pc.close();
     }
 
-    if (stream != null) {
-      for (final track in stream.getTracks()) {
-        await track.stop();
-      }
-
-      await stream.dispose();
-    }
-
-    await pc?.dispose();
+    await runBestEffortCleanup([
+      if (channel != null) () => channel.close(),
+      if (pc != null) () => pc.close(),
+      if (stream != null)
+        () async {
+          final tracks = stream.getTracks();
+          await runBestEffortCleanup(
+            tracks.map(
+              (track) =>
+                  () => track.stop(),
+            ),
+          );
+        },
+      if (stream != null) () => stream.dispose(),
+      if (pc != null) () => pc.dispose(),
+    ]);
   }
 }

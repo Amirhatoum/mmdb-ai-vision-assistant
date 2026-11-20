@@ -170,6 +170,11 @@ Transient sessions still use bounded 1/2/4/8-second recovery. A successful
 recovery is announced once; exhaustion announces that the camera is off before
 hands-free start listening resumes. Routine alerts wait for these status
 messages and continue afterward only if their evidence is still fresh.
+Stop Assistant uses best-effort cleanup across recognition, speech, data
+channel, peer connection, camera tracks and media streams. An early cleanup
+error cannot skip later camera-release attempts; if any step still reports a
+failure, restart is disabled and bounded privacy guidance asks the user to
+close the app if a platform privacy indicator remains active.
 
 Press `q` in the Flutter terminal to stop the app and all services. A normal
 camera-only run explicitly disables inherited database variables. Pass

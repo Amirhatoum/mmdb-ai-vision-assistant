@@ -146,6 +146,9 @@ Use `-ValidateOnly` to check the local virtual environment, Go, Flutter,
 FFmpeg, model assets, disk space, ADB and device selection without starting
 services. The launcher does not read or modify `.env`, download models, invoke
 Docker, or require PostgreSQL or Gemini for camera, local YOLO and OCR.
+Before a phone is available, use `-ValidateOnly -HostOnly` to run every host
+and asset check while explicitly skipping physical-device selection. `-HostOnly`
+is rejected for real launches so it cannot weaken installation safeguards.
 
 For every run it creates independent random development-only JWT and service
 secrets in memory, builds and starts the Go and Python services, waits for their

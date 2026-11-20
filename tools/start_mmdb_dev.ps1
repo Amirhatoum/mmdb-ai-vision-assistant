@@ -7,7 +7,9 @@ param(
 
     [switch]$EnableDatabase,
 
-    [switch]$ValidateOnly
+    [switch]$ValidateOnly,
+
+    [switch]$HostOnly
 )
 
 Set-StrictMode -Version Latest
@@ -436,6 +438,10 @@ foreach ($requiredDirectory in @($aiDirectory, $backendDirectory, $mobileDirecto
 }
 
 try {
+    if ($HostOnly -and -not $ValidateOnly) {
+        throw "-HostOnly is valid only together with -ValidateOnly."
+    }
+
     $pythonPath = Join-Path $aiDirectory ".venv\Scripts\python.exe"
     if (-not (Test-Path -LiteralPath $pythonPath -PathType Leaf)) {
         throw "The existing Python virtual environment is missing at $pythonPath. Create it deliberately before launching; this script will not download large AI dependencies."
@@ -473,15 +479,22 @@ try {
         throw "YOLO model weights are missing at $modelPath. The launcher will not download them automatically."
     }
 
-    $script:MMDBSelectedDevice = Get-MMDBAndroidDevice `
-        -FlutterPath $flutterPath `
-        -RequestedId $DeviceId
-    & $script:MMDBAdbPath -s $script:MMDBSelectedDevice.id get-state | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "ADB cannot communicate with device $($script:MMDBSelectedDevice.id)."
+    if (-not $HostOnly) {
+        $script:MMDBSelectedDevice = Get-MMDBAndroidDevice `
+            -FlutterPath $flutterPath `
+            -RequestedId $DeviceId
+        & $script:MMDBAdbPath -s $script:MMDBSelectedDevice.id get-state | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "ADB cannot communicate with device $($script:MMDBSelectedDevice.id)."
+        }
     }
 
-    $developmentUserId = Get-MMDBDevelopmentUserId
+    $developmentUserId = if ($HostOnly) {
+        $null
+    }
+    else {
+        Get-MMDBDevelopmentUserId
+    }
     $repoDrive = Get-PSDrive -Name ([IO.Path]::GetPathRoot($repoRoot).Substring(0, 1))
     $freeGigabytes = [Math]::Round($repoDrive.Free / 1GB, 2)
     if ($freeGigabytes -lt 2) {
@@ -489,8 +502,13 @@ try {
     }
     Write-Host "Repository: $repoRoot"
     Write-Host "Free disk space: $freeGigabytes GB (no Docker images or models will be downloaded)"
-    Write-Host "Android device: $($script:MMDBSelectedDevice.name) [$($script:MMDBSelectedDevice.id)]"
-    Write-Host "Development identity: stable LocalAppData UUID"
+    if ($HostOnly) {
+        Write-Host "Android device: skipped by explicit host-only validation"
+    }
+    else {
+        Write-Host "Android device: $($script:MMDBSelectedDevice.name) [$($script:MMDBSelectedDevice.id)]"
+        Write-Host "Development identity: stable LocalAppData UUID"
+    }
     Write-Host "YOLO weights: local file present ($((Get-Item -LiteralPath $modelPath).Length) bytes)"
 
     $ocrModelDirectory = Join-Path $env:USERPROFILE ".EasyOCR\model"
@@ -504,7 +522,8 @@ try {
     }
 
     if ($ValidateOnly) {
-        Write-Host "MMDB development prerequisites are valid." -ForegroundColor Green
+        $scope = if ($HostOnly) { "host" } else { "host and Android device" }
+        Write-Host "MMDB $scope prerequisites are valid." -ForegroundColor Green
         return
     }
 

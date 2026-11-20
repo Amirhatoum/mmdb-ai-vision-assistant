@@ -259,6 +259,13 @@ than represented by mocks or configuration alone.
   longer masks the primary error when a device disconnects. PowerShell parsing,
   a negative unreachable-backend/no-device runner test and the isolated real
   AI/Go/JWT/preflight audit pass.
+- [x] Add explicit host-only launcher validation for hardware-independent
+  readiness. `-ValidateOnly -HostOnly` now verifies the real Python AI imports,
+  Go, Flutter, FFmpeg, ADB tooling, disk threshold, local YOLO checkpoint and
+  English/Arabic OCR assets without requiring a connected phone. The flag is
+  rejected outside validation so it cannot bypass physical-device safeguards.
+  PowerShell parsing, the full host validation and the negative real-launch
+  guard test pass.
 
 ## Active implementation work
 

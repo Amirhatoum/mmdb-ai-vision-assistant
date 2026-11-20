@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import 'auth_service.dart';
 import 'development_config_service.dart';
+import 'signaling_preflight_service.dart';
 
 class VisionDetection {
   final String name;
@@ -593,13 +594,17 @@ class VisualMemoryObservationSaved {
 class WebRTCService {
   final AuthService _authService;
   final DevelopmentConfigService _developmentConfigService;
+  final SignalingPreflightService _signalingPreflightService;
 
   WebRTCService({
     AuthService? authService,
     DevelopmentConfigService? developmentConfigService,
+    SignalingPreflightService? signalingPreflightService,
   }) : _authService = authService ?? AuthService(),
        _developmentConfigService =
-           developmentConfigService ?? DevelopmentConfigService.instance;
+           developmentConfigService ?? DevelopmentConfigService.instance,
+       _signalingPreflightService =
+           signalingPreflightService ?? const SignalingPreflightService();
 
   static const String _configuredSignalingUrl = String.fromEnvironment(
     'MMDB_SIGNALING_URL',
@@ -701,6 +706,11 @@ class WebRTCService {
 
       // Validate before requesting camera access or creating a peer connection.
       final authorization = await _authService.authorizationHeaderAsync();
+      _ensureCurrentConnection(connectionGeneration);
+      await _signalingPreflightService.verify(
+        signaling: uri,
+        authorization: authorization,
+      );
       _ensureCurrentConnection(connectionGeneration);
 
       final configuredIceUrls = iceUrls

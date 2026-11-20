@@ -104,9 +104,9 @@ than represented by mocks or configuration alone.
   why the phone-recognizer fallback remains.
 - [x] Restrict sherpa's Android native dependency graph to the supported
   official arm64 plugin, install Android SDK Platform 34 and build a real debug
-  APK from the final client source. The current 179,081,542-byte artifact has
+  APK from the final client source. The current 179,085,288-byte artifact has
   SHA-256
-  `026FBD1437D7F07910956127E9CD1384B295A29AACE94229231186E2CDDC5195`,
+  `E42EE699D1E051D5EB70D9FE6B9831054BF84445616F6EABA977A555E223CF43`,
   application ID `com.mmdbvision.mobile`, minimum SDK 24 and target SDK 36.
   APK inspection confirms the KWS model assets and sherpa/ONNX Runtime JNI
   libraries are present; physical microphone acceptance remains paused.
@@ -204,7 +204,7 @@ than represented by mocks or configuration alone.
   release explicitly rejects cleartext traffic while a scoped debug-manifest
   override retains the ADB-reversed local HTTP workflow. Both merged manifests
   were inspected after successful Gradle processing. Flutter analysis and all
-  58 tests pass; the rebuilt arm64 debug APK is 179,081,542 bytes with SHA-256
+  58 tests pass; that arm64 debug APK was 179,081,542 bytes with SHA-256
   `026FBD1437D7F07910956127E9CD1384B295A29AACE94229231186E2CDDC5195`.
 - [x] Restore a coherent native one-command development runtime. The launcher
   now pins and later restores every local AI endpoint, including object search,
@@ -216,6 +216,15 @@ than represented by mocks or configuration alone.
   an isolated AI/Go audit with deliberately poisoned inherited endpoints. The
   supported launcher passes Python, Go, Flutter and FFmpeg preflight and stops
   truthfully at the currently disconnected physical Android device.
+- [x] Add an authenticated mobile compatibility preflight before camera access.
+  The rate-limited, non-cacheable Go endpoint reports exact signaling and data
+  channel protocol versions; Flutter validates a bounded response within five
+  seconds and maps unreachable, rejected, stale or incompatible backends to
+  actionable errors before constructing WebRTC or opening the camera. Go
+  test/vet/build, Flutter analysis, all 63 Flutter tests, the isolated real
+  authenticated route audit and the arm64 APK build pass. The current artifact
+  is 179,085,288 bytes with SHA-256
+  `E42EE699D1E051D5EB70D9FE6B9831054BF84445616F6EABA977A555E223CF43`.
 
 ## Active implementation work
 

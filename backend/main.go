@@ -80,6 +80,13 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
+	protectedMobilePreflight := requireSecureTransport(
+		rateLimit(
+			newIPRateLimiter(30, time.Minute),
+			requireAuthentication(http.HandlerFunc(mobilePreflightHandler)),
+		),
+	)
+	mux.Handle("/api/v1/mobile/preflight", protectedMobilePreflight)
 
 	offerHandler := http.HandlerFunc(webrtcOfferHandler)
 	protectedOffer := requireSecureTransport(

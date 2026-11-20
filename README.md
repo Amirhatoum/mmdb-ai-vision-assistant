@@ -158,6 +158,10 @@ non-secret development user UUID is kept under the Windows user's LocalAppData.
 Every Go-to-AI endpoint is pinned to the same loopback service for the run and
 the caller's prior environment is restored on exit, preventing stale shell
 variables from splitting one session across different AI services.
+On Start Assistant, the app performs a five-second authenticated protocol
+preflight before requesting camera access. Unreachable, unauthorized, stale or
+incompatible backends therefore fail with an actionable message instead of
+opening the camera and waiting through WebRTC negotiation.
 
 Press `q` in the Flutter terminal to stop the app and all services. A normal
 camera-only run explicitly disables inherited database variables. Pass

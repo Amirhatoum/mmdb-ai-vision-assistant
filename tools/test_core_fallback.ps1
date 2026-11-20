@@ -234,15 +234,32 @@ try {
         throw "Optional provider components were not disabled."
     }
 
+    $mobileToken = (& $python `
+        (Join-Path $repoRoot "tools\generate_dev_token.py") `
+        --user-id "11111111-1111-4111-8111-111111111111" `
+        --lifetime-seconds 300) -join ""
+    $mobilePreflight = Invoke-RestMethod `
+        -Uri "http://127.0.0.1:$BackendPort/api/v1/mobile/preflight" `
+        -Headers @{ Authorization = "Bearer $mobileToken" } `
+        -TimeoutSec 5
+    if ($mobilePreflight.status -ne "ready" -or
+        $mobilePreflight.service -ne "mmdb-backend" -or
+        $mobilePreflight.signalingProtocol -ne 1 -or
+        $mobilePreflight.dataChannelProtocol -ne 1) {
+        throw "Authenticated mobile preflight is incompatible."
+    }
+
     $logs = (
         Get-Content `
             -LiteralPath $aiStdout, $aiStderr, $backendStdout, $backendStderr `
             -Raw
     ) -join [Environment]::NewLine
     if ($logs.Contains($env:AI_SERVICE_TOKEN) -or
-        $logs.Contains($env:MMDB_JWT_SECRET)) {
+        $logs.Contains($env:MMDB_JWT_SECRET) -or
+        $logs.Contains($mobileToken)) {
         throw "A generated credential appeared in service logs."
     }
+    $mobileToken = $null
 
     Write-Host "Local core fallback audit passed." -ForegroundColor Green
     Write-Host "AI detection: $($aiHealth.components.detection.status)"
@@ -250,6 +267,7 @@ try {
     Write-Host "AI embeddings: $($aiHealth.components.embeddings.status)"
     Write-Host "Backend database: $($backendHealth.database)"
     Write-Host "Backend memory: $($backendHealth.memory)"
+    Write-Host "Authenticated mobile preflight: compatible"
     Write-Host "Generated credentials in service logs: absent"
 }
 catch {

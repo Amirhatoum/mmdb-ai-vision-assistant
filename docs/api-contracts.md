@@ -6,6 +6,14 @@ All timestamps are RFC 3339 strings in UTC.
 
 ## Mobile-to-backend signaling
 
+Before requesting camera access, Flutter calls authenticated
+`GET /api/v1/mobile/preflight`. A compatible backend returns bounded,
+non-cacheable JSON with `status: "ready"`, `service: "mmdb-backend"`, and
+`signalingProtocol`/`dataChannelProtocol` both set to `1`. The endpoint uses the
+same bearer authentication, secure-transport policy and IP rate limiting as
+other protected mobile APIs. Missing, rejected, oversized or incompatible
+responses stop startup before a peer connection or camera stream is created.
+
 Flutter creates an authenticated WebRTC offer with `POST /webrtc/offer`. The request
 uses `Authorization: Bearer <JWT>` and the backend binds the resulting session
 to the JWT subject. Android development credentials are delivered through the

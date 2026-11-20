@@ -104,9 +104,9 @@ than represented by mocks or configuration alone.
   why the phone-recognizer fallback remains.
 - [x] Restrict sherpa's Android native dependency graph to the supported
   official arm64 plugin, install Android SDK Platform 34 and build a real debug
-  APK from the final client source. The current 179,101,424-byte artifact has
+  APK from the final client source. The current 179,101,534-byte artifact has
   SHA-256
-  `9264ED741C679490EF0B0D8CDC014FD8E6A09EC3746508316CA8501583A1901D`,
+  `171BA111EEA42F9E84B81ECA976ABAF0772EA115C2792B0777D72A9C2DD91BFA`,
   application ID `com.mmdbvision.mobile`, minimum SDK 24 and target SDK 36.
   APK inspection confirms the KWS model assets and sherpa/ONNX Runtime JNI
   libraries are present; physical microphone acceptance remains paused.
@@ -282,8 +282,17 @@ than represented by mocks or configuration alone.
   and messages, substitutes a controlled response for oversized messages,
   omits upstream signaling bodies from exceptions and does not echo malformed
   data-channel payloads to logs. Flutter analysis, all 88 tests and the arm64
-  APK build pass. The current 179,101,424-byte artifact has SHA-256
+  APK build pass. That 179,101,424-byte artifact has SHA-256
   `9264ED741C679490EF0B0D8CDC014FD8E6A09EC3746508316CA8501583A1901D`.
+- [x] Restore hands-free operation after every Read Text failure path. OCR
+  request rejection and timeout now release the explicit-response state and
+  rearm enabled foreground listening just like successful and server-error
+  outcomes; a turn invalidated during setup cannot strand routine alerts.
+  Camera-renderer initialization also uses bounded English/Arabic recovery
+  guidance, while TTS inventory, engine, voice-guidance and status logs no
+  longer echo raw plugin errors. Flutter analysis, all 89 tests and the arm64
+  APK build pass. The current 179,101,534-byte artifact has SHA-256
+  `171BA111EEA42F9E84B81ECA976ABAF0772EA115C2792B0777D72A9C2DD91BFA`.
 
 ## Active implementation work
 

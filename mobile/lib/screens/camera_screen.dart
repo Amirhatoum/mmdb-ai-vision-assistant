@@ -137,8 +137,13 @@ class _CameraScreenState extends State<CameraScreen>
     } catch (error) {
       if (!mounted) return;
 
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.cameraPreview,
+        error,
+        language: _speechLanguage,
+      );
       setState(() {
-        _errorMessage = 'Camera preview unavailable: $error';
+        _errorMessage = guidance.displayMessage;
       });
     }
   }
@@ -549,7 +554,7 @@ class _CameraScreenState extends State<CameraScreen>
       await speechService.stopListening();
       await speechService.speak(message, language: _speechLanguage);
     } catch (error) {
-      debugPrint('Could not speak voice-input guidance: $error');
+      debugPrint('Could not speak voice-input guidance.');
     } finally {
       if (mounted && session == _sessionId && turn == _voiceTurnId) {
         setState(() {
@@ -1072,6 +1077,10 @@ class _CameraScreenState extends State<CameraScreen>
         session != _sessionId ||
         !_assistantActive ||
         !_connectionReady) {
+      if (mounted && session == _sessionId) {
+        alertCoordinator.endExplicitResponse();
+        _scheduleHandsFreeListening();
+      }
       return;
     }
 
@@ -1106,6 +1115,7 @@ class _CameraScreenState extends State<CameraScreen>
           ).displayMessage;
         });
         alertCoordinator.endExplicitResponse();
+        _scheduleHandsFreeListening();
       });
     } catch (error) {
       if (!mounted || session != _sessionId) return;
@@ -1120,6 +1130,7 @@ class _CameraScreenState extends State<CameraScreen>
         _ocrError = guidance.displayMessage;
       });
       alertCoordinator.endExplicitResponse();
+      _scheduleHandsFreeListening();
     }
   }
 
@@ -1349,8 +1360,8 @@ class _CameraScreenState extends State<CameraScreen>
       await speechService.stopListening();
       if (!mounted || session != _sessionId || _speechMuted) return;
       await speechService.speak(message, language: _speechLanguage);
-    } catch (error) {
-      debugPrint('Status announcement unavailable: $error');
+    } catch (_) {
+      debugPrint('Status announcement unavailable.');
     } finally {
       if (explicitResponse) alertCoordinator.endExplicitResponse();
     }

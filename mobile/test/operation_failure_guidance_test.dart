@@ -2,6 +2,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/services/operation_failure_guidance.dart';
 
 void main() {
+  test('camera preview failures hide renderer details', () {
+    final guidance = OperationFailureGuidance.from(
+      UserOperation.cameraPreview,
+      'EGL renderer failed at /vendor/private/path',
+      language: 'en',
+    );
+
+    expect(guidance.kind, OperationFailureKind.cameraPreview);
+    expect(guidance.displayMessage, contains('Close and reopen'));
+    expect(guidance.displayMessage, isNot(contains('EGL')));
+    expect(guidance.displayMessage, isNot(contains('/vendor')));
+  });
+
   test('location permission guidance hides plugin details', () {
     final guidance = OperationFailureGuidance.from(
       UserOperation.location,

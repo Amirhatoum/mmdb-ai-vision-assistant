@@ -1,4 +1,5 @@
 enum OperationFailureKind {
+  cameraPreview,
   locationPermission,
   locationService,
   locationUnavailable,
@@ -11,6 +12,7 @@ enum OperationFailureKind {
 }
 
 enum UserOperation {
+  cameraPreview,
   location,
   visualAnalysis,
   memorySearch,
@@ -39,6 +41,14 @@ class OperationFailureGuidance {
     final normalized = error.toString().toLowerCase();
 
     switch (operation) {
+      case UserOperation.cameraPreview:
+        return OperationFailureGuidance(
+          kind: OperationFailureKind.cameraPreview,
+          displayMessage: arabic
+              ? 'تعذر تجهيز معاينة الكاميرا. أغلق التطبيق وافتحه ثم حاول مرة أخرى.'
+              : 'The camera preview could not be prepared. Close and reopen the app, then try again.',
+        );
+
       case UserOperation.location:
         if (normalized.contains('permission') ||
             normalized.contains('denied')) {

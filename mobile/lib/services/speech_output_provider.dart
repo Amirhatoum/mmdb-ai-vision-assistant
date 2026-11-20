@@ -39,7 +39,7 @@ class FlutterTtsSpeechOutputProvider implements SpeechOutputProvider {
     _tts.setStartHandler(() => debugPrint('TTS: Playback started'));
     _tts.setCompletionHandler(() => debugPrint('TTS: Playback completed'));
     _tts.setCancelHandler(() => debugPrint('TTS: Playback cancelled'));
-    _tts.setErrorHandler((error) => debugPrint('TTS: Engine error: $error'));
+    _tts.setErrorHandler((_) => debugPrint('TTS: Engine reported an error.'));
     await _tts.awaitSpeakCompletion(true);
     await _tts.setVolume(1.0);
     await _tts.setSpeechRate(0.45);
@@ -97,8 +97,8 @@ class FlutterTtsSpeechOutputProvider implements SpeechOutputProvider {
           await _tts.setVoice(selectedVoice);
         }
       }
-    } catch (error) {
-      debugPrint('TTS: Voice inventory unavailable, using language: $error');
+    } catch (_) {
+      debugPrint('TTS: Voice inventory unavailable; using language fallback.');
     }
     return selectedLanguage;
   }

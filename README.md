@@ -189,6 +189,8 @@ Location, visual-question, memory, dashboard live-view, Read Text and speech
 playback failures follow the same rule: the UI shows bounded English/Arabic
 recovery guidance instead of backend, provider, file-path or plugin details.
 Oversized OCR error frames are rejected at the mobile data-channel boundary.
+Read Text success, server rejection, local request failure and timeout all
+release the explicit-response state and resume enabled hands-free listening.
 Stop Assistant uses best-effort cleanup across recognition, speech, data
 channel, peer connection, camera tracks and media streams. An early cleanup
 error cannot skip later camera-release attempts; if any step still reports a

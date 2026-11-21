@@ -20,7 +20,8 @@ The current evidence-backed architecture and feature audit is in
 - Android and iOS project support
 - flutter_webrtc for camera streaming
 - Geolocator for consent-based GPS
-- local whisper.cpp Base speech recognition with speech_to_text fallback
+- local whisper.cpp Small Q8_0 speech recognition with Base rollback and
+  speech_to_text fallback
 - sherpa-onnx foreground keyword spotting (official Android arm64 runtime)
 - flutter_tts for spoken output
 - audioplayers for interruptible authenticated natural-voice audio
@@ -416,8 +417,10 @@ Implemented and automated/integration tested:
 - secure disabled-by-default ElevenLabs proxy/mobile playback with persistent
   usage limit and immediate Flutter TTS fallback;
 - local foreground sherpa-onnx Start Assistant activation plus authenticated,
-  bounded whisper.cpp English/Arabic question transcription, both with the
-  installed phone recognizer retained as an automatic fallback;
+  bounded whisper.cpp English/Arabic question transcription. Arabic and
+  automatic foreground activation use the bilingual Whisper path because the
+  bundled sherpa model is English-only; the installed phone recognizer remains
+  an automatic fallback;
 - real checksum-pinned pothole, traffic-sign and road/sidewalk semantic
   specialists with measured limitations, plus a relative depth contract;
 - authenticated YOLOE-26 text-prompt search for explicit object-finding
@@ -434,10 +437,10 @@ changes have an automated debug APK build and install/launch smoke test but
 still require an unlocked interactive camera/voice run.
 
 External blockers remain exact and visible: no paid ElevenLabs/Gemini approval
-or credentials; no validated curb/stair/drain/drop-off specialist; no validated
-Arabic keyword checkpoint; no completed unlocked Android or iOS acceptance for
-the latest build; and no production identity, TLS/TURN, signing or deployment
-environment. The YOLOE encoder and
+or credentials; no validated curb/stair/drain/drop-off specialist; no official
+Arabic sherpa keyword checkpoint; no completed unlocked Android or iOS Arabic
+activation/barge-in acceptance for the latest build; and no production
+identity, TLS/TURN, signing or deployment environment. The YOLOE encoder and
 Cityscapes-derived semantic checkpoint are research/non-commercial assets and
 must be replaced or relicensed for commercial use. Acquired models are pinned,
 locally measured and documented with failures; phone recognizer/TTS remains

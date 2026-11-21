@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/services/offline_speech_recognizer.dart';
 import 'package:mobile/services/speech_output_provider.dart';
 import 'package:mobile/services/speech_service.dart';
 
@@ -25,7 +28,63 @@ class _FakeOutputProvider implements SpeechOutputProvider {
   Future<void> dispose() async {}
 }
 
+class _BlockingOutputProvider extends _FakeOutputProvider {
+  final Completer<void> _playback = Completer<void>();
+
+  @override
+  Future<void> speak(String message, {String language = 'en'}) async {
+    await super.speak(message, language: language);
+    await _playback.future;
+  }
+
+  @override
+  Future<void> stop() async {
+    await super.stop();
+    if (!_playback.isCompleted) _playback.complete();
+  }
+}
+
+class _FakeBargeInRecognizer extends OfflineSpeechRecognizer {
+  void Function(String transcript)? _onResult;
+  bool _active = false;
+
+  @override
+  bool get isListening => _active;
+
+  @override
+  Future<void> listen({
+    required String language,
+    required void Function(String transcript) onResult,
+    required void Function(String status) onStatus,
+    required void Function(String message) onError,
+    required Future<void> Function(Object error) onUnavailable,
+  }) async {
+    _active = true;
+    _onResult = onResult;
+    onStatus('listening');
+  }
+
+  void recognize(String transcript) => _onResult?.call(transcript);
+
+  @override
+  Future<void> stop() async {
+    _active = false;
+  }
+
+  @override
+  Future<void> dispose() => stop();
+}
+
 void main() {
+  test('phone TTS prefers Lebanese Arabic and never English for Arabic', () {
+    final candidates = FlutterTtsSpeechOutputProvider.languageCandidates(
+      'ar-LB',
+    );
+    expect(candidates.first, 'ar-LB');
+    expect(candidates, containsAll(['ar-SA', 'ar-EG', 'ar']));
+    expect(candidates.where((locale) => locale.startsWith('en')), isEmpty);
+  });
+
   test(
     'SpeechService delegates output through the provider contract',
     () async {
@@ -70,4 +129,30 @@ void main() {
       expect(natural.text, 'A chair is in front of you.');
     },
   );
+
+  test('Arabic barge-in stops stale speech and forwards the command', () async {
+    final local = _BlockingOutputProvider();
+    final natural = _FakeOutputProvider();
+    final bargeIn = _FakeBargeInRecognizer();
+    final interrupted = Completer<String>();
+    final service = SpeechService(
+      outputProvider: local,
+      naturalOutputProvider: natural,
+      bargeInSpeechRecognizer: bargeIn,
+    );
+
+    final speaking = service.speak(
+      'هناك حاسوب محمول على الطاولة أمامك.',
+      language: 'ar',
+      onInterruption: (transcript) => interrupted.complete(transcript),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(bargeIn.isListening, isTrue);
+
+    bargeIn.recognize('وقف الحكي');
+    expect(await interrupted.future, 'وقف الحكي');
+    await speaking;
+    expect(local.stops, greaterThanOrEqualTo(1));
+    expect(bargeIn.isListening, isFalse);
+  });
 }

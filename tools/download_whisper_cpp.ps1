@@ -17,8 +17,12 @@ function Get-VerifiedAsset {
         [string]$Path,
         [string]$Sha256
     )
-    if (-not (Test-Path -LiteralPath $Path)) {
-        & curl.exe --fail --location --retry 5 --retry-delay 5 --continue-at - --output $Path $Url
+    $needsDownload = -not (Test-Path -LiteralPath $Path)
+    if (-not $needsDownload) {
+        $needsDownload = (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash -ne $Sha256
+    }
+    if ($needsDownload) {
+        & curl.exe --fail --location --retry 8 --retry-all-errors --retry-delay 5 --continue-at - --output $Path $Url
         if ($LASTEXITCODE -ne 0) {
             throw "Failed to download $Url"
         }
@@ -38,6 +42,14 @@ $modelSha1 = (Get-FileHash -Algorithm SHA1 -LiteralPath $modelPath).Hash
 if ($modelSha1 -ne "465707469FF3A37A2B9B8D8F89F2F99DE7299DAC") {
     throw "Official whisper.cpp SHA1 mismatch for $modelPath"
 }
+
+# Small Q8_0 materially improves the qualified Arabic sample while remaining
+# within the bounded CPU/RAM envelope. Base is retained as a rollback asset.
+$smallModelPath = Join-Path $Destination "ggml-small-q8_0.bin"
+Get-VerifiedAsset `
+    -Url "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q8_0.bin" `
+    -Path $smallModelPath `
+    -Sha256 "49C8FB02B65E6049D5FA6C04F81F53B867B5EC9540406812C643F177317F779F"
 
 $windowsArchive = Join-Path $Destination "whisper-bin-x64-b5454.zip"
 $windowsRuntime = Join-Path $Destination "runtime\Release"
@@ -91,7 +103,8 @@ foreach ($source in $linuxCopies.Keys) {
 foreach ($required in @(
     (Join-Path $windowsRuntime "whisper-cli.exe"),
     (Join-Path $linuxRuntime "whisper-cli"),
-    $modelPath
+    $modelPath,
+    $smallModelPath
 )) {
     if (-not (Test-Path -LiteralPath $required)) {
         throw "Whisper asset is missing: $required"
@@ -105,5 +118,6 @@ foreach ($archive in @($windowsArchive, $linuxArchive)) {
     }
 }
 
-Write-Host "whisper.cpp b5454 / v1.9.5 with multilingual Base is ready at $Destination"
+Write-Host "whisper.cpp b5454 / v1.9.5 with multilingual Small Q8_0 default and Base rollback is ready at $Destination"
 Write-Host "ggml-base.bin $((Get-Item $modelPath).Length) bytes SHA256=$((Get-FileHash -Algorithm SHA256 $modelPath).Hash)"
+Write-Host "ggml-small-q8_0.bin $((Get-Item $smallModelPath).Length) bytes SHA256=$((Get-FileHash -Algorithm SHA256 $smallModelPath).Hash)"

@@ -6,6 +6,9 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'natural_speech_output_provider.dart';
 import 'offline_speech_recognizer.dart';
 import 'speech_output_provider.dart';
+import 'speech_turn_filter.dart';
+import 'voice_barge_in_policy.dart';
+import 'voice_language_policy.dart';
 
 enum VoiceInteractionState {
   idle,
@@ -26,7 +29,7 @@ class SpeechTranscriptAccumulator {
   bool get submitted => _submitted;
 
   String record(String value) {
-    final clean = value.trim().replaceAll(RegExp(r'\s+'), ' ');
+    final clean = SpeechTurnFilter.sanitize(value) ?? '';
     if (clean.runes.length > _best.runes.length) {
       _best = clean;
     }
@@ -35,8 +38,8 @@ class SpeechTranscriptAccumulator {
 
   String? takeFinal(String value) {
     if (_submitted) return null;
-    final clean = value.trim().replaceAll(RegExp(r'\s+'), ' ');
-    if (clean.isEmpty) return null;
+    final clean = SpeechTurnFilter.sanitize(value);
+    if (clean == null) return null;
     _submitted = true;
     return clean;
   }
@@ -58,15 +61,18 @@ class SpeechService {
     SpeechOutputProvider? outputProvider,
     SpeechOutputProvider? naturalOutputProvider,
     OfflineSpeechRecognizer? offlineSpeechRecognizer,
+    OfflineSpeechRecognizer? bargeInSpeechRecognizer,
   }) : _output = outputProvider ?? FlutterTtsSpeechOutputProvider(),
        _naturalOutput =
            naturalOutputProvider ?? ElevenLabsSpeechOutputProvider(),
-       _offlineInput = offlineSpeechRecognizer ?? OfflineSpeechRecognizer();
+       _offlineInput = offlineSpeechRecognizer ?? OfflineSpeechRecognizer(),
+       _bargeInInput = bargeInSpeechRecognizer ?? OfflineSpeechRecognizer();
 
   final stt.SpeechToText _speech = stt.SpeechToText();
   final SpeechOutputProvider _output;
   final SpeechOutputProvider _naturalOutput;
   final OfflineSpeechRecognizer _offlineInput;
+  final OfflineSpeechRecognizer _bargeInInput;
   final SpeechTranscriptAccumulator _transcript = SpeechTranscriptAccumulator();
 
   Timer? _recognitionFinalizationTimer;
@@ -75,6 +81,7 @@ class SpeechService {
   bool _closed = false;
   int _recognitionGeneration = 0;
   int _outputGeneration = 0;
+  int? _interruptibleOutputGeneration;
   DateTime? _recognitionStartedAt;
   String _recognitionLanguage = 'en';
 
@@ -83,7 +90,10 @@ class SpeechService {
   void Function(String transcript, bool isFinal)? _onTranscript;
   void Function(String question)? _onQuestion;
 
-  bool get isListening => _speech.isListening || _offlineInput.isListening;
+  bool get isListening =>
+      _speech.isListening ||
+      _offlineInput.isListening ||
+      _bargeInInput.isListening;
   bool get muted => _output.muted;
 
   // Only use this method when microphone input is required.
@@ -158,7 +168,7 @@ class SpeechService {
   }) async {
     if (_closed) throw StateError('Speech service is closed.');
 
-    _recognitionLanguage = language.startsWith('ar') ? 'ar' : 'en';
+    _recognitionLanguage = VoiceLanguagePolicy.normalizePreference(language);
     if (!_recognitionReady) await initialize();
 
     await stopSpeaking();
@@ -171,18 +181,37 @@ class SpeechService {
     final preferred = prefix == 'ar' ? 'ar-LB' : 'en-US';
     stt.LocaleName? selected;
 
-    for (final locale in locales) {
-      if (_normalizeLocale(locale.localeId) == _normalizeLocale(preferred)) {
-        selected = locale;
-        break;
+    if (prefix == 'auto') {
+      final systemLocale = await _speech.systemLocale();
+      if (systemLocale != null) {
+        final systemID = _normalizeLocale(systemLocale.localeId);
+        selected = locales.cast<stt.LocaleName?>().firstWhere(
+          (locale) =>
+              locale != null && _normalizeLocale(locale.localeId) == systemID,
+          orElse: () => null,
+        );
       }
+      selected ??= locales.cast<stt.LocaleName?>().firstWhere(
+        (locale) =>
+            locale != null &&
+            (locale.localeId.toLowerCase().startsWith('ar') ||
+                locale.localeId.toLowerCase().startsWith('en')),
+        orElse: () => null,
+      );
+    } else {
+      for (final locale in locales) {
+        if (_normalizeLocale(locale.localeId) == _normalizeLocale(preferred)) {
+          selected = locale;
+          break;
+        }
+      }
+      selected ??= locales.cast<stt.LocaleName?>().firstWhere(
+        (locale) =>
+            locale != null &&
+            _normalizeLocale(locale.localeId).startsWith('$prefix-'),
+        orElse: () => null,
+      );
     }
-    selected ??= locales.cast<stt.LocaleName?>().firstWhere(
-      (locale) =>
-          locale != null &&
-          _normalizeLocale(locale.localeId).startsWith('$prefix-'),
-      orElse: () => null,
-    );
 
     if (selected == null) {
       throw StateError(
@@ -216,6 +245,13 @@ class SpeechService {
             'MMDB Vision',
             'read this sign',
             'what can you see',
+            'ابدأ المساعد',
+            'شغل المساعد',
+            'بلش المساعد',
+            'وقف المساعد',
+            'سكر المساعد',
+            'وقف الحكي',
+            'شو في قدامي',
           ],
         ),
       );
@@ -333,6 +369,7 @@ class SpeechService {
     _recognitionSessionActive = false;
     _transcript.reset();
     await _offlineInput.stop();
+    await _bargeInInput.stop();
     if (_speech.isListening) {
       await _speech.cancel();
     }
@@ -371,21 +408,112 @@ class SpeechService {
     String message, {
     String language = 'en',
     bool preferNatural = false,
+    FutureOr<void> Function(String transcript)? onInterruption,
   }) async {
     final generation = ++_outputGeneration;
     await stopListening();
-    if (preferNatural) {
-      try {
-        await _naturalOutput.speak(message, language: language);
-        return;
-      } catch (_) {
-        if (generation != _outputGeneration || _closed) return;
-        // Natural voice is optional and paid. A missing key, budget limit, or
-        // network failure must degrade immediately to the installed phone TTS.
+    if (onInterruption != null && !_output.muted) {
+      _interruptibleOutputGeneration = generation;
+      await _armBargeIn(
+        generation: generation,
+        message: message,
+        language: language,
+        onInterruption: onInterruption,
+      );
+    }
+    try {
+      if (preferNatural) {
+        try {
+          await _naturalOutput.speak(message, language: language);
+          return;
+        } catch (_) {
+          if (generation != _outputGeneration || _closed) return;
+          // Natural voice is optional and paid. A missing key, budget limit,
+          // or network failure must degrade to the installed phone TTS.
+        }
+      }
+      if (generation != _outputGeneration || _closed) return;
+      await _output.speak(message, language: language);
+    } finally {
+      if (_interruptibleOutputGeneration == generation) {
+        _interruptibleOutputGeneration = null;
+      }
+      await _bargeInInput.stop();
+    }
+  }
+
+  Future<void> _armBargeIn({
+    required int generation,
+    required String message,
+    required String language,
+    required FutureOr<void> Function(String transcript) onInterruption,
+  }) async {
+    if (_closed ||
+        generation != _outputGeneration ||
+        _interruptibleOutputGeneration != generation ||
+        _output.muted) {
+      return;
+    }
+    Future<void> rearm() async {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (!_closed &&
+          generation == _outputGeneration &&
+          _interruptibleOutputGeneration == generation &&
+          !_output.muted) {
+        await _armBargeIn(
+          generation: generation,
+          message: message,
+          language: language,
+          onInterruption: onInterruption,
+        );
       }
     }
-    if (generation != _outputGeneration || _closed) return;
-    await _output.speak(message, language: language);
+
+    try {
+      await _bargeInInput.listen(
+        language: language,
+        onStatus: (_) {},
+        onError: (_) => unawaited(rearm()),
+        onUnavailable: (_) async {
+          // Barge-in is an enhancement. If concurrent capture is unsupported,
+          // the visible Stop speech control remains available for this turn.
+        },
+        onResult: (transcript) {
+          final accepted = VoiceBargeInPolicy.acceptedTranscript(
+            transcript: transcript,
+            spokenAnswer: message,
+            language: language,
+          );
+          if (accepted == null) {
+            unawaited(rearm());
+            return;
+          }
+          unawaited(
+            _acceptBargeIn(
+              generation: generation,
+              transcript: accepted,
+              onInterruption: onInterruption,
+            ),
+          );
+        },
+      );
+    } catch (_) {
+      // Some Android audio stacks do not permit simultaneous playback and
+      // capture. Never fail or delay the spoken answer when that occurs.
+    }
+  }
+
+  Future<void> _acceptBargeIn({
+    required int generation,
+    required String transcript,
+    required FutureOr<void> Function(String transcript) onInterruption,
+  }) async {
+    if (_closed || generation != _outputGeneration) return;
+    _interruptibleOutputGeneration = null;
+    _outputGeneration++;
+    await Future.wait([_output.stop(), _naturalOutput.stop()]);
+    await _bargeInInput.stop();
+    await Future.sync(() => onInterruption(transcript));
   }
 
   Future<void> setMuted(bool value) async {
@@ -396,20 +524,27 @@ class SpeechService {
   }
 
   Future<void> stopSpeaking() async {
+    _interruptibleOutputGeneration = null;
     _outputGeneration++;
-    await Future.wait([_output.stop(), _naturalOutput.stop()]);
+    await Future.wait([
+      _output.stop(),
+      _naturalOutput.stop(),
+      _bargeInInput.stop(),
+    ]);
   }
 
   Future<void> dispose() async {
     if (_closed) return;
     _closed = true;
     _recognitionGeneration++;
+    _interruptibleOutputGeneration = null;
     _outputGeneration++;
     _recognitionFinalizationTimer?.cancel();
     _recognitionSessionActive = false;
     await _speech.cancel();
     await Future.wait([
       _offlineInput.dispose(),
+      _bargeInInput.dispose(),
       _output.dispose(),
       _naturalOutput.dispose(),
     ]);

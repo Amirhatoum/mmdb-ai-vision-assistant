@@ -511,6 +511,15 @@ try {
     }
     Write-Host "YOLO weights: local file present ($((Get-Item -LiteralPath $modelPath).Length) bytes)"
 
+    $whisperRoot = Join-Path $aiDirectory "models\whisper.cpp"
+    $whisperModel = Join-Path $whisperRoot "ggml-small-q8_0.bin"
+    $whisperBinary = Join-Path $whisperRoot "runtime\Release\whisper-cli.exe"
+    if (-not (Test-Path -LiteralPath $whisperModel -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $whisperBinary -PathType Leaf)) {
+        throw "Whisper Small Q8_0 or its runtime is missing. Run .\tools\download_whisper_cpp.ps1 before starting bilingual voice control."
+    }
+    Write-Host "Whisper speech: Small Q8_0 and local runtime present"
+
     $ocrModelDirectory = Join-Path $env:USERPROFILE ".EasyOCR\model"
     $ocrReady = (Test-Path -LiteralPath (Join-Path $ocrModelDirectory "craft_mlt_25k.pth")) -and
         (Test-Path -LiteralPath (Join-Path $ocrModelDirectory "arabic.pth"))

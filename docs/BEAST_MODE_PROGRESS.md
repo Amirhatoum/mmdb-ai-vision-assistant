@@ -1,6 +1,6 @@
 # MMDB Vision completion progress
 
-Last updated: 2026-11-20
+Last updated: 2026-11-21
 Branch: `beast-mode-upgrade`
 
 This file is the continuity ledger for the full-product implementation. A
@@ -325,6 +325,40 @@ than represented by mocks or configuration alone.
   database `ready`, memory `postgres-vector` and conversations `postgres`.
   The temporary process and forwarding container were removed; the three
   original Compose containers remain healthy and were not recreated.
+- [x] Complete the computer-side Arabic voice milestone without pretending the
+  English sherpa checkpoint supports Arabic. English foreground activation
+  keeps the measured local KWS path; Arabic and automatic bilingual activation
+  now use bounded authenticated Whisper first and the installed phone
+  recognizer as fallback. MSA/Lebanese start, stop, interruption, OCR, location
+  and memory phrases are diacritic-tolerant. Automatic mode carries the latest
+  question language through Go, optional Gemini, local fallback and TTS; an
+  Arabic cloud request whose answer lacks Arabic script is rejected. Phone TTS
+  prefers `ar-LB`, then other Arabic locales, and never silently chooses an
+  English voice for Arabic text.
+- [x] Add generation-safe requested-answer barge-in with concurrent echo-
+  canceled capture, sound-tag/no-speech rejection, answer-echo suppression and
+  stale-output cancellation. English/Arabic Stop Speaking and Stop Assistant
+  plus reliably question-like replacement turns are accepted. Proactive
+  hazard warnings remain non-interruptible. Environmental annotations such as
+  `[footsteps]`, music, silence and noise no longer reach the question pipeline.
+  Physical acoustic echo, audio-focus and interruption latency remain an
+  explicit TECNO acceptance item.
+- [x] Qualify and pin official multilingual Whisper Small Q8_0 as the new local
+  default while retaining Base as rollback. On the same licensed 12.66-second
+  Google FLEURS `ar_eg` recording over three CPU runs, Base produced WER 0.7143,
+  2,078.45 ms median and 302.25 MiB peak RSS; Small Q8_0 produced WER 0.2143,
+  4,450.58 ms median, RTF 0.3515 and 550.5 MiB peak RSS. Small Q8_0 is
+  264,464,607 bytes with SHA-256
+  `49C8FB02B65E6049D5FA6C04F81F53B867B5EC9540406812C643F177317F779F`.
+  This is one real recorded sample, not a dialect-wide accuracy claim.
+- [x] Pass the Priority 1 regression gate: Flutter analysis and all 108 tests;
+  complete Go test/vet/build; Ruff, all 48 Python tests, bytecode compilation
+  and dependency checks; Compose rendering and host-only readiness. The arm64
+  debug APK is 179,122,320 bytes with SHA-256
+  `9D39A9D1515E52BA0CEAFDB06BBC6A9928AE027EBFDD4525FBEDA10A8C3B9463`.
+  The exact pre-existing AI/backend container IDs were restarted after they
+  were found already stopped, and joined the unchanged PostgreSQL container as
+  healthy; no image, container, network or volume was recreated.
 
 ## Mandatory Beast Mode reconciliation
 
@@ -346,8 +380,13 @@ than represented by mocks or configuration alone.
 
 ## Active implementation work
 
-- [ ] Complete physical-device voice, camera, OCR, audio-focus, interruption
-  and failure-recovery acceptance when Android/iOS hardware is available.
+- [ ] Execute `docs/TECNO_KF8_ARABIC_VOICE_ACCEPTANCE.md` on the unlocked TECNO
+  KF8: real Arabic/English activation and stop, Arabic questions/answers/TTS,
+  follow-ups, environmental noise, speaker/headset barge-in latency,
+  audio-focus, camera continuity and failure recovery. Host tests do not close
+  this item.
+- [ ] Continue Priority 2 accessible mobile navigation and camera-screen
+  simplification now that the Priority 1 automated integration gate is green.
 
 ## Current external blockers
 
@@ -359,9 +398,11 @@ than represented by mocks or configuration alone.
 - YOLOE's Apple MobileCLIP2-B encoder and the Cityscapes-derived semantic
   checkpoint are research/non-commercial assets. A commercial deployment must
   replace them or obtain suitable rights.
-- The qualified sherpa checkpoint is English-only. No suitably licensed and
-  validated Arabic keyword checkpoint was found, so Arabic foreground start
-  uses the installed phone recognizer instead of an unsupported claim.
+- The qualified sherpa checkpoint is English-only. The current official sherpa
+  KWS catalog lists Chinese/English, Chinese and English checkpoints, not an
+  Arabic checkpoint. Arabic foreground start therefore uses bounded private
+  Whisper Small Q8_0 first and the installed phone recognizer as fallback.
+  Real TECNO dialect/noise/latency acceptance is still required.
 - An Android device was reachable over ADB on 2026-11-19; automated APK
   install/launch, manifest/permission checks and crash-log inspection passed,
   but the secure lock screen prevented visual, spoken and audible acceptance.
@@ -384,12 +425,16 @@ than represented by mocks or configuration alone.
 
 ## Exact next actions
 
-1. Expand localized sign and hazard evaluation only with licensed, labeled
+1. Execute the TECNO Arabic voice checklist when the unlocked device is
+   available; record actual activation, STT and interruption latency without
+   converting host evidence into a hardware claim.
+2. Complete the accessible Assistant / My Memories / Settings navigation and
+   move advanced diagnostics off the full-screen camera surface.
+3. Expand localized sign and hazard evaluation only with licensed, labeled
    day/night/weather data; keep failed and unsupported classes explicit.
-2. Replace research-only model assets before any commercial deployment.
-3. Provision production TLS/TURN, signing identities and managed secrets in the
+4. Replace research-only model assets before any commercial deployment.
+5. Provision production TLS/TURN, signing identities and managed secrets in the
    deployment environment; do not invent local substitutes.
-4. Keep physical-device acceptance paused until the user resumes it.
 
 ## Acquired model ledger
 
@@ -516,7 +561,7 @@ than represented by mocks or configuration alone.
 - Scope: foreground-only English Start/Stop. The runtime owns the microphone
   only while idle and is stopped before question recording or speech output.
 
-### whisper.cpp multilingual Base
+### whisper.cpp multilingual Small Q8_0 with Base rollback
 
 - Source: official ggml-org/whisper.cpp release `b5454` / v1.9.5 and the
   official `ggerganov/whisper.cpp` Base model repository. whisper.cpp is MIT;
@@ -524,6 +569,11 @@ than represented by mocks or configuration alone.
 - `ggml-base.bin`: 147,951,465 bytes; official SHA-1
   `465707469FF3A37A2B9B8D8F89F2F99DE7299DAC`; local SHA-256
   `60ED5BC3DD14EEA856493D334349B405782DDCAF0028D4B5DF4088345FBA2EFE`.
+- `ggml-small-q8_0.bin`: 264,464,607 bytes; official Hugging Face
+  SHA-256
+  `49C8FB02B65E6049D5FA6C04F81F53B867B5EC9540406812C643F177317F779F`.
+  It is the default after the 2026-11-21 real-audio comparison; Base remains
+  available as rollback.
 - Windows x64 runtime archive SHA-256:
   `6BA69E3482D7826214F90A6A9C84CA07782AEC1E1D0C6A7C30C994FD5D816CCB`.
 - Ubuntu x64 runtime archive SHA-256:

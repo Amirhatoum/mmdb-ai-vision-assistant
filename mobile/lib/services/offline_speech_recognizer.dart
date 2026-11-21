@@ -9,6 +9,7 @@ import 'package:record/record.dart';
 
 import 'auth_service.dart';
 import 'development_config_service.dart';
+import 'speech_turn_filter.dart';
 
 class OfflineRecognitionUnavailable implements Exception {
   final String message;
@@ -93,6 +94,17 @@ class OfflineSpeechRecognizer {
       throw StateError('Release builds require HTTPS transcription.');
     }
   }
+
+  static String requestLanguage(String language) {
+    final normalized = language.trim().toLowerCase();
+    if (normalized == 'auto') return 'auto';
+    return normalized.startsWith('ar') ? 'ar' : 'en';
+  }
+
+  static String noSpeechMessage(String language) =>
+      requestLanguage(language) == 'ar'
+      ? 'لم يتم التعرّف على كلام. حاول مجدداً أو اكتب سؤالك.'
+      : 'No speech was recognized. Try again or type your question.';
 
   Future<void> listen({
     required String language,
@@ -239,7 +251,7 @@ class OfflineSpeechRecognizer {
       final path = await _recorder?.stop();
       if (generation != _generation) return;
       if (noSpeech || path == null) {
-        onError('No speech was recognized. Try again or type your question.');
+        onError(noSpeechMessage(language));
         return;
       }
       final file = File(path);
@@ -260,7 +272,7 @@ class OfflineSpeechRecognizer {
               'Authorization': authorization,
               'Content-Type': 'audio/wav',
               'Accept': 'application/json',
-              'X-MMDB-Speech-Language': language.startsWith('ar') ? 'ar' : 'en',
+              'X-MMDB-Speech-Language': requestLanguage(language),
             },
             body: await file.readAsBytes(),
           )
@@ -279,12 +291,13 @@ class OfflineSpeechRecognizer {
           payload['text'] is! String) {
         throw const FormatException('Invalid transcription response');
       }
-      final transcript = (payload['text'] as String).trim().replaceAll(
+      final rawTranscript = (payload['text'] as String).trim().replaceAll(
         RegExp(r'\s+'),
         ' ',
       );
-      if (transcript.isEmpty || transcript.runes.length > 1800) {
-        onError('No speech was recognized. Try again or type your question.');
+      final transcript = SpeechTurnFilter.sanitize(rawTranscript);
+      if (transcript == null || transcript.runes.length > 1800) {
+        onError(noSpeechMessage(language));
         return;
       }
       onResult(transcript);

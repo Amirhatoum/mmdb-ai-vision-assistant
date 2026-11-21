@@ -16,6 +16,7 @@ import '../services/speech_service.dart';
 import '../services/startup_failure_guidance.dart';
 import '../services/voice_input_failure_guidance.dart';
 import '../services/voice_command_processor.dart';
+import '../services/voice_language_policy.dart';
 import '../services/voice_turn_recovery.dart';
 import '../services/webrtc_service.dart';
 
@@ -88,6 +89,8 @@ class _CameraScreenState extends State<CameraScreen>
   String _liveTranscript = '';
   String _voiceStatus = 'Ready for a spoken question';
   String _speechLanguage = 'en';
+  String _lastInteractionLanguage = 'en';
+  String _lastAnswerLanguage = 'en';
   VoiceInteractionState _voiceState = VoiceInteractionState.idle;
 
   VisionResult? _latestResult;
@@ -114,6 +117,9 @@ class _CameraScreenState extends State<CameraScreen>
       _voiceState == VoiceInteractionState.understanding;
 
   bool get _voiceSpeaking => _voiceState == VoiceInteractionState.speaking;
+
+  String get _effectiveInterfaceLanguage =>
+      _speechLanguage == 'auto' ? _lastInteractionLanguage : _speechLanguage;
 
   bool _isCurrentVoiceTurn(int session, int turn) {
     return mounted && session == _sessionId && turn == _voiceTurnId;
@@ -206,7 +212,7 @@ class _CameraScreenState extends State<CameraScreen>
       final guidance = OperationFailureGuidance.from(
         UserOperation.cameraPreview,
         error,
-        language: _speechLanguage,
+        language: _effectiveInterfaceLanguage,
       );
       setState(() {
         _errorMessage = guidance.displayMessage;
@@ -254,7 +260,10 @@ class _CameraScreenState extends State<CameraScreen>
         keywordActivationService.isListening) {
       return;
     }
-    if (_offlineWakeUnavailable) {
+    // The bundled GigaSpeech keyword model has an English token vocabulary.
+    // Arabic and automatic bilingual activation therefore use the bounded
+    // private Whisper path, with the installed phone recognizer as fallback.
+    if (_speechLanguage != 'en' || _offlineWakeUnavailable) {
       await _listenForStartCommand();
       return;
     }
@@ -277,7 +286,7 @@ class _CameraScreenState extends State<CameraScreen>
           if (!mounted || session != _sessionId) return;
           final guidance = VoiceInputFailureGuidance.from(
             error,
-            language: _speechLanguage,
+            language: _effectiveInterfaceLanguage,
           );
           setState(() {
             _offlineWakeUnavailable = true;
@@ -324,7 +333,11 @@ class _CameraScreenState extends State<CameraScreen>
           if (!mounted || session != _sessionId || _assistantActive) return;
           setState(() {
             _liveTranscript = transcript;
-            _voiceStatus = 'Listening for Start Assistant...';
+            _voiceStatus = _speechLanguage == 'ar'
+                ? 'أصغي لعبارة ابدأ المساعد...'
+                : _speechLanguage == 'auto'
+                ? 'Listening for Start Assistant or ابدأ المساعد...'
+                : 'Listening for Start Assistant...';
           });
         },
         onQuestion: (question) async {
@@ -347,10 +360,12 @@ class _CameraScreenState extends State<CameraScreen>
           if (!mounted || session != _sessionId) return;
           final guidance = VoiceInputFailureGuidance.from(
             message,
-            language: _speechLanguage,
+            language: _effectiveInterfaceLanguage,
           );
           setState(() {
-            _voiceStatus = 'Say Start Assistant or use the start button';
+            _voiceStatus = _speechLanguage == 'ar'
+                ? 'قل ابدأ المساعد أو استخدم زر البدء'
+                : 'Say Start Assistant or use the start button';
             _voiceError = guidance.displayMessage;
           });
           if (guidance.retryable) {
@@ -362,7 +377,7 @@ class _CameraScreenState extends State<CameraScreen>
       if (mounted && session == _sessionId) {
         final guidance = VoiceInputFailureGuidance.from(
           error,
-          language: _speechLanguage,
+          language: _effectiveInterfaceLanguage,
         );
         setState(() => _voiceError = guidance.displayMessage);
         if (guidance.retryable) {
@@ -581,7 +596,7 @@ class _CameraScreenState extends State<CameraScreen>
     if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
     final guidance = VoiceInputFailureGuidance.from(
       message,
-      language: _speechLanguage,
+      language: _effectiveInterfaceLanguage,
     );
     setState(() => _voiceError = guidance.displayMessage);
     _finishVoiceTurn(
@@ -598,7 +613,7 @@ class _CameraScreenState extends State<CameraScreen>
     if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
     final guidance = VoiceInputFailureGuidance.from(
       message,
-      language: _speechLanguage,
+      language: _effectiveInterfaceLanguage,
     );
     setState(() {
       _voiceState = VoiceInteractionState.error;
@@ -623,7 +638,7 @@ class _CameraScreenState extends State<CameraScreen>
   }) async {
     try {
       await speechService.stopListening();
-      await speechService.speak(message, language: _speechLanguage);
+      await speechService.speak(message, language: _effectiveInterfaceLanguage);
     } catch (error) {
       debugPrint('Could not speak voice-input guidance.');
     } finally {
@@ -692,7 +707,13 @@ class _CameraScreenState extends State<CameraScreen>
       return;
     }
 
+    final language = VoiceLanguagePolicy.responseLanguage(
+      preference: _speechLanguage,
+      utterance: question,
+      fallback: _lastInteractionLanguage,
+    );
     setState(() {
+      _lastInteractionLanguage = language;
       _voiceState = VoiceInteractionState.understanding;
       _voiceStatus = 'Understanding question...';
       _lastVoiceQuestion = question;
@@ -704,8 +725,9 @@ class _CameraScreenState extends State<CameraScreen>
 
     final command = VoiceCommandProcessor.process(
       question: question,
-      language: _speechLanguage,
+      language: language,
     );
+    alertCoordinator.setLanguage(language);
 
     switch (command.action) {
       case VoiceCommandAction.startAssistant:
@@ -713,11 +735,11 @@ class _CameraScreenState extends State<CameraScreen>
         return;
 
       case VoiceCommandAction.askVision:
-        await _answerVisualQuestion(question, session, turn);
+        await _answerVisualQuestion(question, language, session, turn);
         return;
 
       case VoiceCommandAction.searchMemory:
-        await _answerMemoryQuestion(question, session, turn);
+        await _answerMemoryQuestion(question, language, session, turn);
         return;
 
       case VoiceCommandAction.readText:
@@ -730,17 +752,22 @@ class _CameraScreenState extends State<CameraScreen>
         return;
 
       case VoiceCommandAction.getLocation:
-        await _answerVoiceLocation(session, turn);
+        await _answerVoiceLocation(language, session, turn);
         return;
 
       case VoiceCommandAction.repeatLastAnswer:
         final previous = _lastVoiceAnswer;
         final answer = previous == null || previous.trim().isEmpty
-            ? (_speechLanguage == 'ar'
+            ? (language == 'ar'
                   ? 'لا توجد إجابة سابقة لأكررها.'
                   : 'There is no previous answer to repeat.')
             : previous;
-        await _speakVoiceAnswer(answer, session, turn);
+        await _speakVoiceAnswer(
+          answer,
+          previous == null ? language : _lastAnswerLanguage,
+          session,
+          turn,
+        );
         return;
 
       case VoiceCommandAction.stopSpeaking:
@@ -749,26 +776,28 @@ class _CameraScreenState extends State<CameraScreen>
         return;
 
       case VoiceCommandAction.stopAssistant:
-        final answer = _speechLanguage == 'ar'
-            ? 'سأوقف المساعد الآن.'
-            : 'Stopping the assistant now.';
-        await _speakVoiceAnswer(answer, session, turn);
-        if (mounted && session == _sessionId && turn == _voiceTurnId) {
-          await _stopAssistant();
-        }
+        _releaseVoiceExplicitResponse(session, turn);
+        await speechService.stopSpeaking();
+        await _stopAssistant(
+          finalStatus: language == 'ar' ? 'جاهز للبدء' : 'Ready to start',
+          finalAnnouncement: language == 'ar'
+              ? 'تم إيقاف المساعد.'
+              : 'Assistant stopped.',
+        );
         return;
     }
   }
 
   Future<void> _answerVisualQuestion(
     String question,
+    String language,
     int session,
     int turn,
   ) async {
     try {
       final result = await webRTCService.askAssistant(
         question: question,
-        language: _speechLanguage,
+        language: language,
         allowCloud: _cloudImageConsent,
         context: _conversationContext,
       );
@@ -789,19 +818,20 @@ class _CameraScreenState extends State<CameraScreen>
           _conversationContext.removeAt(0);
         }
       });
-      await _speakVoiceAnswer(result.answer, session, turn);
+      await _speakVoiceAnswer(result.answer, language, session, turn);
     } catch (error) {
       if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
       final guidance = OperationFailureGuidance.from(
         UserOperation.visualAnalysis,
         error,
-        language: _speechLanguage,
+        language: language,
       );
-      final answer = _speechLanguage == 'ar'
+      final answer = language == 'ar'
           ? 'تعذر تحليل إطار حديث للكاميرا. ثبّت الهاتف وحاول مرة أخرى.'
           : 'I could not analyze a fresh camera frame. Hold the phone steady and try again.';
       await _speakVoiceAnswer(
         answer,
+        language,
         session,
         turn,
         error: guidance.displayMessage,
@@ -811,14 +841,15 @@ class _CameraScreenState extends State<CameraScreen>
 
   Future<void> _answerMemoryQuestion(
     String question,
+    String language,
     int session,
     int turn,
   ) async {
     if (!_memoryEnabled) {
-      final answer = _speechLanguage == 'ar'
+      final answer = language == 'ar'
           ? 'الذاكرة البصرية متوقفة. فعّل حفظ بيانات الملاحظات أولاً.'
           : 'Visual memory is off. Enable observation metadata memory first.';
-      await _speakVoiceAnswer(answer, session, turn);
+      await _speakVoiceAnswer(answer, language, session, turn);
       return;
     }
     setState(() {
@@ -828,7 +859,7 @@ class _CameraScreenState extends State<CameraScreen>
     try {
       final result = await webRTCService.searchMemory(
         query: question,
-        language: _speechLanguage,
+        language: language,
       );
       if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
       setState(() {
@@ -845,18 +876,19 @@ class _CameraScreenState extends State<CameraScreen>
           _conversationContext.removeAt(0);
         }
       });
-      await _speakVoiceAnswer(result.answer, session, turn);
+      await _speakVoiceAnswer(result.answer, language, session, turn);
     } catch (error) {
       if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
       final guidance = OperationFailureGuidance.from(
         UserOperation.memorySearch,
         error,
-        language: _speechLanguage,
+        language: language,
       );
       await _speakVoiceAnswer(
-        _speechLanguage == 'ar'
+        language == 'ar'
             ? 'تعذر البحث في الذاكرة البصرية.'
             : 'Visual memory search is unavailable.',
+        language,
         session,
         turn,
         error: guidance.displayMessage,
@@ -995,13 +1027,17 @@ class _CameraScreenState extends State<CameraScreen>
     }
   }
 
-  Future<void> _answerVoiceLocation(int session, int turn) async {
+  Future<void> _answerVoiceLocation(
+    String language,
+    int session,
+    int turn,
+  ) async {
     try {
       final location = await locationService.getCurrentLocation();
       if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
       setState(() => _currentLocation = location);
 
-      final answer = _speechLanguage == 'ar'
+      final answer = language == 'ar'
           ? 'إحداثيات الجهاز هي ${location.latitude.toStringAsFixed(5)}، '
                 '${location.longitude.toStringAsFixed(5)}، بدقة تقريبية '
                 '${location.accuracyMeters.toStringAsFixed(0)} متر. '
@@ -1010,20 +1046,21 @@ class _CameraScreenState extends State<CameraScreen>
                 '${location.longitude.toStringAsFixed(5)}, with estimated accuracy '
                 '${location.accuracyMeters.toStringAsFixed(0)} meters. '
                 'A place name is unavailable without an external map service.';
-      await _speakVoiceAnswer(answer, session, turn);
+      await _speakVoiceAnswer(answer, language, session, turn);
     } catch (error) {
       if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
       final guidance = OperationFailureGuidance.from(
         UserOperation.location,
         error,
-        language: _speechLanguage,
+        language: language,
       );
       setState(() => _locationError = guidance.displayMessage);
-      final answer = _speechLanguage == 'ar'
+      final answer = language == 'ar'
           ? 'تعذر تحديد الموقع. تحقق من إذن الموقع وخدمة تحديد الموقع.'
           : 'Location is unavailable. Check location permission and the device location service.';
       await _speakVoiceAnswer(
         answer,
+        language,
         session,
         turn,
         error: guidance.displayMessage,
@@ -1033,6 +1070,7 @@ class _CameraScreenState extends State<CameraScreen>
 
   Future<void> _speakVoiceAnswer(
     String answer,
+    String language,
     int session,
     int turn, {
     String? error,
@@ -1043,14 +1081,17 @@ class _CameraScreenState extends State<CameraScreen>
       _voiceState = VoiceInteractionState.speaking;
       _voiceStatus = 'Speaking answer...';
       _lastVoiceAnswer = answer;
+      _lastAnswerLanguage = language;
       _voiceError = error;
     });
 
     try {
       await speechService.speak(
         answer,
-        language: _speechLanguage,
+        language: language,
         preferNatural: _naturalVoiceEnabled,
+        onInterruption: (transcript) =>
+            _handleSpokenInterruption(transcript, session, turn),
       );
     } catch (speechError) {
       outcome = VoiceTurnOutcome.retryableFailure;
@@ -1058,7 +1099,7 @@ class _CameraScreenState extends State<CameraScreen>
         final guidance = OperationFailureGuidance.from(
           UserOperation.speechPlayback,
           speechError,
-          language: _speechLanguage,
+          language: language,
         );
         setState(() {
           _voiceError = guidance.displayMessage;
@@ -1069,6 +1110,18 @@ class _CameraScreenState extends State<CameraScreen>
     }
   }
 
+  Future<void> _handleSpokenInterruption(
+    String transcript,
+    int session,
+    int interruptedTurn,
+  ) async {
+    if (!_isCurrentVoiceTurn(session, interruptedTurn)) return;
+    _releaseVoiceExplicitResponse(session, interruptedTurn);
+    final replacementTurn = ++_voiceTurnId;
+    if (!await _beginVoiceExplicitResponse(session, replacementTurn)) return;
+    await _handleVoiceQuestion(transcript, session, replacementTurn);
+  }
+
   Future<void> _repeatLastAnswer() async {
     final answer = _lastVoiceAnswer;
     if (answer == null || answer.trim().isEmpty || !_assistantActive) return;
@@ -1076,7 +1129,7 @@ class _CameraScreenState extends State<CameraScreen>
     final session = _sessionId;
     final turn = ++_voiceTurnId;
     if (!await _beginVoiceExplicitResponse(session, turn)) return;
-    await _speakVoiceAnswer(answer, session, turn);
+    await _speakVoiceAnswer(answer, _lastAnswerLanguage, session, turn);
   }
 
   Future<void> _stopSpeech() async {
@@ -1137,7 +1190,7 @@ class _CameraScreenState extends State<CameraScreen>
       final guidance = OperationFailureGuidance.from(
         UserOperation.speechControl,
         StateError('speech control unavailable'),
-        language: _speechLanguage,
+        language: _effectiveInterfaceLanguage,
       );
       setState(() {
         _speechMuted = true;
@@ -1367,17 +1420,35 @@ class _CameraScreenState extends State<CameraScreen>
 
   Future<void> _testSpeech() async {
     setState(() => _ocrError = null);
-    final message = _speechLanguage == 'ar'
+    final language = _effectiveInterfaceLanguage;
+    final message = language == 'ar'
         ? 'مرحباً. الصوت يعمل في تطبيق إم إم دي بي فيجن.'
         : 'Hello. MMDB Vision speech is working.';
     final explicitResponseLease = await alertCoordinator
         .beginExplicitResponse();
     try {
-      await _speakText(message);
+      await _speakText(message, language: language);
     } finally {
       alertCoordinator.endExplicitResponse(explicitResponseLease);
       _scheduleHandsFreeListening();
     }
+  }
+
+  Future<void> _setSpeechLanguagePreference(String value) async {
+    final normalized = VoiceLanguagePolicy.normalizePreference(value);
+    _handsFreeTimer?.cancel();
+    await runBestEffortCleanup([
+      () => keywordActivationService.stop(),
+      () => speechService.stopListening(),
+    ]).catchError((_) {});
+    if (!mounted) return;
+    setState(() {
+      _speechLanguage = normalized;
+      _liveTranscript = '';
+      _voiceError = null;
+    });
+    alertCoordinator.setLanguage(_effectiveInterfaceLanguage);
+    _scheduleHandsFreeListening(const Duration(milliseconds: 300));
   }
 
   Future<void> _startAssistant() async {
@@ -1433,7 +1504,7 @@ class _CameraScreenState extends State<CameraScreen>
       final memoryConfiguration = webRTCService.lastMemoryConfiguration;
 
       _renderer.srcObject = webRTCService.localStream;
-      alertCoordinator.startSession(language: _speechLanguage);
+      alertCoordinator.startSession(language: _effectiveInterfaceLanguage);
       await alertCoordinator.setMuted(_alertsMuted || _speechMuted);
 
       setState(() {
@@ -1454,7 +1525,7 @@ class _CameraScreenState extends State<CameraScreen>
       });
       if (recovering) {
         final guidance = ConnectionRecoveryGuidance.forLanguage(
-          _speechLanguage,
+          _effectiveInterfaceLanguage,
         );
         await _announceStatus(guidance.restored, session);
       }
@@ -1476,7 +1547,7 @@ class _CameraScreenState extends State<CameraScreen>
 
       final guidance = StartupFailureGuidance.from(
         error,
-        language: _speechLanguage,
+        language: _effectiveInterfaceLanguage,
       );
       setState(() {
         _assistantActive = false;
@@ -1500,7 +1571,7 @@ class _CameraScreenState extends State<CameraScreen>
       explicitResponseLease = await alertCoordinator.beginExplicitResponse();
       await speechService.stopListening();
       if (!mounted || session != _sessionId || _speechMuted) return;
-      await speechService.speak(message, language: _speechLanguage);
+      await speechService.speak(message, language: _effectiveInterfaceLanguage);
     } catch (_) {
       debugPrint('Status announcement unavailable.');
     } finally {
@@ -1708,7 +1779,9 @@ class _CameraScreenState extends State<CameraScreen>
     } catch (_) {
       if (!mounted) return;
 
-      final guidance = ResourceCleanupGuidance.forLanguage(_speechLanguage);
+      final guidance = ResourceCleanupGuidance.forLanguage(
+        _effectiveInterfaceLanguage,
+      );
       setState(() {
         _resourceCleanupFailed = true;
         _status = 'Restart MMDB Vision';
@@ -2012,15 +2085,13 @@ class _CameraScreenState extends State<CameraScreen>
                 dropdownColor: const Color(0xFF1E293B),
                 style: const TextStyle(color: Colors.white),
                 items: const [
+                  DropdownMenuItem(value: 'auto', child: Text('Automatic')),
                   DropdownMenuItem(value: 'en', child: Text('English')),
                   DropdownMenuItem(value: 'ar', child: Text('Arabic')),
                 ],
                 onChanged: (value) {
                   if (value != null) {
-                    setState(() {
-                      _speechLanguage = value;
-                    });
-                    alertCoordinator.setLanguage(value);
+                    unawaited(_setSpeechLanguagePreference(value));
                   }
                 },
               ),
@@ -2032,10 +2103,16 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Widget _buildVoicePanel() {
-    final rightToLeft = _speechLanguage == 'ar';
     final visibleTranscript = _liveTranscript.isNotEmpty
         ? _liveTranscript
         : _lastVoiceQuestion;
+    final rightToLeft =
+        VoiceLanguagePolicy.responseLanguage(
+          preference: _speechLanguage,
+          utterance: visibleTranscript ?? '',
+          fallback: _lastInteractionLanguage,
+        ) ==
+        'ar';
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -2227,9 +2304,11 @@ class _CameraScreenState extends State<CameraScreen>
           ),
           const SizedBox(height: 6),
           Text(
-            _offlineWakeReady
-                ? 'Start Assistant uses local sherpa-onnx foreground keyword spotting. Questions use private local whisper.cpp first, then the installed phone recognizer if unavailable; Stop Assistant follows the same foreground speech path. Microphone capture pauses during assistant speech; background activation is not claimed.'
-                : 'Foreground control uses the installed phone speech service when local sherpa-onnx activation is unavailable. It pauses during assistant speech and does not claim background activation.',
+            _speechLanguage == 'en' && _offlineWakeReady
+                ? 'Start Assistant uses local sherpa-onnx foreground keyword spotting. Questions use private local whisper.cpp first, then the installed phone recognizer. Requested answers use a bounded echo-filtered interruption listener; proactive hazard warnings remain non-interruptible. Background activation is not claimed.'
+                : _speechLanguage == 'en'
+                ? 'Foreground control uses private whisper.cpp or the installed phone speech service when local sherpa-onnx activation is unavailable. Background activation is not claimed.'
+                : 'Arabic and automatic foreground control use private whisper.cpp first, then the installed phone recognizer. The bundled sherpa keyword model is English-only; background activation is not claimed.',
             style: const TextStyle(color: Colors.white60, fontSize: 11),
           ),
         ],

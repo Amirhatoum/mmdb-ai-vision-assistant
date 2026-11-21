@@ -69,7 +69,7 @@ def _validate_metadata(metadata: object) -> tuple[str, str, list[dict], str]:
     return question, language, context, observations
 
 
-def _extract_answer(response: object, model: str) -> dict:
+def _extract_answer(response: object, model: str, language: str) -> dict:
     try:
         candidates = response["candidates"]
         parts = candidates[0]["content"]["parts"]
@@ -81,6 +81,12 @@ def _extract_answer(response: object, model: str) -> dict:
     answer = _bounded_text(parsed.get("answer") if isinstance(parsed, dict) else None, 1200)
     if not answer:
         raise QuestionAnalysisError("Question provider returned an empty answer")
+    has_arabic = any("\u0600" <= character <= "\u06ff" for character in answer)
+    has_latin = any(character.isascii() and character.isalpha() for character in answer)
+    if language == "ar" and not has_arabic:
+        raise QuestionAnalysisError("Question provider returned the wrong language")
+    if language == "en" and not has_latin:
+        raise QuestionAnalysisError("Question provider returned the wrong language")
     return {"answer": answer, "source": f"gemini:{model}"}
 
 
@@ -172,4 +178,4 @@ def answer_image_question(
         response = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise QuestionAnalysisError("Question provider returned invalid JSON") from exc
-    return _extract_answer(response, model)
+    return _extract_answer(response, model, language)

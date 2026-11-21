@@ -104,6 +104,38 @@ class QuestionAnalyzerTests(unittest.TestCase):
             with self.assertRaisesRegex(QuestionAnalysisError, "required"):
                 answer_image_question(b"jpeg", {"question": " "})
 
+    def test_arabic_question_requires_an_arabic_provider_answer(self):
+        def opener(_request, timeout):
+            self.assertEqual(timeout, 20)
+            return _Response(
+                {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {"text": json.dumps({"answer": "A laptop is visible."})}
+                                ]
+                            }
+                        }
+                    ]
+                }
+            )
+
+        with patch.dict(
+            os.environ,
+            {
+                "MMDB_VLM_ENABLED": "true",
+                "GEMINI_API_KEY": "test-secret",
+            },
+            clear=False,
+        ):
+            with self.assertRaisesRegex(QuestionAnalysisError, "wrong language"):
+                answer_image_question(
+                    b"jpeg",
+                    {"question": "شو في قدامي؟", "language": "ar"},
+                    opener=opener,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

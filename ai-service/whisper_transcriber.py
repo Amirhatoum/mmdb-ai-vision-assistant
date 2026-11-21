@@ -26,8 +26,15 @@ def _default_binary() -> Path:
 
 def _default_model() -> Path:
     if sys.platform == "win32":
-        return Path(__file__).resolve().parent / "models" / "whisper.cpp" / "ggml-base.bin"
-    return Path("/models/models/whisper.cpp/ggml-base.bin")
+        root = Path(__file__).resolve().parent / "models" / "whisper.cpp"
+    else:
+        root = Path("/models/models/whisper.cpp")
+    preferred = root / "ggml-small-q8_0.bin"
+    if preferred.is_file():
+        return preferred
+    # Preserve existing installations until the pinned Small Q8_0 asset has
+    # been acquired. New validated environments select Small Q8_0.
+    return root / "ggml-base.bin"
 
 
 class WhisperCppTranscriber:

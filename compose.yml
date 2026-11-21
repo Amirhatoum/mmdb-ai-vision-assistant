@@ -27,7 +27,7 @@ services:
       MMDB_OCR_PROVIDER: ${MMDB_OCR_PROVIDER:-paddleocr}
       MMDB_OCR_FALLBACK_ENABLED: ${MMDB_OCR_FALLBACK_ENABLED:-true}
       MMDB_WHISPER_CPP_BINARY: ${MMDB_WHISPER_CPP_BINARY:-/models/models/whisper.cpp/runtime-linux/whisper-cli}
-      MMDB_WHISPER_MODEL_PATH: ${MMDB_WHISPER_MODEL_PATH:-/models/models/whisper.cpp/ggml-base.bin}
+      MMDB_WHISPER_MODEL_PATH: ${MMDB_WHISPER_MODEL_PATH:-/models/models/whisper.cpp/ggml-small-q8_0.bin}
       MMDB_WHISPER_THREADS: ${MMDB_WHISPER_THREADS:-4}
       PADDLEOCR_DETECTION_MODEL_DIR: ${PADDLEOCR_DETECTION_MODEL_DIR:-/models/models/paddleocr/PP-OCRv5_mobile_det_infer}
       PADDLEOCR_RECOGNITION_MODEL_DIR: ${PADDLEOCR_RECOGNITION_MODEL_DIR:-/models/models/paddleocr/arabic_PP-OCRv5_mobile_rec_infer}

@@ -19,4 +19,11 @@ void main() {
       throwsStateError,
     );
   });
+
+  test('preserves automatic and Arabic transcription language requests', () {
+    expect(OfflineSpeechRecognizer.requestLanguage('auto'), 'auto');
+    expect(OfflineSpeechRecognizer.requestLanguage('ar-LB'), 'ar');
+    expect(OfflineSpeechRecognizer.requestLanguage('en-US'), 'en');
+    expect(OfflineSpeechRecognizer.noSpeechMessage('ar'), contains('كلام'));
+  });
 }

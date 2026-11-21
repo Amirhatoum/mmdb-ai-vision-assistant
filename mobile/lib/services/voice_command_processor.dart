@@ -20,7 +20,7 @@ class VoiceCommandProcessor {
     required String question,
     required String language,
   }) {
-    final normalized = question.trim().toLowerCase();
+    final normalized = _normalize(question);
 
     if (_containsAny(normalized, const [
       'start assistant',
@@ -28,6 +28,8 @@ class VoiceCommandProcessor {
       'activate assistant',
       'ابدأ المساعد',
       'شغل المساعد',
+      'بلش المساعد',
+      'افتح المساعد',
     ])) {
       return const VoiceCommandResult(VoiceCommandAction.startAssistant);
     }
@@ -40,7 +42,10 @@ class VoiceCommandProcessor {
       'earlier observation',
       'ماذا رأيت',
       'أين رأيت',
+      'وين شفت',
+      'شو شفت',
       'آخر مرة',
+      'مبارح',
       'في السابق',
     ])) {
       return const VoiceCommandResult(VoiceCommandAction.searchMemory);
@@ -48,11 +53,14 @@ class VoiceCommandProcessor {
 
     if (_containsAny(normalized, const [
       'stop speaking',
+      'quiet',
       'be quiet',
       'silence',
       'توقف عن الكلام',
+      'وقف الحكي',
       'أوقف الصوت',
       'اصمت',
+      'اسكت',
     ])) {
       return const VoiceCommandResult(VoiceCommandAction.stopSpeaking);
     }
@@ -75,7 +83,9 @@ class VoiceCommandProcessor {
       'text',
       'sign',
       'اقرأ',
+      'اقرالي',
       'النص',
+      'هالنص',
       'اللافتة',
     ])) {
       return const VoiceCommandResult(VoiceCommandAction.readText);
@@ -86,6 +96,7 @@ class VoiceCommandProcessor {
       'my location',
       'location',
       'أين أنا',
+      'وين انا',
       'موقعي',
     ])) {
       return const VoiceCommandResult(VoiceCommandAction.getLocation);
@@ -95,6 +106,9 @@ class VoiceCommandProcessor {
       'stop assistant',
       'stop camera',
       'أوقف المساعد',
+      'وقف المساعد',
+      'سكر المساعد',
+      'طفي المساعد',
       'أوقف الكاميرا',
     ])) {
       return const VoiceCommandResult(VoiceCommandAction.stopAssistant);
@@ -104,6 +118,21 @@ class VoiceCommandProcessor {
   }
 
   static bool _containsAny(String value, List<String> candidates) {
-    return candidates.any(value.contains);
+    final padded = ' $value ';
+    return candidates.any(
+      (candidate) => padded.contains(' ${_normalize(candidate)} '),
+    );
   }
+
+  static String _normalize(String value) => value
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'[\u0640\u064b-\u065f\u0670]'), '')
+      .replaceAll(RegExp('[أإآٱ]'), 'ا')
+      .replaceAll('ى', 'ي')
+      .replaceAll('ؤ', 'و')
+      .replaceAll('ئ', 'ي')
+      .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06ff]+'), ' ')
+      .trim()
+      .replaceAll(RegExp(r'\s+'), ' ');
 }

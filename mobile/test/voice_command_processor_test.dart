@@ -3,7 +3,12 @@ import 'package:mobile/services/voice_command_processor.dart';
 
 void main() {
   test('routes foreground start commands in English and Arabic', () {
-    for (final command in ['Start Assistant', 'ابدأ المساعد']) {
+    for (final command in [
+      'Start Assistant',
+      'ابدأ المساعد',
+      'شغّل المساعد',
+      'بلّش المساعد',
+    ]) {
       final result = VoiceCommandProcessor.process(
         question: command,
         language: command.contains('ا') ? 'ar' : 'en',
@@ -80,11 +85,34 @@ void main() {
   });
 
   test('routes Arabic stop-camera request', () {
-    final result = VoiceCommandProcessor.process(
-      question: 'أوقف الكاميرا',
-      language: 'ar',
-    );
+    for (final command in [
+      'أوقف الكاميرا',
+      'أوقف المساعد',
+      'وقف المساعد',
+      'سكّر المساعد',
+    ]) {
+      final result = VoiceCommandProcessor.process(
+        question: command,
+        language: 'ar',
+      );
+      expect(result.action, VoiceCommandAction.stopAssistant, reason: command);
+    }
+  });
 
-    expect(result.action, VoiceCommandAction.stopAssistant);
+  test('routes Lebanese Arabic interruption and OCR phrases', () {
+    expect(
+      VoiceCommandProcessor.process(
+        question: 'وقف الحكي',
+        language: 'ar',
+      ).action,
+      VoiceCommandAction.stopSpeaking,
+    );
+    expect(
+      VoiceCommandProcessor.process(
+        question: 'اقرألي هالنص',
+        language: 'ar',
+      ).action,
+      VoiceCommandAction.readText,
+    );
   });
 }

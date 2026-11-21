@@ -53,10 +53,13 @@ class FlutterTtsSpeechOutputProvider implements SpeechOutputProvider {
   static String _normalizeLocale(String value) =>
       value.replaceAll('_', '-').toLowerCase();
 
+  static List<String> languageCandidates(String language) =>
+      language.toLowerCase().startsWith('ar')
+      ? const ['ar-LB', 'ar-SA', 'ar-EG', 'ar']
+      : const ['en-US', 'en-GB', 'en'];
+
   Future<String> _selectLanguage(String language, int generation) async {
-    final candidates = language.startsWith('ar')
-        ? <String>['ar-LB', 'ar-SA', 'ar-EG', 'ar']
-        : <String>['en-US', 'en-GB', 'en'];
+    final candidates = languageCandidates(language);
     String? selectedLanguage;
     for (final candidate in candidates) {
       final available = await _tts.isLanguageAvailable(candidate);

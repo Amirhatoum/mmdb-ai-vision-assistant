@@ -58,6 +58,27 @@ func TestLocalAssistantAnswerIsGroundedAndDirectional(t *testing.T) {
 	}
 }
 
+func TestLocalAssistantAnswerPreservesArabicLanguage(t *testing.T) {
+	now := time.Now().UTC()
+	answer := localAssistantAnswer(
+		AssistantQuery{Question: "شو في قدامي؟", Language: "ar"},
+		assistantSnapshot{
+			detectionsAt: now,
+			detections: DetectionResult{Objects: []Detection{{
+				Name: "laptop", Confidence: 0.91,
+				Box: &BoundingBox{Left: 0.35, Top: 0.2, Right: 0.65, Bottom: 0.8},
+			}}},
+		},
+		now,
+	)
+	if !strings.Contains(answer.Answer, "حاسوب في الوسط") {
+		t.Fatalf("expected a grounded Arabic answer, got %q", answer.Answer)
+	}
+	if answer.Source != "local:yolo" {
+		t.Fatalf("unexpected source %q", answer.Source)
+	}
+}
+
 func TestLocalAssistantAnswerRefusesSafetyClaim(t *testing.T) {
 	answer := localAssistantAnswer(
 		AssistantQuery{Question: "Is the road safe to cross?", Language: "en"},

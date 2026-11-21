@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -18,6 +19,86 @@ type embeddingResponse struct {
 	Values     []float64 `json:"values"`
 	Model      string    `json:"model"`
 	Dimensions int       `json:"dimensions"`
+}
+
+type memoryLocationInput struct {
+	Latitude       float64  `json:"latitude"`
+	Longitude      float64  `json:"longitude"`
+	AccuracyMeters *float64 `json:"accuracyMeters"`
+	AcquiredAt     string   `json:"acquiredAt"`
+}
+
+const memoryLocationMaximumAge = 30 * time.Second
+
+func applyRequestedMemoryLocation(
+	observation *MemoryObservation,
+	requested bool,
+	consented bool,
+	location *memoryLocationInput,
+	now time.Time,
+) error {
+	observation.LocationStatus = "not_requested"
+	if !requested {
+		if location != nil {
+			return errors.New("memory location was provided without a request")
+		}
+		return nil
+	}
+	if !consented {
+		return errors.New("memory location consent is not active")
+	}
+	if location == nil {
+		observation.LocationStatus = "unavailable"
+		return nil
+	}
+	if math.IsNaN(location.Latitude) || math.IsInf(location.Latitude, 0) ||
+		location.Latitude < -90 || location.Latitude > 90 ||
+		math.IsNaN(location.Longitude) || math.IsInf(location.Longitude, 0) ||
+		location.Longitude < -180 || location.Longitude > 180 {
+		return errors.New("memory location coordinates are invalid")
+	}
+	if location.AccuracyMeters != nil &&
+		(math.IsNaN(*location.AccuracyMeters) || math.IsInf(*location.AccuracyMeters, 0) ||
+			*location.AccuracyMeters < 0 || *location.AccuracyMeters > 100000) {
+		return errors.New("memory location accuracy is invalid")
+	}
+	acquiredAt, err := time.Parse(time.RFC3339Nano, location.AcquiredAt)
+	if err != nil {
+		return errors.New("memory location acquisition time is invalid")
+	}
+	acquiredAt = acquiredAt.UTC()
+	age := now.UTC().Sub(acquiredAt)
+	if age > memoryLocationMaximumAge || age < -2*time.Second {
+		return errors.New("memory location is stale")
+	}
+	if !observation.CreatedAt.IsZero() &&
+		observation.CreatedAt.UTC().Sub(acquiredAt).Abs() > memoryLocationMaximumAge {
+		return errors.New("memory location does not match the observation time")
+	}
+	latitude, longitude := location.Latitude, location.Longitude
+	observation.Latitude = &latitude
+	observation.Longitude = &longitude
+	if location.AccuracyMeters != nil {
+		accuracy := *location.AccuracyMeters
+		observation.AccuracyMeters = &accuracy
+	}
+	observation.LocationAcquiredAt = &acquiredAt
+	observation.LocationStatus = "available"
+	return nil
+}
+
+func memoryLocationFields(observation MemoryObservation) map[string]any {
+	fields := map[string]any{"locationStatus": observation.LocationStatus}
+	if observation.LocationStatus == "available" && observation.Latitude != nil &&
+		observation.Longitude != nil && observation.LocationAcquiredAt != nil {
+		fields["latitude"] = *observation.Latitude
+		fields["longitude"] = *observation.Longitude
+		fields["locationAcquiredAt"] = observation.LocationAcquiredAt.UTC().Format(time.RFC3339Nano)
+		if observation.AccuracyMeters != nil {
+			fields["accuracyMeters"] = *observation.AccuracyMeters
+		}
+	}
+	return fields
 }
 
 func memoryEmbeddingsEnabled() bool {
@@ -133,25 +214,29 @@ func detectionMemoryObservation(
 	}, true
 }
 
-func (s *VisionSession) configureMemory(enabled, semanticConsent, mediaConsent bool) {
+func (s *VisionSession) configureMemory(
+	enabled, semanticConsent, mediaConsent, locationConsent bool,
+) {
 	s.stateMu.Lock()
 	s.memoryEnabled = enabled
 	s.memorySemanticConsent = enabled && semanticConsent
 	s.memoryMediaConsent = enabled && mediaConsent && protectedMemoryMediaEnabled()
+	s.memoryLocationConsent = enabled && locationConsent
 	s.stateMu.Unlock()
 }
 
-func (s *VisionSession) memoryPreferences() (bool, bool, bool) {
+func (s *VisionSession) memoryPreferences() (bool, bool, bool, bool) {
 	s.stateMu.RLock()
 	defer s.stateMu.RUnlock()
-	return s.memoryEnabled, s.memorySemanticConsent, s.memoryMediaConsent
+	return s.memoryEnabled, s.memorySemanticConsent, s.memoryMediaConsent,
+		s.memoryLocationConsent
 }
 
 func (s *VisionSession) maybeRememberDetections(
 	result DetectionResult,
 	capturedAt time.Time,
 ) {
-	enabled, semanticConsent, mediaConsent := s.memoryPreferences()
+	enabled, semanticConsent, mediaConsent, _ := s.memoryPreferences()
 	if !enabled || activeMemoryStore == nil {
 		return
 	}
@@ -170,7 +255,7 @@ func (s *VisionSession) maybeRememberDetections(
 }
 
 func (s *VisionSession) maybeRememberOCR(text string, capturedAt time.Time) {
-	enabled, semanticConsent, mediaConsent := s.memoryPreferences()
+	enabled, semanticConsent, mediaConsent, _ := s.memoryPreferences()
 	text = cleanAssistantText(text, 1800)
 	if !enabled || activeMemoryStore == nil || len([]rune(text)) < 3 {
 		return
@@ -319,13 +404,23 @@ func currentMemoryObservation(
 	}, &frame, nil
 }
 
-func (s *VisionSession) requestMemoryRemember(requestID string) error {
+func (s *VisionSession) requestMemoryRemember(
+	requestID string,
+	locationRequested bool,
+	location *memoryLocationInput,
+) error {
 	if !validAssistantID(requestID) {
 		return errors.New("invalid request ID")
 	}
-	enabled, semanticConsent, mediaConsent := s.memoryPreferences()
+	enabled, semanticConsent, mediaConsent, locationConsent := s.memoryPreferences()
 	if !enabled || activeMemoryStore == nil {
 		return errors.New("visual memory is disabled")
+	}
+	if !locationRequested && location != nil {
+		return errors.New("memory location was not requested")
+	}
+	if locationRequested && !locationConsent {
+		return errors.New("memory location consent is not active")
 	}
 	select {
 	case s.memoryRequestSlots <- struct{}{}:
@@ -340,6 +435,12 @@ func (s *VisionSession) requestMemoryRemember(requestID string) error {
 				_ = s.sendMemoryError(requestID, "A fresh observation is unavailable. Hold the phone steady and try again.")
 				return
 			}
+			if err := applyRequestedMemoryLocation(
+				&observation, locationRequested, locationConsent, location, time.Now().UTC(),
+			); err != nil {
+				_ = s.sendMemoryError(requestID, "The location was invalid or stale. Request a fresh location and try again.")
+				return
+			}
 			observation, saved, err := s.enrichAndSaveMemory(
 				ctx, observation, semanticConsent, mediaConsent, frame,
 			)
@@ -347,14 +448,18 @@ func (s *VisionSession) requestMemoryRemember(requestID string) error {
 				_ = s.sendMemoryError(requestID, "Could not save the current observation.")
 				return
 			}
-			_ = s.send(map[string]any{
+			response := map[string]any{
 				"type": "memory.remember_result", "version": 1,
 				"requestId": requestID, "saved": saved,
 				"createdAt": observation.CreatedAt.UTC().Format(time.RFC3339Nano),
 				"summary":   observation.Summary, "source": observation.Source,
 				"storage":        activeMemoryStore.Status(),
 				"mediaProtected": saved && observation.RedactionVersion != "",
-			})
+			}
+			for key, value := range memoryLocationFields(observation) {
+				response[key] = value
+			}
+			_ = s.send(response)
 		}()
 		return nil
 	default:
@@ -362,7 +467,20 @@ func (s *VisionSession) requestMemoryRemember(requestID string) error {
 	}
 }
 
-func memoryAnswer(language string, result MemorySearchResult) string {
+func memoryQuestionAsksLocation(query string) bool {
+	query = strings.ToLower(query)
+	for _, phrase := range []string{
+		"where", "location", "place", "taken", "coordinates",
+		"وين", "أين", "المكان", "موقع", "إحداثيات", "اتصورت", "التقطت",
+	} {
+		if strings.Contains(query, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+func memoryAnswer(language, query string, result MemorySearchResult) string {
 	arabic := strings.HasPrefix(language, "ar")
 	if len(result.Items) == 0 {
 		if arabic {
@@ -372,6 +490,33 @@ func memoryAnswer(language string, result MemorySearchResult) string {
 	}
 	item := result.Items[0].Observation
 	when := item.CreatedAt.UTC().Format("2006-01-02 15:04 UTC")
+	if memoryQuestionAsksLocation(query) {
+		if item.LocationStatus != "available" || item.Latitude == nil ||
+			item.Longitude == nil || item.LocationAcquiredAt == nil {
+			if arabic {
+				return fmt.Sprintf("وجدت الذاكرة من %s، لكن لم يُحفَظ موقع معها.", when)
+			}
+			return fmt.Sprintf("I found the memory from %s, but no location was saved with it.", when)
+		}
+		accuracy := ""
+		if item.AccuracyMeters != nil {
+			if arabic {
+				accuracy = fmt.Sprintf("، بدقة تقديرية %.0f متر", *item.AccuracyMeters)
+			} else {
+				accuracy = fmt.Sprintf(", with estimated accuracy %.0f meters", *item.AccuracyMeters)
+			}
+		}
+		if arabic {
+			return fmt.Sprintf(
+				"وجدت الذاكرة من %s. الموقع المحفوظ هو %.5f، %.5f%s. هذه إحداثيات محفوظة وليست دليلاً أن الشيء ما زال هناك.",
+				when, *item.Latitude, *item.Longitude, accuracy,
+			)
+		}
+		return fmt.Sprintf(
+			"I found the memory from %s. Its saved location is %.5f, %.5f%s. These are stored coordinates and do not mean the item is still there.",
+			when, *item.Latitude, *item.Longitude, accuracy,
+		)
+	}
 	if arabic {
 		return fmt.Sprintf(
 			"في %s، سُجلت الملاحظة التالية: %s هذه ملاحظة سابقة ولا تعني أن الشيء ما زال هناك.",
@@ -419,7 +564,7 @@ func (s *VisionSession) runMemorySearch(
 	defer cancel()
 	var vector []float64
 	model := ""
-	_, sessionConsent, _ := s.memoryPreferences()
+	_, sessionConsent, _, _ := s.memoryPreferences()
 	if semanticConsent && sessionConsent && memoryEmbeddingsEnabled() {
 		embedding, err := requestMemoryEmbedding(ctx, query, "query")
 		if err == nil {
@@ -436,16 +581,20 @@ func (s *VisionSession) runMemorySearch(
 	}
 	items := make([]map[string]any, 0, len(result.Items))
 	for _, match := range result.Items {
-		items = append(items, map[string]any{
+		item := map[string]any{
 			"id":           match.Observation.ID,
 			"createdAt":    match.Observation.CreatedAt.Format(time.RFC3339Nano),
 			"summary":      match.Observation.Summary,
 			"objectLabels": match.Observation.ObjectLabels,
 			"source":       match.Observation.Source,
 			"score":        match.Score,
-		})
+		}
+		for key, value := range memoryLocationFields(match.Observation) {
+			item[key] = value
+		}
+		items = append(items, item)
 	}
-	answer := memoryAnswer(language, result)
+	answer := memoryAnswer(language, query, result)
 	_ = s.send(map[string]any{
 		"type": "memory.search_result", "version": 1,
 		"requestId": requestID, "mode": result.Mode,
@@ -515,6 +664,36 @@ func (s *VisionSession) requestMemoryDelete(requestID, memoryID string) error {
 			}
 			_ = s.send(map[string]any{
 				"type": "memory.delete_result", "version": 1,
+				"requestId": requestID, "memoryId": memoryID, "deleted": deleted,
+			})
+		}()
+		return nil
+	default:
+		return errors.New("a memory request is already pending")
+	}
+}
+
+func (s *VisionSession) requestMemoryLocationDelete(requestID, memoryID string) error {
+	if !validAssistantID(requestID) || !validUUID(memoryID) {
+		return errors.New("invalid memory location deletion request")
+	}
+	select {
+	case s.memoryRequestSlots <- struct{}{}:
+		go func() {
+			defer func() { <-s.memoryRequestSlots }()
+			if activeMemoryStore == nil {
+				_ = s.sendMemoryError(requestID, "Visual memory is unavailable.")
+				return
+			}
+			ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+			defer cancel()
+			deleted, err := activeMemoryStore.DeleteLocation(ctx, s.userID, memoryID)
+			if err != nil {
+				_ = s.sendMemoryError(requestID, "Could not delete the saved memory location.")
+				return
+			}
+			_ = s.send(map[string]any{
+				"type": "memory.location.delete_result", "version": 1,
 				"requestId": requestID, "memoryId": memoryID, "deleted": deleted,
 			})
 		}()

@@ -48,6 +48,61 @@ func TestDashboardMemoriesReturnsOnlyAuthenticatedOwner(t *testing.T) {
 	}
 }
 
+func TestDashboardLocationIsOwnerScopedAndIndependentlyDeletable(t *testing.T) {
+	store, err := newLocalMemoryStore(filepath.Join(t.TempDir(), "memories.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	latitude, longitude, accuracy := 33.8938, 35.5018, 8.0
+	acquiredAt := time.Now().UTC().Add(-time.Second)
+	if _, err := store.Save(context.Background(), MemoryObservation{
+		OwnerID: memoryOwnerOne, Summary: "Observed a laptop.", Source: "test",
+		LocationStatus: "available", Latitude: &latitude, Longitude: &longitude,
+		AccuracyMeters: &accuracy, LocationAcquiredAt: &acquiredAt,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := store.List(context.Background(), memoryOwnerOne, 10, 0)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("location fixture failed: items=%#v err=%v", items, err)
+	}
+	memoryID := items[0].ID
+	previous := activeMemoryStore
+	activeMemoryStore = store
+	t.Cleanup(func() { activeMemoryStore = previous })
+
+	listing := httptest.NewRecorder()
+	dashboardAPIHandler(listing, dashboardRequest(http.MethodGet, "/api/v1/memories", memoryOwnerOne))
+	var payload struct {
+		Items []map[string]any `json:"items"`
+	}
+	if listing.Code != http.StatusOK || json.Unmarshal(listing.Body.Bytes(), &payload) != nil ||
+		len(payload.Items) != 1 || payload.Items[0]["locationStatus"] != "available" ||
+		payload.Items[0]["latitude"] != latitude {
+		t.Fatalf("authenticated location listing failed: status=%d body=%s", listing.Code, listing.Body.String())
+	}
+
+	foreignDelete := httptest.NewRecorder()
+	dashboardAPIHandler(foreignDelete, dashboardRequest(
+		http.MethodDelete, "/api/v1/memories/"+memoryID+"/location", memoryOwnerTwo,
+	))
+	if foreignDelete.Code != http.StatusNotFound {
+		t.Fatalf("another owner received status %d deleting location", foreignDelete.Code)
+	}
+
+	ownerDelete := httptest.NewRecorder()
+	dashboardAPIHandler(ownerDelete, dashboardRequest(
+		http.MethodDelete, "/api/v1/memories/"+memoryID+"/location", memoryOwnerOne,
+	))
+	if ownerDelete.Code != http.StatusOK {
+		t.Fatalf("owner location deletion failed: %d %s", ownerDelete.Code, ownerDelete.Body.String())
+	}
+	item, found, err := store.Get(context.Background(), memoryOwnerOne, memoryID)
+	if err != nil || !found || item.LocationStatus != "deleted" || item.Latitude != nil {
+		t.Fatalf("location deletion did not preserve memory: item=%#v found=%v err=%v", item, found, err)
+	}
+}
+
 func TestDashboardLiveFrameRequiresExplicitCurrentConsent(t *testing.T) {
 	session := newVisionSession(memoryOwnerOne)
 	t.Cleanup(session.close)

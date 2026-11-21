@@ -67,6 +67,11 @@ export type MemoryItem = {
   mediaAvailable?: boolean
   mediaPath?: string
   redactionVersion?: string
+  locationStatus: 'not_requested' | 'unavailable' | 'available' | 'deleted' | 'legacy_unverified'
+  latitude?: number
+  longitude?: number
+  accuracyMeters?: number
+  locationAcquiredAt?: string
 }
 
 export type ConversationTurn = {

@@ -442,24 +442,58 @@ than represented by mocks or configuration alone.
   rendering; and host-only launcher validation including the exact YuNet hash.
   The current APK is 179,146,341 bytes with SHA-256
   `A460C88E4294F6835CECF6C7D89D187DAF7EEC479404F0918D3C7F93C171A127`.
+- [x] Complete Priority 5 one-shot location-tagged memories without background
+  tracking. “Save location with memories” is off by default and verifies the
+  native permission/service when enabled. Each explicit voice or screen save
+  requests a new device fix; both Flutter and Go reject coordinates older than
+  30 seconds, future-skewed, out of range or invalid. Records now distinguish
+  `not_requested`, `unavailable`, `available` and `deleted`, retain the camera
+  capture time separately from location acquisition time, and preserve any
+  older unverified coordinates without falsely presenting them as current.
+- [x] Add truthful location-aware recall and owner-controlled privacy actions.
+  English and Arabic “where” questions return only the matching memory's saved
+  coordinates and optional accuracy, or state clearly that no location was
+  saved. Mobile and dashboard surfaces show the owner-authorized point and can
+  delete location without deleting the observation; full deletion still
+  removes the memory, location and protected image together. All dashboard and
+  data-channel operations remain behind JWT identity and the existing store/RLS
+  boundary.
+- [x] Prove Priority 5 persistence through a fresh PostgreSQL 17 + pgvector
+  0.8.7 database using `mmdb_app`. The additive migration passed twice, then
+  the real Go integration saved/read location and protected media, generated a
+  location-aware answer, rejected another owner's location deletion, removed
+  only the owner's coordinates while retaining the observation/image, and
+  finally deleted the full record. The isolated database, network, volume and
+  TCP bridge were removed; protected containers `70c401efc87d`, `616b3dfa4b50`
+  and `44e9cc6e9bd5` remained healthy and were not recreated.
+- [x] Pass the Priority 5 full regression gate: Flutter analysis, all 114
+  mobile tests and a real arm64 debug APK; Go tests/vet/build; all 51 Python
+  tests, Ruff, source bytecode compilation and dependency checks; dashboard
+  TypeScript checking, all 8 tests, production build and production-dependency
+  audit; Compose rendering, host-only launcher validation and the isolated
+  authenticated fallback/preflight audit on alternate ports. The APK is
+  154,896,421 bytes with SHA-256
+  `43A31E3C0EE77C1C6E3FB632F2CF76A588268707F95EBB61C9DD1550976BBED9`.
+  Physical phone permission/GPS behavior remains an explicit acceptance item,
+  not a computer-side claim.
 
 ## Mandatory Beast Mode reconciliation
 
-- Priorities 1 through 4 have complete computer-side paths for camera/WebRTC
+- Priorities 1 through 5 have complete computer-side paths for camera/WebRTC
   perception, bounded bilingual voice interaction, accessible navigation,
   explicit observation creation, genuine multilingual pgvector retrieval and
-  fail-closed protected-image persistence. Physical Arabic/acoustic acceptance
-  and later product priorities still require implementation and end-to-end
-  evidence.
+  fail-closed protected-image persistence, and fresh opt-in location metadata.
+  Physical Arabic/acoustic/GPS acceptance and later product priorities still
+  require implementation and end-to-end evidence.
 - Evidence-driven architecture decisions remain intentional: Pion/FFmpeg are
   retained, YOLO26 is selectable while the locally stronger YOLO11 remains the
   default, and unsupported hazard labels remain silent rather than being
   inferred from unrelated classes.
 - Multiple mandatory features remain unblocked and computer-verifiable,
-  including location-tagged memories, mobile protected-media retrieval, shared
-  galleries, convenient dashboard authentication and the unified `mmdb.ps1`
-  entry point. Work is continuing in the specified priority order. This is not
-  an end-to-end completion declaration.
+  including mobile protected-media retrieval, shared galleries, convenient
+  dashboard authentication and the unified `mmdb.ps1` entry point. Work is
+  continuing in the specified priority order. This is not an end-to-end
+  completion declaration.
 
 ## Active implementation work
 
@@ -476,8 +510,9 @@ than represented by mocks or configuration alone.
 - [x] Complete Priority 4 persisted-image privacy qualification for visible
   faces, multiple/partial/angled faces, person-without-face, no-person and
   processor-failure cases by inspecting the bytes that are actually stored.
-- [ ] Complete Priority 5 fresh opt-in location tagging, persistence,
-  location-aware recall and deletion without continuous tracking.
+- [x] Complete Priority 5 fresh opt-in location tagging, persistence,
+  location-aware recall and deletion without continuous tracking. Physical
+  Android/iOS permission and GPS acceptance remains explicitly open.
 
 ## Current external blockers
 
@@ -519,10 +554,10 @@ than represented by mocks or configuration alone.
 1. Execute the TECNO Arabic voice checklist when the unlocked device is
    available; record actual activation, STT and interruption latency without
    converting host evidence into a hardware claim.
-2. Complete Priority 5 now that the privacy-image gate is green: add fresh,
-   explicit opt-in location metadata to the shared memory record and retrieve
-   it without inventing a place.
-3. Continue Priority 6 only after location retention/deletion is proven: build
+2. Execute the Priority 5 permission/GPS checklist on an unlocked physical
+   phone; do not convert simulated coordinates or host database evidence into
+   a device claim.
+3. Continue Priority 6 now that location retention/deletion is proven: build
    shared authenticated protected-image galleries in Flutter and React.
 4. Expand localized sign and hazard evaluation only with licensed, labeled
    day/night/weather data; keep failed and unsupported classes explicit.

@@ -124,6 +124,8 @@ dd { margin: 0; }
 .memory-thumbnail { width: 104px; height: 78px; object-fit: cover; border: 1px solid #38795f; border-radius: .7rem; background: #07111f; }
 .memory-body h3 { margin: .5rem 0; font-size: 1rem; line-height: 1.45; }
 .memory-meta { display: flex; flex-wrap: wrap; gap: .5rem 1rem; color: var(--muted); font-size: .75rem; }
+.memory-location { color: #b9d9ca; font-size: .82rem; line-height: 1.5; }
+.memory-actions { display: flex; flex-direction: column; gap: .55rem; align-items: stretch; }
 .quoted-text { color: #cbdbe5; padding-left: .9rem; border-left: 2px solid var(--accent-dark); }
 .tag-row span { padding: .3rem .5rem; font-size: .72rem; }
 .mode-chip { font-size: .72rem; text-transform: uppercase; letter-spacing: .1em; color: var(--accent); }
@@ -163,7 +165,7 @@ dd { margin: 0; }
   .metric-grid { grid-template-columns: 1fr 1fr; }
   .camera-stage { min-height: 380px; }
   .memory-card { grid-template-columns: auto 1fr; }
-  .memory-card > .danger-button { grid-column: 2; justify-self: start; }
+  .memory-actions { grid-column: 2; flex-direction: row; flex-wrap: wrap; justify-self: start; }
   .export-panel { display: block; }
   .export-panel .primary-button { width: 100%; margin-top: 1rem; }
 }

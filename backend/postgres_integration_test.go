@@ -48,12 +48,16 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 
 	embedding := make([]float64, 768)
 	embedding[0] = 1
+	latitude, longitude, accuracy := 33.8938, 35.5018, 7.0
+	locationAcquiredAt := time.Now().UTC().Add(-2 * time.Second)
 	saved, err := memoryStore.Save(ctx, MemoryObservation{
 		OwnerID: ownerOne, Summary: "Keys were visible on the kitchen table.",
 		ObjectLabels: []string{"keys", "table"}, Source: "integration:yolo",
 		Embedding: embedding, EmbeddingModel: "integration-vector-v1",
 		ProtectedMedia: protectedTestJPEG(t), MediaContentType: "image/jpeg",
 		FaceRedactedAt: time.Now().UTC(), RedactionVersion: "integration-yunet-v1",
+		LocationStatus: "available", Latitude: &latitude, Longitude: &longitude,
+		AccuracyMeters: &accuracy, LocationAcquiredAt: &locationAcquiredAt,
 	})
 	if err != nil || !saved {
 		t.Fatalf("PostgreSQL protected-memory save failed: saved=%v err=%v", saved, err)
@@ -78,7 +82,9 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 			protected = item
 		}
 	}
-	if protected.ID == "" || protected.RedactionVersion != "integration-yunet-v1" {
+	if protected.ID == "" || protected.RedactionVersion != "integration-yunet-v1" ||
+		protected.LocationStatus != "available" || protected.Latitude == nil ||
+		*protected.Latitude != latitude || protected.LocationAcquiredAt == nil {
 		t.Fatalf("protected metadata did not round-trip: %#v", protected)
 	}
 	if _, err := readProtectedMedia(protected.MediaStorageKey); err != nil {
@@ -91,6 +97,22 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 	if err != nil || result.Mode != "semantic" || len(result.Items) != 1 ||
 		result.Items[0].Observation.ID != protected.ID {
 		t.Fatalf("pgvector retrieval failed: result=%#v err=%v", result, err)
+	}
+	if answer := memoryAnswer("en", "Where were my keys?", result); !strings.Contains(answer, "33.89380") {
+		t.Fatalf("location-aware retrieval omitted persisted coordinates: %q", answer)
+	}
+	if deleted, deleteErr := memoryStore.DeleteLocation(ctx, ownerTwo, protected.ID); deleteErr != nil || deleted {
+		t.Fatalf("RLS allowed another owner to delete location: deleted=%v err=%v", deleted, deleteErr)
+	}
+	locationDeleted, err := memoryStore.DeleteLocation(ctx, ownerOne, protected.ID)
+	if err != nil || !locationDeleted {
+		t.Fatalf("location deletion failed: deleted=%v err=%v", locationDeleted, err)
+	}
+	withoutLocation, found, err := memoryStore.Get(ctx, ownerOne, protected.ID)
+	if err != nil || !found || withoutLocation.LocationStatus != "deleted" ||
+		withoutLocation.Latitude != nil || withoutLocation.LocationAcquiredAt != nil ||
+		withoutLocation.MediaStorageKey == "" {
+		t.Fatalf("location-only deletion damaged the memory: item=%#v found=%v err=%v", withoutLocation, found, err)
 	}
 	if os.Getenv("MMDB_INTEGRATION_EMBEDDING") == "true" {
 		documentEmbedding, embeddingErr := requestMemoryEmbedding(

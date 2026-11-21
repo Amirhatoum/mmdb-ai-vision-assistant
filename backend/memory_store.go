@@ -27,23 +27,28 @@ const (
 )
 
 type MemoryObservation struct {
-	ID               string    `json:"id"`
-	OwnerID          string    `json:"ownerId"`
-	CreatedAt        time.Time `json:"createdAt"`
-	ExpiresAt        time.Time `json:"expiresAt"`
-	Summary          string    `json:"summary"`
-	ObjectLabels     []string  `json:"objectLabels"`
-	ExtractedText    string    `json:"extractedText,omitempty"`
-	SceneDescription string    `json:"sceneDescription,omitempty"`
-	Source           string    `json:"source"`
-	ObservationHash  string    `json:"observationHash"`
-	Embedding        []float64 `json:"embedding,omitempty"`
-	EmbeddingModel   string    `json:"embeddingModel,omitempty"`
-	MediaStorageKey  string    `json:"mediaStorageKey,omitempty"`
-	MediaContentType string    `json:"mediaContentType,omitempty"`
-	FaceRedactedAt   time.Time `json:"faceRedactedAt,omitempty"`
-	RedactionVersion string    `json:"redactionVersion,omitempty"`
-	ProtectedMedia   []byte    `json:"-"`
+	ID                 string     `json:"id"`
+	OwnerID            string     `json:"ownerId"`
+	CreatedAt          time.Time  `json:"createdAt"`
+	ExpiresAt          time.Time  `json:"expiresAt"`
+	Summary            string     `json:"summary"`
+	ObjectLabels       []string   `json:"objectLabels"`
+	ExtractedText      string     `json:"extractedText,omitempty"`
+	SceneDescription   string     `json:"sceneDescription,omitempty"`
+	Source             string     `json:"source"`
+	ObservationHash    string     `json:"observationHash"`
+	Embedding          []float64  `json:"embedding,omitempty"`
+	EmbeddingModel     string     `json:"embeddingModel,omitempty"`
+	Latitude           *float64   `json:"latitude,omitempty"`
+	Longitude          *float64   `json:"longitude,omitempty"`
+	AccuracyMeters     *float64   `json:"accuracyMeters,omitempty"`
+	LocationAcquiredAt *time.Time `json:"locationAcquiredAt,omitempty"`
+	LocationStatus     string     `json:"locationStatus"`
+	MediaStorageKey    string     `json:"mediaStorageKey,omitempty"`
+	MediaContentType   string     `json:"mediaContentType,omitempty"`
+	FaceRedactedAt     time.Time  `json:"faceRedactedAt,omitempty"`
+	RedactionVersion   string     `json:"redactionVersion,omitempty"`
+	ProtectedMedia     []byte     `json:"-"`
 }
 
 type MemoryMatch struct {
@@ -62,6 +67,7 @@ type MemoryStore interface {
 	Get(context.Context, string, string) (MemoryObservation, bool, error)
 	Search(context.Context, string, string, []float64, string, int) (MemorySearchResult, error)
 	Delete(context.Context, string, string) (bool, error)
+	DeleteLocation(context.Context, string, string) (bool, error)
 	DeleteAll(context.Context, string) (int64, error)
 	Status() string
 	Close()
@@ -182,6 +188,36 @@ func prepareMemory(observation MemoryObservation) (MemoryObservation, error) {
 	} else if observation.EmbeddingModel == "" {
 		return observation, errors.New("embedding model is required")
 	}
+	if observation.LocationStatus == "" {
+		observation.LocationStatus = "not_requested"
+	}
+	switch observation.LocationStatus {
+	case "available":
+		if observation.Latitude == nil || observation.Longitude == nil ||
+			observation.LocationAcquiredAt == nil {
+			return observation, errors.New("available memory location is incomplete")
+		}
+		if math.IsNaN(*observation.Latitude) || math.IsInf(*observation.Latitude, 0) ||
+			*observation.Latitude < -90 || *observation.Latitude > 90 ||
+			math.IsNaN(*observation.Longitude) || math.IsInf(*observation.Longitude, 0) ||
+			*observation.Longitude < -180 || *observation.Longitude > 180 {
+			return observation, errors.New("memory location coordinates are invalid")
+		}
+		if observation.AccuracyMeters != nil &&
+			(math.IsNaN(*observation.AccuracyMeters) || math.IsInf(*observation.AccuracyMeters, 0) ||
+				*observation.AccuracyMeters < 0 || *observation.AccuracyMeters > 100000) {
+			return observation, errors.New("memory location accuracy is invalid")
+		}
+		acquiredAt := observation.LocationAcquiredAt.UTC()
+		observation.LocationAcquiredAt = &acquiredAt
+	case "not_requested", "unavailable", "deleted":
+		if observation.Latitude != nil || observation.Longitude != nil ||
+			observation.AccuracyMeters != nil || observation.LocationAcquiredAt != nil {
+			return observation, errors.New("memory location metadata conflicts with its status")
+		}
+	default:
+		return observation, errors.New("memory location status is invalid")
+	}
 	if len(observation.ProtectedMedia) > 5*1024*1024 {
 		return observation, errors.New("protected memory image exceeds 5 MiB")
 	}
@@ -197,6 +233,7 @@ func prepareMemory(observation MemoryObservation) (MemoryObservation, error) {
 		return observation, errors.New("stored memory image is missing privacy metadata")
 	}
 	hashInput := strings.ToLower(strings.Join([]string{
+		observation.Source,
 		observation.Summary,
 		strings.Join(observation.ObjectLabels, ","),
 		observation.ExtractedText,
@@ -256,6 +293,9 @@ func (s *localMemoryStore) load() error {
 	expiredMediaKeys := make([]string, 0)
 	for _, item := range file.Observations {
 		if validUUID(item.OwnerID) && item.ExpiresAt.After(now) {
+			if item.LocationStatus == "" {
+				item.LocationStatus = "not_requested"
+			}
 			s.observations = append(s.observations, item)
 		} else {
 			expiredMediaKeys = append(expiredMediaKeys, item.MediaStorageKey)
@@ -619,6 +659,39 @@ func (s *localMemoryStore) Delete(
 	return false, nil
 }
 
+func (s *localMemoryStore) DeleteLocation(
+	_ context.Context,
+	ownerID string,
+	memoryID string,
+) (bool, error) {
+	if !validUUID(ownerID) || !validUUID(memoryID) {
+		return false, errors.New("invalid memory owner or ID")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for index := range s.observations {
+		item := &s.observations[index]
+		if item.OwnerID != ownerID || item.ID != memoryID {
+			continue
+		}
+		if item.LocationStatus != "available" && item.LocationStatus != "legacy_unverified" {
+			return false, nil
+		}
+		original := *item
+		item.Latitude = nil
+		item.Longitude = nil
+		item.AccuracyMeters = nil
+		item.LocationAcquiredAt = nil
+		item.LocationStatus = "deleted"
+		if err := s.persistLocked(); err != nil {
+			*item = original
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
 func (s *localMemoryStore) DeleteAll(
 	_ context.Context,
 	ownerID string,
@@ -673,10 +746,14 @@ type memoryScanner interface {
 
 func scanMemory(scanner memoryScanner, item *MemoryObservation, extras ...any) error {
 	var faceRedactedAt *time.Time
+	var latitude, longitude, accuracyMeters *float64
+	var locationAcquiredAt *time.Time
 	destinations := []any{
 		&item.ID, &item.OwnerID, &item.CreatedAt, &item.ExpiresAt,
 		&item.Summary, &item.ObjectLabels, &item.ExtractedText,
 		&item.SceneDescription, &item.Source, &item.ObservationHash,
+		&latitude, &longitude, &accuracyMeters, &locationAcquiredAt,
+		&item.LocationStatus,
 		&item.EmbeddingModel, &item.MediaStorageKey, &item.MediaContentType,
 		&faceRedactedAt, &item.RedactionVersion,
 	}
@@ -686,6 +763,13 @@ func scanMemory(scanner memoryScanner, item *MemoryObservation, extras ...any) e
 	}
 	if faceRedactedAt != nil {
 		item.FaceRedactedAt = faceRedactedAt.UTC()
+	}
+	item.Latitude = latitude
+	item.Longitude = longitude
+	item.AccuracyMeters = accuracyMeters
+	if locationAcquiredAt != nil {
+		value := locationAcquiredAt.UTC()
+		item.LocationAcquiredAt = &value
 	}
 	return nil
 }
@@ -756,17 +840,22 @@ func (s *postgresMemoryStore) Save(
 				id, owner_id, created_at, expires_at, summary,
 				object_labels, extracted_text, scene_description, source,
 				observation_hash, embedding, embedding_model,
+				latitude, longitude, accuracy_meters, location_acquired_at,
+				location_status,
 				media_storage_key, media_content_type, face_redacted_at,
 				redaction_version
 			) VALUES (
 				$1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''),
 				$9, $10, NULLIF($11, '')::vector, NULLIF($12, ''),
-				NULLIF($13, ''), NULLIF($14, ''), $15, NULLIF($16, '')
+				$13, $14, $15, $16, $17,
+				NULLIF($18, ''), NULLIF($19, ''), $20, NULLIF($21, '')
 			)`,
 			prepared.ID, prepared.OwnerID, prepared.CreatedAt, prepared.ExpiresAt,
 			prepared.Summary, prepared.ObjectLabels, prepared.ExtractedText,
 			prepared.SceneDescription, prepared.Source, prepared.ObservationHash,
 			embeddingLiteral(prepared.Embedding), prepared.EmbeddingModel,
+			prepared.Latitude, prepared.Longitude, prepared.AccuracyMeters,
+			prepared.LocationAcquiredAt, prepared.LocationStatus,
 			prepared.MediaStorageKey, prepared.MediaContentType,
 			faceRedactedAt, prepared.RedactionVersion,
 		)
@@ -832,6 +921,8 @@ func (s *postgresMemoryStore) Search(
 			SELECT id::text, owner_id::text, created_at, expires_at, summary,
 			       object_labels, COALESCE(extracted_text, ''),
 			       COALESCE(scene_description, ''), source, observation_hash,
+			       latitude, longitude, accuracy_meters, location_acquired_at,
+			       COALESCE(location_status, 'not_requested'),
 			       COALESCE(embedding_model, ''), COALESCE(media_storage_key, ''),
 			       COALESCE(media_content_type, ''), face_redacted_at,
 			       COALESCE(redaction_version, '')
@@ -866,6 +957,8 @@ func (s *postgresMemoryStore) Search(
 				SELECT id::text, owner_id::text, created_at, expires_at, summary,
 				       object_labels, COALESCE(extracted_text, ''),
 				       COALESCE(scene_description, ''), source, observation_hash,
+				       latitude, longitude, accuracy_meters, location_acquired_at,
+				       COALESCE(location_status, 'not_requested'),
 				       COALESCE(embedding_model, ''), COALESCE(media_storage_key, ''),
 				       COALESCE(media_content_type, ''), face_redacted_at,
 				       COALESCE(redaction_version, ''),
@@ -926,6 +1019,8 @@ func (s *postgresMemoryStore) List(
 			SELECT id::text, owner_id::text, created_at, expires_at, summary,
 			       object_labels, COALESCE(extracted_text, ''),
 			       COALESCE(scene_description, ''), source, observation_hash,
+			       latitude, longitude, accuracy_meters, location_acquired_at,
+			       COALESCE(location_status, 'not_requested'),
 			       COALESCE(embedding_model, ''), COALESCE(media_storage_key, ''),
 			       COALESCE(media_content_type, ''), face_redacted_at,
 			       COALESCE(redaction_version, '')
@@ -967,6 +1062,8 @@ func (s *postgresMemoryStore) Get(
 			SELECT id::text, owner_id::text, created_at, expires_at, summary,
 			       object_labels, COALESCE(extracted_text, ''),
 			       COALESCE(scene_description, ''), source, observation_hash,
+			       latitude, longitude, accuracy_meters, location_acquired_at,
+			       COALESCE(location_status, 'not_requested'),
 			       COALESCE(embedding_model, ''), COALESCE(media_storage_key, ''),
 			       COALESCE(media_content_type, ''), face_redacted_at,
 			       COALESCE(redaction_version, '')
@@ -1012,6 +1109,32 @@ func (s *postgresMemoryStore) Delete(
 	if err == nil && deleted {
 		removeProtectedMedia(mediaKey)
 	}
+	return deleted, err
+}
+
+func (s *postgresMemoryStore) DeleteLocation(
+	ctx context.Context,
+	ownerID string,
+	memoryID string,
+) (bool, error) {
+	if !validUUID(memoryID) {
+		return false, errors.New("invalid memory ID")
+	}
+	deleted := false
+	err := withUserTransaction(ctx, ownerID, func(tx pgx.Tx) error {
+		command, err := tx.Exec(ctx, `
+			UPDATE visual_memories
+			SET latitude = NULL, longitude = NULL, accuracy_meters = NULL,
+			    location_acquired_at = NULL, location_status = 'deleted'
+			WHERE owner_id = $1 AND id = $2
+			  AND location_status IN ('available', 'legacy_unverified')`,
+			ownerID, memoryID,
+		)
+		if err == nil {
+			deleted = command.RowsAffected() == 1
+		}
+		return err
+	})
 	return deleted, err
 }
 

@@ -317,6 +317,23 @@ function Memories({ api }: { api: DashboardApi }) {
     }
   }
 
+  async function removeLocation(id: string) {
+    if (!window.confirm('Delete the saved location but keep this memory?')) return
+    try {
+      await api.deleteMemoryLocation(id)
+      setItems((current) => current.map((item) => item.id === id ? {
+        ...item,
+        locationStatus: 'deleted',
+        latitude: undefined,
+        longitude: undefined,
+        accuracyMeters: undefined,
+        locationAcquiredAt: undefined,
+      } : item))
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    }
+  }
+
   return (
     <section aria-labelledby="memories-title">
       <div className="page-heading"><div><p className="eyebrow">User-isolated retrieval</p><h2 id="memories-title">Visual memories</h2></div><span className="mode-chip">{mode}</span></div>
@@ -332,8 +349,23 @@ function Memories({ api }: { api: DashboardApi }) {
           {items.map((item) => (
             <article className="memory-card" key={item.id}>
               {item.mediaAvailable ? <ProtectedMemoryImage api={api} item={item} /> : <div className="memory-icon" aria-hidden="true">◇</div>}
-              <div className="memory-body"><div className="memory-meta"><span>{formatTime(item.createdAt)}</span><span>{item.source}</span>{item.score !== undefined && <span>{Math.round(item.score * 100)}% match</span>}</div><h3>{item.summary}</h3>{item.extractedText && <p className="quoted-text">“{item.extractedText}”</p>}<div className="tag-row">{item.objectLabels?.map((label) => <span key={label}>{label}</span>)}</div></div>
-              <button className="danger-button" onClick={() => void remove(item.id)} aria-label={`Delete memory: ${item.summary}`}>Delete</button>
+              <div className="memory-body">
+                <div className="memory-meta"><span>{formatTime(item.createdAt)}</span><span>{item.source}</span>{item.score !== undefined && <span>{Math.round(item.score * 100)}% match</span>}</div>
+                <h3>{item.summary}</h3>
+                {item.extractedText && <p className="quoted-text">“{item.extractedText}”</p>}
+                {item.locationStatus === 'available' && item.latitude !== undefined && item.longitude !== undefined ? (
+                  <p className="memory-location">
+                    Saved location: {item.latitude.toFixed(5)}, {item.longitude.toFixed(5)}
+                    {item.accuracyMeters !== undefined ? ` · ±${item.accuracyMeters.toFixed(0)} m` : ''}
+                    {item.locationAcquiredAt ? ` · acquired ${formatTime(item.locationAcquiredAt)}` : ''}
+                  </p>
+                ) : item.locationStatus === 'deleted' ? <p className="memory-location">Saved location deleted</p> : null}
+                <div className="tag-row">{item.objectLabels?.map((label) => <span key={label}>{label}</span>)}</div>
+              </div>
+              <div className="memory-actions">
+                {(item.locationStatus === 'available' || item.locationStatus === 'legacy_unverified') && <button className="ghost-button" onClick={() => void removeLocation(item.id)} aria-label={`Delete saved location for memory: ${item.summary}`}>Delete location</button>}
+                <button className="danger-button" onClick={() => void remove(item.id)} aria-label={`Delete memory: ${item.summary}`}>Delete memory</button>
+              </div>
             </article>
           ))}
         </div>

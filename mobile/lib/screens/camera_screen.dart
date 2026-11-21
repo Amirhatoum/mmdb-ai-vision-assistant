@@ -70,6 +70,7 @@ class _CameraScreenState extends State<CameraScreen>
   bool _memoryEnabled = true;
   bool _semanticMemoryConsent = false;
   bool _protectedMediaConsent = false;
+  bool _locationMemoryConsent = false;
   bool _memoryBusy = false;
   bool _dashboardLiveConsent = false;
   bool _dashboardLiveBusy = false;
@@ -524,6 +525,68 @@ class _CameraScreenState extends State<CameraScreen>
     });
   }
 
+  Future<MemoryLocationCapture?> _captureLocationForMemory() async {
+    if (!_locationMemoryConsent) return null;
+    try {
+      final location = await locationService.getCurrentLocation();
+      if (!mounted) return null;
+      setState(() {
+        _currentLocation = location;
+        _locationError = null;
+      });
+      return MemoryLocationCapture(
+        latitude: location.latitude,
+        longitude: location.longitude,
+        accuracyMeters: location.accuracyMeters,
+        acquiredAt: location.recordedAt,
+      );
+    } catch (error) {
+      if (!mounted) return null;
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.location,
+        error,
+        language: _effectiveInterfaceLanguage,
+      );
+      setState(() => _locationError = guidance.displayMessage);
+      return null;
+    }
+  }
+
+  Future<void> _setLocationMemoryConsent(bool enabled) async {
+    if (_memoryBusy || _locationLoading) return;
+    if (!enabled) {
+      setState(() => _locationMemoryConsent = false);
+      await _configureMemoryPreferences();
+      return;
+    }
+    setState(() {
+      _locationLoading = true;
+      _locationError = null;
+    });
+    try {
+      final location = await locationService.getCurrentLocation();
+      if (!mounted) return;
+      setState(() {
+        _currentLocation = location;
+        _locationMemoryConsent = true;
+      });
+      await _configureMemoryPreferences();
+    } catch (error) {
+      if (!mounted) return;
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.location,
+        error,
+        language: _effectiveInterfaceLanguage,
+      );
+      setState(() {
+        _locationMemoryConsent = false;
+        _locationError = guidance.displayMessage;
+      });
+    } finally {
+      if (mounted) setState(() => _locationLoading = false);
+    }
+  }
+
   Future<void> _startVoiceInput({bool automatic = false}) async {
     if (!_assistantActive ||
         !_connectionReady ||
@@ -956,7 +1019,11 @@ class _CameraScreenState extends State<CameraScreen>
       _memoryStatus = 'Saving the current observation...';
     });
     try {
-      final result = await webRTCService.rememberCurrentObservation();
+      final location = await _captureLocationForMemory();
+      final result = await webRTCService.rememberCurrentObservation(
+        locationRequested: _locationMemoryConsent,
+        location: location,
+      );
       if (!_isCurrentVoiceTurn(session, turn)) return;
       final answer = result.saved
           ? language == 'ar'
@@ -973,6 +1040,15 @@ class _CameraScreenState extends State<CameraScreen>
           : language == 'ar'
           ? 'هذه الملاحظة محفوظة حديثاً، لذلك لم أنشئ نسخة مكررة.'
           : 'That observation was saved recently, so I did not create a duplicate.';
+      final locationAnswer = !result.saved || !_locationMemoryConsent
+          ? ''
+          : result.observation.location.isAvailable
+          ? language == 'ar'
+                ? ' وحفظت موقعاً جديداً معها.'
+                : ' I also saved a fresh location with it.'
+          : language == 'ar'
+          ? ' تعذر تحديد الموقع، لذلك لم أربط إحداثيات بهذه الذاكرة.'
+          : ' Location was unavailable, so I did not attach coordinates.';
       setState(() {
         _lastAnswerSource = 'memory:manual';
         _memoryStatus = result.saved
@@ -984,7 +1060,7 @@ class _CameraScreenState extends State<CameraScreen>
               : 'Privacy processing was unavailable, so no image was stored.';
         }
       });
-      await _speakVoiceAnswer(answer, language, session, turn);
+      await _speakVoiceAnswer(answer + locationAnswer, language, session, turn);
     } catch (error) {
       if (!_isCurrentVoiceTurn(session, turn)) return;
       final guidance = OperationFailureGuidance.from(
@@ -1145,13 +1221,21 @@ class _CameraScreenState extends State<CameraScreen>
       _memoryStatus = 'Saving the current observation...';
     });
     try {
-      final result = await webRTCService.rememberCurrentObservation();
+      final location = await _captureLocationForMemory();
+      final result = await webRTCService.rememberCurrentObservation(
+        locationRequested: _locationMemoryConsent,
+        location: location,
+      );
       if (!mounted) return;
       setState(() {
         _memoryStatus = result.saved
             ? result.mediaProtected
-                  ? 'Saved the current observation with a protected image.'
-                  : 'Saved the current observation.'
+                  ? result.observation.location.isAvailable
+                        ? 'Saved the current observation, protected image, and fresh location.'
+                        : 'Saved the current observation with a protected image${_locationMemoryConsent ? '; location was unavailable' : ''}.'
+                  : result.observation.location.isAvailable
+                  ? 'Saved the current observation with a fresh location.'
+                  : 'Saved the current observation${_locationMemoryConsent ? '; location was unavailable' : ''}.'
             : 'This observation was already saved recently.';
         if (_protectedMediaConsent && result.saved) {
           _privacyStatus = result.mediaProtected
@@ -1163,6 +1247,131 @@ class _CameraScreenState extends State<CameraScreen>
       if (!mounted) return;
       final guidance = OperationFailureGuidance.from(
         UserOperation.memorySave,
+        error,
+        language: _effectiveInterfaceLanguage,
+      );
+      setState(() => _memoryStatus = guidance.displayMessage);
+    } finally {
+      if (mounted) setState(() => _memoryBusy = false);
+    }
+  }
+
+  void _replaceMemorySearchItem(
+    String memoryId,
+    VisualMemoryItem? replacement,
+  ) {
+    final current = _lastMemorySearch;
+    if (current == null) return;
+    final items = <VisualMemoryItem>[];
+    for (final item in current.items) {
+      if (item.id != memoryId) {
+        items.add(item);
+      } else if (replacement != null) {
+        items.add(replacement);
+      }
+    }
+    _lastMemorySearch = VisualMemorySearchResult(
+      requestId: current.requestId,
+      mode: current.mode,
+      answer: current.answer,
+      items: items,
+    );
+  }
+
+  Future<void> _deleteSavedLocationFromScreen(VisualMemoryItem item) async {
+    if (_memoryBusy || !item.location.canDelete) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete saved location?'),
+        content: const Text(
+          'This removes the coordinates from this memory but keeps the observation.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete location'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _memoryBusy = true);
+    try {
+      final deleted = await webRTCService.deleteMemoryLocation(item.id);
+      if (!mounted) return;
+      setState(() {
+        if (deleted) {
+          _replaceMemorySearchItem(
+            item.id,
+            VisualMemoryItem(
+              id: item.id,
+              createdAt: item.createdAt,
+              summary: item.summary,
+              objectLabels: item.objectLabels,
+              source: item.source,
+              score: item.score,
+              location: const SavedMemoryLocation(status: 'deleted'),
+            ),
+          );
+        }
+        _memoryStatus = deleted
+            ? 'Deleted the saved location; the observation remains.'
+            : 'No saved location was found.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.memoryClear,
+        error,
+        language: _effectiveInterfaceLanguage,
+      );
+      setState(() => _memoryStatus = guidance.displayMessage);
+    } finally {
+      if (mounted) setState(() => _memoryBusy = false);
+    }
+  }
+
+  Future<void> _deleteMemoryFromScreen(VisualMemoryItem item) async {
+    if (_memoryBusy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete this memory?'),
+        content: const Text(
+          'This permanently deletes the observation, its saved location, and any protected image.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete memory'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _memoryBusy = true);
+    try {
+      final deleted = await webRTCService.deleteMemory(item.id);
+      if (!mounted) return;
+      setState(() {
+        if (deleted) _replaceMemorySearchItem(item.id, null);
+        _memoryStatus = deleted
+            ? 'Deleted the selected memory and its private data.'
+            : 'The selected memory was not found.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.memoryClear,
         error,
         language: _effectiveInterfaceLanguage,
       );
@@ -1190,6 +1399,7 @@ class _CameraScreenState extends State<CameraScreen>
     if (!_assistantActive || !_connectionReady || _memoryBusy) return;
     final session = _sessionId;
     final requestedMediaConsent = _protectedMediaConsent;
+    final requestedLocationConsent = _locationMemoryConsent;
     setState(() {
       _memoryBusy = true;
       _memoryStatus = 'Applying memory setting...';
@@ -1199,6 +1409,7 @@ class _CameraScreenState extends State<CameraScreen>
         enabled: _memoryEnabled,
         semanticConsent: _semanticMemoryConsent,
         mediaConsent: _protectedMediaConsent,
+        locationConsent: _locationMemoryConsent,
       );
       if (!mounted || session != _sessionId) return;
       setState(() {
@@ -1206,6 +1417,7 @@ class _CameraScreenState extends State<CameraScreen>
         _memoryEnabled = configuration.enabled;
         _semanticMemoryConsent = configuration.semanticConsent;
         _protectedMediaConsent = configuration.mediaConsent;
+        _locationMemoryConsent = configuration.locationConsent;
         _memoryStatus = _memoryConfigurationStatus(configuration);
         _privacyStatus = configuration.mediaConsent
             ? 'Protected snapshot storage is on. Faces and detected people are anonymized before persistence.'
@@ -1228,6 +1440,10 @@ class _CameraScreenState extends State<CameraScreen>
           _protectedMediaConsent = _memoryConfiguration?.mediaConsent ?? false;
           _privacyStatus =
               'Protected snapshot storage could not be enabled. ${guidance.displayMessage}';
+        }
+        if (requestedLocationConsent) {
+          _locationMemoryConsent =
+              _memoryConfiguration?.locationConsent ?? false;
         }
       });
     } finally {
@@ -1809,6 +2025,7 @@ class _CameraScreenState extends State<CameraScreen>
           _memoryEnabled = memoryConfiguration.enabled;
           _semanticMemoryConsent = memoryConfiguration.semanticConsent;
           _protectedMediaConsent = memoryConfiguration.mediaConsent;
+          _locationMemoryConsent = memoryConfiguration.locationConsent;
           _memoryStatus = _memoryConfigurationStatus(memoryConfiguration);
           _privacyStatus = memoryConfiguration.mediaConsent
               ? 'Protected snapshot storage is on. Faces and detected people are anonymized before persistence.'
@@ -2491,6 +2708,26 @@ class _CameraScreenState extends State<CameraScreen>
             style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 8),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Save location with memories',
+              style: TextStyle(color: Colors.white),
+            ),
+            subtitle: const Text(
+              'Off by default. Requests one fresh location only when you explicitly save a memory; no background tracking.',
+              style: TextStyle(color: Colors.white60, fontSize: 12),
+            ),
+            value: _locationMemoryConsent,
+            onChanged:
+                _assistantActive &&
+                    _connectionReady &&
+                    _memoryEnabled &&
+                    !_memoryBusy &&
+                    !_locationLoading
+                ? (value) => unawaited(_setLocationMemoryConsent(value))
+                : null,
+          ),
           if (location == null)
             const Text(
               'Location stays off until you request it.',
@@ -2500,7 +2737,8 @@ class _CameraScreenState extends State<CameraScreen>
             SelectableText(
               'Latitude: ${location.latitude.toStringAsFixed(6)}\n'
               'Longitude: ${location.longitude.toStringAsFixed(6)}\n'
-              'Estimated accuracy: ${location.accuracyMeters.toStringAsFixed(0)} m',
+              'Estimated accuracy: ${location.accuracyMeters.toStringAsFixed(0)} m\n'
+              'Acquired: ${location.recordedAt.toLocal()}',
               style: const TextStyle(color: Colors.white70),
             ),
             TextButton(
@@ -2534,8 +2772,10 @@ class _CameraScreenState extends State<CameraScreen>
               ),
             ],
           ),
-          const Text(
-            'Location is not uploaded or saved by this feature.',
+          Text(
+            _locationMemoryConsent
+                ? 'The displayed point is local. A new point is requested and sent only with an explicit memory save.'
+                : 'Get My Location only displays a point on this device; it is not uploaded or saved.',
             style: TextStyle(color: Colors.white60, fontSize: 11),
           ),
         ],
@@ -2609,6 +2849,7 @@ class _CameraScreenState extends State<CameraScreen>
                         if (!value) {
                           _semanticMemoryConsent = false;
                           _protectedMediaConsent = false;
+                          _locationMemoryConsent = false;
                         }
                       });
                       unawaited(_configureMemoryPreferences());
@@ -2694,6 +2935,69 @@ class _CameraScreenState extends State<CameraScreen>
     );
   }
 
+  Widget _buildMemoryResultItem(VisualMemoryItem item) {
+    final location = item.location;
+    final locationText = location.isAvailable
+        ? 'Saved location: ${location.latitude!.toStringAsFixed(5)}, '
+              '${location.longitude!.toStringAsFixed(5)}'
+              '${location.accuracyMeters == null ? '' : ' · ±${location.accuracyMeters!.toStringAsFixed(0)} m'}\n'
+              'Acquired: ${location.acquiredAt!.toLocal()}'
+        : location.status == 'deleted'
+        ? 'Saved location deleted'
+        : location.status == 'unavailable'
+        ? 'Location was unavailable when saved'
+        : 'No location requested';
+    return Semantics(
+      label:
+          'Memory from ${item.createdAt.toLocal()}. ${item.summary}. $locationText',
+      child: Card(
+        color: const Color(0xFF0F172A),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.history, color: Color(0xFF93C5FD)),
+                title: Text(
+                  item.summary,
+                  style: const TextStyle(color: Colors.white),
+                ),
+                subtitle: Text(
+                  '${item.createdAt.toLocal()} · ${item.source}\n$locationText',
+                  style: const TextStyle(color: Colors.white60),
+                ),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (location.canDelete)
+                    OutlinedButton.icon(
+                      onPressed: _memoryBusy
+                          ? null
+                          : () =>
+                                unawaited(_deleteSavedLocationFromScreen(item)),
+                      icon: const Icon(Icons.location_off_outlined),
+                      label: const Text('Delete saved location'),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: _memoryBusy
+                        ? null
+                        : () => unawaited(_deleteMemoryFromScreen(item)),
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('Delete memory'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildMemoryOverview() {
     final items = _lastMemorySearch?.items ?? const <VisualMemoryItem>[];
     return _buildSettingsCard(
@@ -2728,22 +3032,7 @@ class _CameraScreenState extends State<CameraScreen>
               style: TextStyle(color: Colors.white70),
             ),
           ),
-        for (final item in items)
-          Semantics(
-            label: 'Memory from ${item.createdAt.toLocal()}. ${item.summary}.',
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.history, color: Color(0xFF93C5FD)),
-              title: Text(
-                item.summary,
-                style: const TextStyle(color: Colors.white),
-              ),
-              subtitle: Text(
-                '${item.createdAt.toLocal()} · ${item.source}',
-                style: const TextStyle(color: Colors.white60),
-              ),
-            ),
-          ),
+        for (final item in items) _buildMemoryResultItem(item),
         if (_lastMemorySearch != null)
           Text(
             'Last search used ${_lastMemorySearch!.mode} retrieval.',

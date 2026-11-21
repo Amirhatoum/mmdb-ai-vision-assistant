@@ -180,6 +180,52 @@ func TestLocalMemorySemanticRankingAndDeletion(t *testing.T) {
 	}
 }
 
+func TestLocalMemoryLocationPersistsAndCanBeDeletedIndependently(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "memory.json")
+	store, err := newLocalMemoryStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	latitude, longitude, accuracy := 33.8938, 35.5018, 6.0
+	acquiredAt := time.Now().UTC().Add(-time.Second)
+	saved, err := store.Save(context.Background(), MemoryObservation{
+		OwnerID: memoryOwnerOne, CreatedAt: time.Now().UTC(),
+		Summary: "Observed a laptop on a desk.", Source: "manual:assistant",
+		ObjectLabels: []string{"laptop"}, LocationStatus: "available",
+		Latitude: &latitude, Longitude: &longitude, AccuracyMeters: &accuracy,
+		LocationAcquiredAt: &acquiredAt,
+	})
+	if err != nil || !saved {
+		t.Fatalf("location memory save failed: saved=%v err=%v", saved, err)
+	}
+
+	reopened, err := newLocalMemoryStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := reopened.List(context.Background(), memoryOwnerOne, 10, 0)
+	if err != nil || len(items) != 1 || items[0].Latitude == nil ||
+		*items[0].Latitude != latitude || items[0].LocationAcquiredAt == nil {
+		t.Fatalf("location did not survive restart: items=%#v err=%v", items, err)
+	}
+	deleted, err := reopened.DeleteLocation(
+		context.Background(), memoryOwnerOne, items[0].ID,
+	)
+	if err != nil || !deleted {
+		t.Fatalf("location deletion failed: deleted=%v err=%v", deleted, err)
+	}
+	item, found, err := reopened.Get(context.Background(), memoryOwnerOne, items[0].ID)
+	if err != nil || !found || item.LocationStatus != "deleted" ||
+		item.Latitude != nil || item.LocationAcquiredAt != nil {
+		t.Fatalf("location deletion damaged or retained data: %#v found=%v err=%v", item, found, err)
+	}
+	if deleted, err := reopened.DeleteLocation(
+		context.Background(), memoryOwnerTwo, items[0].ID,
+	); err != nil || deleted {
+		t.Fatalf("another owner changed a location: deleted=%v err=%v", deleted, err)
+	}
+}
+
 func TestProtectedMediaIsPersistedAndDeletedWithMemory(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("MMDB_PROTECTED_MEDIA_DIR", filepath.Join(root, "protected"))

@@ -28,4 +28,24 @@ describe('DashboardApi', () => {
       new ApiError('visual memory is unavailable', 503),
     )
   })
+
+  it('deletes only the selected memory location through the authenticated route', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      JSON.stringify({ deleted: true }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ))
+
+    const result = await new DashboardApi('signed-token').deleteMemoryLocation(
+      '11111111-1111-4111-8111-111111111111',
+    )
+
+    expect(result.deleted).toBe(true)
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/memories/11111111-1111-4111-8111-111111111111/location',
+      expect.objectContaining({
+        method: 'DELETE',
+        headers: expect.objectContaining({ Authorization: 'Bearer signed-token' }),
+      }),
+    )
+  })
 })

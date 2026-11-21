@@ -36,6 +36,7 @@ type VisionSession struct {
 	memoryEnabled         bool
 	memorySemanticConsent bool
 	memoryMediaConsent    bool
+	memoryLocationConsent bool
 	liveViewConsent       bool
 
 	stateMu                    sync.RWMutex
@@ -457,19 +458,22 @@ func webrtcOfferHandler(
 				}
 
 				var command struct {
-					Type            string                 `json:"type"`
-					Version         int                    `json:"version"`
-					RequestID       string                 `json:"requestId"`
-					Question        string                 `json:"question"`
-					Language        string                 `json:"language"`
-					AllowCloud      bool                   `json:"allowCloud"`
-					Context         []AssistantContextTurn `json:"context"`
-					MemoryEnabled   bool                   `json:"memoryEnabled"`
-					SemanticConsent bool                   `json:"semanticConsent"`
-					MediaConsent    bool                   `json:"mediaConsent"`
-					LiveViewConsent bool                   `json:"liveViewConsent"`
-					Query           string                 `json:"query"`
-					MemoryID        string                 `json:"memoryId"`
+					Type              string                 `json:"type"`
+					Version           int                    `json:"version"`
+					RequestID         string                 `json:"requestId"`
+					Question          string                 `json:"question"`
+					Language          string                 `json:"language"`
+					AllowCloud        bool                   `json:"allowCloud"`
+					Context           []AssistantContextTurn `json:"context"`
+					MemoryEnabled     bool                   `json:"memoryEnabled"`
+					SemanticConsent   bool                   `json:"semanticConsent"`
+					MediaConsent      bool                   `json:"mediaConsent"`
+					LocationConsent   bool                   `json:"locationConsent"`
+					LiveViewConsent   bool                   `json:"liveViewConsent"`
+					Query             string                 `json:"query"`
+					MemoryID          string                 `json:"memoryId"`
+					LocationRequested bool                   `json:"locationRequested"`
+					Location          *memoryLocationInput   `json:"location"`
 				}
 
 				if err := json.Unmarshal(
@@ -517,6 +521,7 @@ func webrtcOfferHandler(
 						command.MemoryEnabled,
 						command.SemanticConsent,
 						command.MediaConsent,
+						command.LocationConsent,
 					)
 					_ = session.send(map[string]any{
 						"type":                  "memory.configured",
@@ -528,6 +533,7 @@ func webrtcOfferHandler(
 						"semanticProvider":      memoryEmbeddingProvider(),
 						"mediaConsent":          command.MemoryEnabled && command.MediaConsent && protectedMemoryMediaEnabled(),
 						"mediaServerEnabled":    protectedMemoryMediaEnabled(),
+						"locationConsent":       command.MemoryEnabled && command.LocationConsent,
 						"storage":               memoryStoreStatus(),
 					})
 				case "dashboard.live.configure":
@@ -548,12 +554,18 @@ func webrtcOfferHandler(
 						_ = session.sendMemoryError(command.RequestID, "Another memory request is pending or the request is invalid.")
 					}
 				case "memory.remember":
-					if err := session.requestMemoryRemember(command.RequestID); err != nil {
+					if err := session.requestMemoryRemember(
+						command.RequestID, command.LocationRequested, command.Location,
+					); err != nil {
 						_ = session.sendMemoryError(command.RequestID, "Memory must be enabled and a current observation must be available.")
 					}
 				case "memory.delete":
 					if err := session.requestMemoryDelete(command.RequestID, command.MemoryID); err != nil {
 						_ = session.sendMemoryError(command.RequestID, "Another memory request is pending or the deletion request is invalid.")
+					}
+				case "memory.location.delete":
+					if err := session.requestMemoryLocationDelete(command.RequestID, command.MemoryID); err != nil {
+						_ = session.sendMemoryError(command.RequestID, "Another memory request is pending or the location deletion request is invalid.")
 					}
 				case "memory.clear":
 					if err := session.requestMemoryClear(command.RequestID); err != nil {

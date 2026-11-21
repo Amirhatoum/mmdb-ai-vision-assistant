@@ -17,6 +17,9 @@ class DeviceLocation {
 }
 
 class LocationService {
+  static const maximumMemoryLocationAge = Duration(seconds: 30);
+  static const clockSkewTolerance = Duration(seconds: 2);
+
   Future<DeviceLocation> getCurrentLocation() async {
     final enabled = await Geolocator.isLocationServiceEnabled();
 
@@ -55,15 +58,25 @@ class LocationService {
         position.latitude < -90 ||
         position.latitude > 90 ||
         position.longitude < -180 ||
-        position.longitude > 180) {
+        position.longitude > 180 ||
+        !position.accuracy.isFinite ||
+        position.accuracy < 0) {
       throw StateError('Device returned invalid coordinates.');
+    }
+
+    final recordedAt = position.timestamp.toUtc();
+    final age = DateTime.now().toUtc().difference(recordedAt);
+    if (age > maximumMemoryLocationAge || age < -clockSkewTolerance) {
+      throw StateError(
+        'The device returned an old location. Move to an open area and try again.',
+      );
     }
 
     return DeviceLocation(
       latitude: position.latitude,
       longitude: position.longitude,
       accuracyMeters: position.accuracy,
-      recordedAt: position.timestamp.toUtc(),
+      recordedAt: recordedAt,
     );
   }
 

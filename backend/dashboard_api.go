@@ -66,6 +66,8 @@ func dashboardAPIHandler(w http.ResponseWriter, r *http.Request) {
 		remainder := strings.TrimPrefix(path, "/api/v1/memories/")
 		if strings.HasSuffix(remainder, "/media") {
 			handleDashboardMemoryMedia(w, r, ownerID, strings.TrimSuffix(remainder, "/media"))
+		} else if strings.HasSuffix(remainder, "/location") {
+			handleDashboardMemoryLocation(w, r, ownerID, strings.TrimSuffix(remainder, "/location"))
 		} else {
 			handleDashboardMemory(w, r, ownerID, remainder)
 		}
@@ -327,11 +329,21 @@ func publicMemory(item MemoryObservation) map[string]any {
 		"summary": item.Summary, "objectLabels": item.ObjectLabels,
 		"extractedText": item.ExtractedText, "sceneDescription": item.SceneDescription,
 		"source": item.Source, "embeddingModel": item.EmbeddingModel,
+		"locationStatus":   item.LocationStatus,
 		"mediaAvailable":   item.MediaStorageKey != "",
 		"redactionVersion": item.RedactionVersion,
 	}
 	if item.MediaStorageKey != "" {
 		result["mediaPath"] = "/api/v1/memories/" + item.ID + "/media"
+	}
+	if item.LocationStatus == "available" && item.Latitude != nil &&
+		item.Longitude != nil && item.LocationAcquiredAt != nil {
+		result["latitude"] = *item.Latitude
+		result["longitude"] = *item.Longitude
+		result["locationAcquiredAt"] = item.LocationAcquiredAt.UTC()
+		if item.AccuracyMeters != nil {
+			result["accuracyMeters"] = *item.AccuracyMeters
+		}
 	}
 	return result
 }
@@ -415,6 +427,26 @@ func handleDashboardMemory(w http.ResponseWriter, r *http.Request, ownerID, memo
 	}
 	if !deleted {
 		writeJSONError(w, http.StatusNotFound, "memory not found")
+		return
+	}
+	writeDashboardJSON(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
+func handleDashboardMemoryLocation(w http.ResponseWriter, r *http.Request, ownerID, memoryID string) {
+	if !methodAllowed(w, r, http.MethodDelete) {
+		return
+	}
+	if activeMemoryStore == nil || !validUUID(memoryID) {
+		writeJSONError(w, http.StatusNotFound, "saved memory location not found")
+		return
+	}
+	deleted, err := activeMemoryStore.DeleteLocation(r.Context(), ownerID, memoryID)
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "memory location deletion failed")
+		return
+	}
+	if !deleted {
+		writeJSONError(w, http.StatusNotFound, "saved memory location not found")
 		return
 	}
 	writeDashboardJSON(w, http.StatusOK, map[string]any{"deleted": true})

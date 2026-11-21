@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS visual_memories (
     accuracy_meters double precision
         CHECK (accuracy_meters >= 0),
 
+    location_acquired_at timestamptz,
+
+    location_status text NOT NULL DEFAULT 'not_requested',
+
     -- Embedding dimension will be finalized
     -- after we select the visual embedding model.
     embedding vector,
@@ -69,8 +73,45 @@ ALTER TABLE visual_memories
     ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'legacy',
     ADD COLUMN IF NOT EXISTS observation_hash text,
     ADD COLUMN IF NOT EXISTS embedding_model text,
+    ADD COLUMN IF NOT EXISTS location_acquired_at timestamptz,
+    ADD COLUMN IF NOT EXISTS location_status text NOT NULL DEFAULT 'not_requested',
     ADD COLUMN IF NOT EXISTS expires_at timestamptz NOT NULL
         DEFAULT (now() + interval '30 days');
+
+-- Preserve any coordinates written by an older deployment without claiming
+-- that their missing acquisition timestamp is verified.
+UPDATE visual_memories
+SET location_status = 'legacy_unverified'
+WHERE location_status = 'not_requested'
+  AND latitude IS NOT NULL
+  AND longitude IS NOT NULL;
+
+ALTER TABLE visual_memories
+    DROP CONSTRAINT IF EXISTS visual_memories_location_consistent;
+ALTER TABLE visual_memories
+    ADD CONSTRAINT visual_memories_location_consistent CHECK (
+        (
+            location_status = 'available'
+            AND latitude IS NOT NULL
+            AND longitude IS NOT NULL
+            AND location_acquired_at IS NOT NULL
+        )
+        OR
+        (
+            location_status = 'legacy_unverified'
+            AND latitude IS NOT NULL
+            AND longitude IS NOT NULL
+            AND location_acquired_at IS NULL
+        )
+        OR
+        (
+            location_status IN ('not_requested', 'unavailable', 'deleted')
+            AND latitude IS NULL
+            AND longitude IS NULL
+            AND accuracy_meters IS NULL
+            AND location_acquired_at IS NULL
+        )
+    );
 
 ALTER TABLE visual_memories
     DROP CONSTRAINT IF EXISTS visual_memories_media_metadata_consistent;

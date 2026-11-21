@@ -84,6 +84,13 @@ export class DashboardApi {
     })
   }
 
+  deleteMemoryLocation(id: string) {
+    return this.request<{ deleted: boolean }>(
+      `/memories/${encodeURIComponent(id)}/location`,
+      { method: 'DELETE' },
+    )
+  }
+
   async memoryMedia(id: string, signal?: AbortSignal) {
     const response = await fetch(`${API_ROOT}/memories/${encodeURIComponent(id)}/media`, {
       headers: { Authorization: `Bearer ${this.token}` },

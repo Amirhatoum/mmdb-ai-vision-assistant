@@ -62,6 +62,7 @@ void main() {
       'semanticProvider': 'local',
       'mediaConsent': false,
       'mediaServerEnabled': true,
+      'locationConsent': false,
       'storage': 'local-text',
     });
     final saved = VisualMemoryObservationSaved.fromJson({
@@ -89,12 +90,34 @@ void main() {
       'summary': 'Observed a laptop in the center.',
       'source': 'manual:assistant',
       'storage': 'postgres-vector',
+      'locationStatus': 'available',
+      'latitude': 33.8938,
+      'longitude': 35.5018,
+      'accuracyMeters': 8.5,
+      'locationAcquiredAt': '2026-11-11T04:59:58Z',
     });
 
     expect(result.saved, isTrue);
     expect(result.mediaProtected, isTrue);
     expect(result.observation.mediaProtected, isTrue);
     expect(result.observation.summary, contains('laptop'));
+    expect(result.observation.location.isAvailable, isTrue);
+    expect(result.observation.location.latitude, closeTo(33.8938, 0.00001));
+  });
+
+  test('rejects an available memory location without verified coordinates', () {
+    expect(
+      () => VisualMemoryItem.fromJson({
+        'id': '11111111-1111-4111-8111-111111111111',
+        'createdAt': '2026-11-11T05:00:00Z',
+        'summary': 'Observed a laptop.',
+        'objectLabels': ['laptop'],
+        'source': 'manual:assistant',
+        'score': 0.9,
+        'locationStatus': 'available',
+      }),
+      throwsFormatException,
+    );
   });
 
   test('rejects an uncorrelated memory configuration response', () {
@@ -105,6 +128,7 @@ void main() {
         'semanticServerEnabled': false,
         'mediaConsent': false,
         'mediaServerEnabled': true,
+        'locationConsent': false,
         'storage': 'local-text',
       }),
       throwsFormatException,

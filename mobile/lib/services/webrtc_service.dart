@@ -408,6 +408,97 @@ class AssistantAnswer {
   }
 }
 
+class SavedMemoryLocation {
+  static const supportedStatuses = {
+    'not_requested',
+    'unavailable',
+    'available',
+    'deleted',
+    'legacy_unverified',
+  };
+
+  final String status;
+  final double? latitude;
+  final double? longitude;
+  final double? accuracyMeters;
+  final DateTime? acquiredAt;
+
+  const SavedMemoryLocation({
+    required this.status,
+    this.latitude,
+    this.longitude,
+    this.accuracyMeters,
+    this.acquiredAt,
+  });
+
+  bool get isAvailable => status == 'available';
+  bool get canDelete => isAvailable || status == 'legacy_unverified';
+
+  factory SavedMemoryLocation.fromJson(Map<String, dynamic> json) {
+    final status = json['locationStatus'] ?? 'not_requested';
+    final latitude = json['latitude'];
+    final longitude = json['longitude'];
+    final accuracy = json['accuracyMeters'];
+    final acquired = json['locationAcquiredAt'];
+    if (status is! String || !supportedStatuses.contains(status)) {
+      throw const FormatException('Invalid saved memory location status');
+    }
+    if (status != 'available') {
+      if (latitude != null ||
+          longitude != null ||
+          accuracy != null ||
+          acquired != null) {
+        throw const FormatException('Unexpected saved memory location');
+      }
+      return SavedMemoryLocation(status: status);
+    }
+    if (latitude is! num ||
+        longitude is! num ||
+        acquired is! String ||
+        !latitude.toDouble().isFinite ||
+        latitude < -90 ||
+        latitude > 90 ||
+        !longitude.toDouble().isFinite ||
+        longitude < -180 ||
+        longitude > 180 ||
+        (accuracy != null &&
+            (accuracy is! num ||
+                !accuracy.toDouble().isFinite ||
+                accuracy < 0 ||
+                accuracy > 100000))) {
+      throw const FormatException('Invalid saved memory location');
+    }
+    return SavedMemoryLocation(
+      status: status,
+      latitude: latitude.toDouble(),
+      longitude: longitude.toDouble(),
+      accuracyMeters: accuracy == null ? null : (accuracy as num).toDouble(),
+      acquiredAt: DateTime.parse(acquired).toUtc(),
+    );
+  }
+}
+
+class MemoryLocationCapture {
+  final double latitude;
+  final double longitude;
+  final double accuracyMeters;
+  final DateTime acquiredAt;
+
+  const MemoryLocationCapture({
+    required this.latitude,
+    required this.longitude,
+    required this.accuracyMeters,
+    required this.acquiredAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'latitude': latitude,
+    'longitude': longitude,
+    'accuracyMeters': accuracyMeters,
+    'acquiredAt': acquiredAt.toUtc().toIso8601String(),
+  };
+}
+
 class VisualMemoryItem {
   final String id;
   final DateTime createdAt;
@@ -415,6 +506,7 @@ class VisualMemoryItem {
   final List<String> objectLabels;
   final String source;
   final double score;
+  final SavedMemoryLocation location;
 
   const VisualMemoryItem({
     required this.id,
@@ -423,6 +515,7 @@ class VisualMemoryItem {
     required this.objectLabels,
     required this.source,
     required this.score,
+    required this.location,
   });
 
   factory VisualMemoryItem.fromJson(Map<String, dynamic> json) {
@@ -456,6 +549,7 @@ class VisualMemoryItem {
           .toList(growable: false),
       source: source,
       score: score.toDouble(),
+      location: SavedMemoryLocation.fromJson(json),
     );
   }
 }
@@ -511,6 +605,7 @@ class VisualMemoryConfiguration {
   final String semanticProvider;
   final bool mediaConsent;
   final bool mediaServerEnabled;
+  final bool locationConsent;
   final String storage;
 
   const VisualMemoryConfiguration({
@@ -521,6 +616,7 @@ class VisualMemoryConfiguration {
     required this.semanticProvider,
     required this.mediaConsent,
     required this.mediaServerEnabled,
+    required this.locationConsent,
     required this.storage,
   });
 
@@ -532,6 +628,7 @@ class VisualMemoryConfiguration {
     final semanticProvider = json['semanticProvider'] ?? 'configured';
     final mediaConsent = json['mediaConsent'];
     final mediaServerEnabled = json['mediaServerEnabled'];
+    final locationConsent = json['locationConsent'];
     final storage = json['storage'];
     if (requestId is! String ||
         requestId.isEmpty ||
@@ -544,6 +641,7 @@ class VisualMemoryConfiguration {
         semanticProvider.length > 100 ||
         mediaConsent is! bool ||
         mediaServerEnabled is! bool ||
+        locationConsent is! bool ||
         storage is! String ||
         storage.isEmpty ||
         storage.length > 100) {
@@ -557,6 +655,7 @@ class VisualMemoryConfiguration {
       semanticProvider: semanticProvider,
       mediaConsent: mediaConsent,
       mediaServerEnabled: mediaServerEnabled,
+      locationConsent: locationConsent,
       storage: storage,
     );
   }
@@ -568,6 +667,7 @@ class VisualMemoryObservationSaved {
   final String source;
   final String storage;
   final bool mediaProtected;
+  final SavedMemoryLocation location;
 
   const VisualMemoryObservationSaved({
     required this.createdAt,
@@ -575,6 +675,7 @@ class VisualMemoryObservationSaved {
     required this.source,
     required this.storage,
     required this.mediaProtected,
+    required this.location,
   });
 
   factory VisualMemoryObservationSaved.fromJson(Map<String, dynamic> json) {
@@ -600,6 +701,7 @@ class VisualMemoryObservationSaved {
       source: source,
       storage: storage,
       mediaProtected: mediaProtected == true,
+      location: SavedMemoryLocation.fromJson(json),
     );
   }
 }
@@ -707,6 +809,7 @@ class WebRTCService {
   bool _memoryEnabled = true;
   bool _memorySemanticConsent = false;
   bool _memoryMediaConsent = false;
+  bool _memoryLocationConsent = false;
   bool _dashboardLiveConsent = false;
   Completer<void>? _dataChannelReady;
   VisualMemoryConfiguration? _lastMemoryConfiguration;
@@ -876,6 +979,10 @@ class WebRTCService {
             case 'memory.configured':
               final configuration = VisualMemoryConfiguration.fromJson(decoded);
               _lastMemoryConfiguration = configuration;
+              _memoryEnabled = configuration.enabled;
+              _memorySemanticConsent = configuration.semanticConsent;
+              _memoryMediaConsent = configuration.mediaConsent;
+              _memoryLocationConsent = configuration.locationConsent;
               _memoryConfigurationRequests
                   .remove(configuration.requestId)
                   ?.complete(configuration);
@@ -904,6 +1011,19 @@ class WebRTCService {
               break;
 
             case 'memory.delete_result':
+              final id = decoded['requestId'];
+              final memoryId = decoded['memoryId'];
+              final deleted = decoded['deleted'];
+              if (id is String &&
+                  id.isNotEmpty &&
+                  memoryId is String &&
+                  memoryId.isNotEmpty &&
+                  deleted is bool) {
+                _memoryDeleteRequests.remove(id)?.complete(deleted);
+              }
+              break;
+
+            case 'memory.location.delete_result':
               final id = decoded['requestId'];
               final memoryId = decoded['memoryId'];
               final deleted = decoded['deleted'];
@@ -1085,6 +1205,7 @@ class WebRTCService {
         enabled: _memoryEnabled,
         semanticConsent: _memorySemanticConsent,
         mediaConsent: _memoryMediaConsent,
+        locationConsent: _memoryLocationConsent,
       );
       _ensureCurrentConnection(connectionGeneration);
       await configureDashboardLiveView(enabled: _dashboardLiveConsent);
@@ -1199,10 +1320,12 @@ class WebRTCService {
     required bool enabled,
     required bool semanticConsent,
     required bool mediaConsent,
+    required bool locationConsent,
   }) async {
     _memoryEnabled = enabled;
     _memorySemanticConsent = enabled && semanticConsent;
     _memoryMediaConsent = enabled && mediaConsent;
+    _memoryLocationConsent = enabled && locationConsent;
     final channel = _detectionChannel;
     if (channel == null ||
         channel.state != RTCDataChannelState.RTCDataChannelOpen) {
@@ -1224,6 +1347,7 @@ class WebRTCService {
             'memoryEnabled': _memoryEnabled,
             'semanticConsent': _memorySemanticConsent,
             'mediaConsent': _memoryMediaConsent,
+            'locationConsent': _memoryLocationConsent,
           }),
         ),
       );
@@ -1273,7 +1397,13 @@ class WebRTCService {
     }
   }
 
-  Future<VisualMemoryRememberResult> rememberCurrentObservation() async {
+  Future<VisualMemoryRememberResult> rememberCurrentObservation({
+    required bool locationRequested,
+    MemoryLocationCapture? location,
+  }) async {
+    if (!locationRequested && location != null) {
+      throw StateError('Location cannot be attached without consent');
+    }
     final channel = _detectionChannel;
     if (channel == null ||
         channel.state != RTCDataChannelState.RTCDataChannelOpen) {
@@ -1295,6 +1425,8 @@ class WebRTCService {
             'type': 'memory.remember',
             'version': 1,
             'requestId': id,
+            'locationRequested': locationRequested,
+            if (location != null) 'location': location.toJson(),
           }),
         ),
       );
@@ -1330,6 +1462,44 @@ class WebRTCService {
         RTCDataChannelMessage(
           jsonEncode({
             'type': 'memory.delete',
+            'version': 1,
+            'requestId': id,
+            'memoryId': cleanMemoryId,
+          }),
+        ),
+      );
+      return await completer.future.timeout(const Duration(seconds: 15));
+    } finally {
+      _memoryDeleteRequests.remove(id);
+    }
+  }
+
+  Future<bool> deleteMemoryLocation(String memoryId) async {
+    final channel = _detectionChannel;
+    final cleanMemoryId = memoryId.trim();
+    if (channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw StateError('Vision data channel is not connected');
+    }
+    if (!RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$',
+    ).hasMatch(cleanMemoryId)) {
+      throw StateError('The selected memory identifier is invalid');
+    }
+    if (_memorySearchRequests.isNotEmpty ||
+        _memoryRememberRequests.isNotEmpty ||
+        _memoryDeleteRequests.isNotEmpty ||
+        _memoryClearRequests.isNotEmpty) {
+      throw StateError('Another memory request is already pending');
+    }
+    final id = 'memory-location-delete-${++_memorySequence}';
+    final completer = Completer<bool>();
+    _memoryDeleteRequests[id] = completer;
+    try {
+      await channel.send(
+        RTCDataChannelMessage(
+          jsonEncode({
+            'type': 'memory.location.delete',
             'version': 1,
             'requestId': id,
             'memoryId': cleanMemoryId,

@@ -85,6 +85,88 @@ func TestRequestMemoryDeleteRejectsInvalidIdentifiers(t *testing.T) {
 	}
 }
 
+func TestRequestedMemoryLocationRequiresConsentAndFreshCoordinates(t *testing.T) {
+	now := time.Now().UTC()
+	accuracy := 7.5
+	location := &memoryLocationInput{
+		Latitude: 33.8938, Longitude: 35.5018, AccuracyMeters: &accuracy,
+		AcquiredAt: now.Add(-2 * time.Second).Format(time.RFC3339Nano),
+	}
+	observation := MemoryObservation{CreatedAt: now.Add(-3 * time.Second)}
+	if err := applyRequestedMemoryLocation(
+		&observation, true, true, location, now,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if observation.LocationStatus != "available" || observation.Latitude == nil ||
+		*observation.Latitude != location.Latitude || observation.LocationAcquiredAt == nil {
+		t.Fatalf("fresh location was not applied: %#v", observation)
+	}
+
+	for name, testCase := range map[string]struct {
+		requested bool
+		consented bool
+		location  *memoryLocationInput
+	}{
+		"without-consent": {true, false, location},
+		"without-request": {false, true, location},
+		"stale": {true, true, &memoryLocationInput{
+			Latitude: 33.8938, Longitude: 35.5018,
+			AcquiredAt: now.Add(-memoryLocationMaximumAge - time.Second).Format(time.RFC3339Nano),
+		}},
+		"out-of-range": {true, true, &memoryLocationInput{
+			Latitude: 91, Longitude: 35.5018,
+			AcquiredAt: now.Format(time.RFC3339Nano),
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			item := MemoryObservation{CreatedAt: now}
+			if err := applyRequestedMemoryLocation(
+				&item, testCase.requested, testCase.consented,
+				testCase.location, now,
+			); err == nil {
+				t.Fatal("invalid location was accepted")
+			}
+		})
+	}
+}
+
+func TestRequestedUnavailableLocationStoresNoCoordinates(t *testing.T) {
+	observation := MemoryObservation{CreatedAt: time.Now().UTC()}
+	if err := applyRequestedMemoryLocation(
+		&observation, true, true, nil, time.Now().UTC(),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if observation.LocationStatus != "unavailable" ||
+		observation.Latitude != nil || observation.LocationAcquiredAt != nil {
+		t.Fatalf("unavailable location fabricated metadata: %#v", observation)
+	}
+}
+
+func TestMemoryLocationAnswerIsExplicitWhenAvailableOrMissing(t *testing.T) {
+	latitude, longitude, accuracy := 33.8938, 35.5018, 9.0
+	acquiredAt := time.Now().UTC()
+	available := MemorySearchResult{Items: []MemoryMatch{{Observation: MemoryObservation{
+		CreatedAt: acquiredAt, Summary: "Observed a laptop.",
+		LocationStatus: "available", Latitude: &latitude, Longitude: &longitude,
+		AccuracyMeters: &accuracy, LocationAcquiredAt: &acquiredAt,
+	}}}}
+	answer := memoryAnswer("en", "Where did I see my laptop?", available)
+	if !strings.Contains(answer, "33.89380") || !strings.Contains(answer, "9 meters") {
+		t.Fatalf("location answer omitted saved evidence: %q", answer)
+	}
+	missing := available
+	missing.Items[0].Observation.LocationStatus = "not_requested"
+	missing.Items[0].Observation.Latitude = nil
+	missing.Items[0].Observation.Longitude = nil
+	missing.Items[0].Observation.LocationAcquiredAt = nil
+	answer = memoryAnswer("en", "Where was it?", missing)
+	if !strings.Contains(answer, "no location was saved") {
+		t.Fatalf("missing-location answer was ambiguous: %q", answer)
+	}
+}
+
 func TestPrivacyFailurePersistsMetadataWithoutAnyImage(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "intentional privacy failure", http.StatusServiceUnavailable)

@@ -32,10 +32,11 @@ types or protocol versions are ignored.
 | --- | --- | --- |
 | `vision.read_text` | `requestId` | Run OCR against the next live frame. |
 | `assistant.ask` | `requestId`, `question`, `language`, `allowCloud`, `context` | Ask one grounded question about a fresh live frame. Context is limited to four prior turns. |
-| `memory.configure` | `requestId`, `memoryEnabled`, `semanticConsent`, `mediaConsent` | Enable metadata capture and independently consent to semantic text processing and protected image storage for this session. |
+| `memory.configure` | `requestId`, `memoryEnabled`, `semanticConsent`, `mediaConsent`, `locationConsent` | Enable metadata capture and independently consent to semantic text processing, protected image storage, and one-shot location tagging for this session. |
 | `memory.search` | `requestId`, `query`, `language`, `semanticConsent` | Search only the authenticated user's retained observations. |
-| `memory.remember` | `requestId` | Save one grounded observation from fresh session evidence; no arbitrary frame loop is persisted. |
+| `memory.remember` | `requestId`, `locationRequested`, optional `location` | Save one grounded observation from fresh session evidence. `location` contains latitude, longitude, optional accuracy and acquisition time from a fresh one-shot permission-gated device request. Missing location after an opted-in attempt is stored as unavailable, never fabricated. |
 | `memory.delete` | `requestId`, `memoryId` | Delete one selected, owner-scoped memory after client-side confirmation. |
+| `memory.location.delete` | `requestId`, `memoryId` | Delete only the selected memory's owner-scoped location metadata. |
 | `memory.clear` | `requestId` | Delete all retained observations for the authenticated user. |
 
 Request IDs contain at most 64 ASCII letters, numbers, hyphens, or underscores.
@@ -54,18 +55,22 @@ server feature flag and credential are also present.
 | `vision.ocr_error` | `requestId`, `message` | OCR was rejected or unavailable. |
 | `assistant.answer` | `requestId`, `answer`, `source`, `capturedAt`, `usedCloud`, `notice` | One grounded answer. `source` identifies local or provider evidence. |
 | `assistant.error` | `requestId`, `message` | The question was invalid, busy, or lacked a frame fresh enough to answer. |
-| `memory.configured` | `requestId`, `enabled`, `semanticConsent`, `semanticServerEnabled`, `semanticProvider`, `mediaConsent`, `mediaServerEnabled`, `storage` | Correlated acknowledgment of the effective preferences, local/cloud semantic provider, media capability, and storage mode. |
+| `memory.configured` | `requestId`, `enabled`, `semanticConsent`, `semanticServerEnabled`, `semanticProvider`, `mediaConsent`, `mediaServerEnabled`, `locationConsent`, `storage` | Correlated acknowledgment of the effective preferences, local/cloud semantic provider, media capability, location consent, and storage mode. |
 | `memory.observation_saved` | `createdAt`, `summary`, `source`, `storage` | Confirms that metadata for a meaningful observation was durably saved. It contains no image. |
-| `memory.remember_result` | `requestId`, `saved`, `mediaProtected`, observation fields | Correlated result for an explicit current-view save, including duplicate suppression and protected-media status. |
-| `memory.search_result` | `requestId`, `mode`, `answer`, `items` | Historical results. `mode` is `text` unless compatible real vectors were used. |
+| `memory.remember_result` | `requestId`, `saved`, `mediaProtected`, `locationStatus`, optional coordinates/acquisition time, observation fields | Correlated result for an explicit current-view save, including duplicate suppression, protected-media status, and truthful location availability. |
+| `memory.search_result` | `requestId`, `mode`, `answer`, `items` | Historical results. `mode` is `text` unless compatible real vectors were used. Items expose owner-authorized location only when its status is `available`. |
 | `memory.delete_result` | `requestId`, `memoryId`, `deleted` | Result of deleting one owner-scoped memory and its associated protected image. |
+| `memory.location.delete_result` | `requestId`, `memoryId`, `deleted` | Result of deleting only the owner-scoped saved location. |
 | `memory.clear_result` | `requestId`, `deleted` | Number of this user's observations deleted. |
 | `memory.error` | `requestId`, `message` | Memory request failed or was rejected. |
 
 The app treats memory answers as historical observations and does not imply an
 object is still present. Memory records contain summaries, labels, optional OCR
-text, timestamps, hashes, and optional embeddings; this path does not persist
-camera images.
+text, timestamps, hashes, optional embeddings, optional verified location and
+an optional reference to a separately privacy-processed image. Data-channel
+events never carry protected image bytes. Location acquisition must be no more
+than 30 seconds old, is never polled in the background, and is available only
+through authenticated owner-scoped paths.
 
 Each detection object includes `name`, `confidence`, `source`, `kind`,
 `spatialPosition`, `relativeProximity`, `visualPriority` and a normalized

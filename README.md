@@ -285,6 +285,23 @@ obscured face, people whose faces are not detected, a no-person image, and an
 intentional processor failure. Detection is best-effort and cannot guarantee
 that every face or person in arbitrary real-world conditions will be found.
 
+## Opt-in location-tagged memories
+
+“Save location with memories” is off by default. Enabling it requests the
+platform location permission once to confirm availability. Each later explicit
+“Remember this” action requests one new fix; the app never polls location or
+runs background tracking. Mobile and backend both reject a point older than 30
+seconds or outside valid coordinate/accuracy bounds.
+
+An opted-in save records latitude, longitude, optional accuracy, the location
+acquisition time, the independent camera capture time, and a truthful
+`available` or `unavailable` state. Location-aware English and Arabic memory
+questions read only the stored point and say clearly when none was saved. The
+My Memories UI and authenticated dashboard can display a saved point, delete
+only that point, or delete the complete memory and associated private data.
+Every database operation uses the JWT owner and forced PostgreSQL RLS; no
+unauthenticated endpoint exposes location.
+
 ## Optional ElevenLabs natural voice
 
 Natural voice is paid and doubly opt-in. The API key and voice IDs remain only

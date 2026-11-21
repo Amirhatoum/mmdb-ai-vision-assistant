@@ -32,8 +32,10 @@ types or protocol versions are ignored.
 | --- | --- | --- |
 | `vision.read_text` | `requestId` | Run OCR against the next live frame. |
 | `assistant.ask` | `requestId`, `question`, `language`, `allowCloud`, `context` | Ask one grounded question about a fresh live frame. Context is limited to four prior turns. |
-| `memory.configure` | `requestId`, `memoryEnabled`, `semanticConsent` | Enable metadata capture and separately opt into cloud text embeddings for this session. |
+| `memory.configure` | `requestId`, `memoryEnabled`, `semanticConsent`, `mediaConsent` | Enable metadata capture and independently consent to semantic text processing and protected image storage for this session. |
 | `memory.search` | `requestId`, `query`, `language`, `semanticConsent` | Search only the authenticated user's retained observations. |
+| `memory.remember` | `requestId` | Save one grounded observation from fresh session evidence; no arbitrary frame loop is persisted. |
+| `memory.delete` | `requestId`, `memoryId` | Delete one selected, owner-scoped memory after client-side confirmation. |
 | `memory.clear` | `requestId` | Delete all retained observations for the authenticated user. |
 
 Request IDs contain at most 64 ASCII letters, numbers, hyphens, or underscores.
@@ -52,9 +54,11 @@ server feature flag and credential are also present.
 | `vision.ocr_error` | `requestId`, `message` | OCR was rejected or unavailable. |
 | `assistant.answer` | `requestId`, `answer`, `source`, `capturedAt`, `usedCloud`, `notice` | One grounded answer. `source` identifies local or provider evidence. |
 | `assistant.error` | `requestId`, `message` | The question was invalid, busy, or lacked a frame fresh enough to answer. |
-| `memory.configured` | `requestId`, `enabled`, `semanticConsent`, `semanticServerEnabled`, `storage` | Correlated acknowledgment of the effective preferences, server feature flag, and storage mode. |
+| `memory.configured` | `requestId`, `enabled`, `semanticConsent`, `semanticServerEnabled`, `semanticProvider`, `mediaConsent`, `mediaServerEnabled`, `storage` | Correlated acknowledgment of the effective preferences, local/cloud semantic provider, media capability, and storage mode. |
 | `memory.observation_saved` | `createdAt`, `summary`, `source`, `storage` | Confirms that metadata for a meaningful observation was durably saved. It contains no image. |
+| `memory.remember_result` | `requestId`, `saved`, `mediaProtected`, observation fields | Correlated result for an explicit current-view save, including duplicate suppression and protected-media status. |
 | `memory.search_result` | `requestId`, `mode`, `answer`, `items` | Historical results. `mode` is `text` unless compatible real vectors were used. |
+| `memory.delete_result` | `requestId`, `memoryId`, `deleted` | Result of deleting one owner-scoped memory and its associated protected image. |
 | `memory.clear_result` | `requestId`, `deleted` | Number of this user's observations deleted. |
 | `memory.error` | `requestId`, `message` | Memory request failed or was rejected. |
 
@@ -96,10 +100,12 @@ are intended for the Go backend, not direct mobile access.
 | `POST /embeddings/text` | JSON up to 8 KiB with `text` and `purpose` (`document` or `query`) | Normalized 768-dimensional multilingual vector and model name. |
 
 Question and embedding endpoints remain unavailable until their explicit
-feature flags are enabled and a provider credential is injected into the
-Python process. Failure falls back to local evidence or text memory search in
-the Go layer; it never silently labels fallback output as provider-backed or
-semantic.
+feature flags are enabled. The default embedding provider is the pinned,
+local-only multilingual E5 Small checkpoint; it requires no provider
+credential and performs no runtime download. Gemini embeddings require an
+explicit provider selection plus a credential. Failure falls back to local
+evidence or text memory search in the Go layer; it never silently labels
+fallback output as provider-backed or semantic.
 
 ## Authenticated dashboard telemetry
 

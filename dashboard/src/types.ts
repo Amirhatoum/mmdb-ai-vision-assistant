@@ -83,6 +83,7 @@ export type ConversationTurn = {
 export type Settings = {
   memoryRetentionDays: number
   embeddingsEnabled: boolean
+  embeddingProvider: 'local' | 'gemini'
   cloudQuestionsEnabled: boolean
   sceneAnalysisEnabled: boolean
   liveViewRequiresMobileConsent: boolean

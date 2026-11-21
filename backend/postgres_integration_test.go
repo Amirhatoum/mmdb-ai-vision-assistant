@@ -18,7 +18,7 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 	if databasePool != nil {
 		t.Fatal("integration test requires an isolated database pool")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	if err := connectDatabase(ctx); err != nil {
 		t.Fatal(err)
@@ -88,6 +88,62 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 	if err != nil || result.Mode != "semantic" || len(result.Items) != 1 ||
 		result.Items[0].Observation.ID != protected.ID {
 		t.Fatalf("pgvector retrieval failed: result=%#v err=%v", result, err)
+	}
+	if os.Getenv("MMDB_INTEGRATION_EMBEDDING") == "true" {
+		documentEmbedding, embeddingErr := requestMemoryEmbedding(
+			ctx,
+			"The red backpack is beside the front door under the coat rack.",
+			"document",
+		)
+		if embeddingErr != nil {
+			t.Fatalf("real document embedding failed: %v", embeddingErr)
+		}
+		queryEmbedding, embeddingErr := requestMemoryEmbedding(
+			ctx,
+			"أين حقيبة الظهر الحمراء؟",
+			"query",
+		)
+		if embeddingErr != nil {
+			t.Fatalf("real Arabic query embedding failed: %v", embeddingErr)
+		}
+		if documentEmbedding.Model != queryEmbedding.Model {
+			t.Fatalf(
+				"embedding model changed between document and query: %q != %q",
+				documentEmbedding.Model,
+				queryEmbedding.Model,
+			)
+		}
+		realSaved, saveErr := memoryStore.Save(ctx, MemoryObservation{
+			OwnerID:        ownerOne,
+			Summary:        "The red backpack is beside the front door under the coat rack.",
+			ObjectLabels:   []string{"backpack", "door"},
+			Source:         "integration:multilingual-e5",
+			Embedding:      documentEmbedding.Values,
+			EmbeddingModel: documentEmbedding.Model,
+		})
+		if saveErr != nil || !realSaved {
+			t.Fatalf("real embedded memory save failed: saved=%v err=%v", realSaved, saveErr)
+		}
+		realResult, searchErr := memoryStore.Search(
+			ctx,
+			ownerOne,
+			"أين حقيبة الظهر الحمراء؟",
+			queryEmbedding.Values,
+			queryEmbedding.Model,
+			5,
+		)
+		if searchErr != nil || realResult.Mode != "semantic" || len(realResult.Items) != 1 ||
+			realResult.Items[0].Observation.Source != "integration:multilingual-e5" {
+			t.Fatalf("real multilingual pgvector retrieval failed: result=%#v err=%v", realResult, searchErr)
+		}
+		if realResult.Items[0].Score < 0.35 {
+			t.Fatalf("real multilingual semantic score is too low: %.4f", realResult.Items[0].Score)
+		}
+		t.Logf(
+			"real multilingual semantic retrieval model=%s score=%.4f",
+			documentEmbedding.Model,
+			realResult.Items[0].Score,
+		)
 	}
 	otherOwnerItems, err := memoryStore.List(ctx, ownerTwo, 10, 0)
 	if err != nil || len(otherOwnerItems) != 0 {

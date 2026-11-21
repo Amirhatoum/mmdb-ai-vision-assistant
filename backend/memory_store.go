@@ -860,6 +860,7 @@ func (s *postgresMemoryStore) Search(
 	// pgvector performs the semantic ranking when a query embedding exists.
 	if len(embedding) == 768 && embeddingModel != "" {
 		matches := make([]MemoryMatch, 0, limit)
+		semanticAvailable := false
 		err := withUserTransaction(ctx, ownerID, func(tx pgx.Tx) error {
 			rows, err := tx.Query(ctx, `
 				SELECT id::text, owner_id::text, created_at, expires_at, summary,
@@ -884,6 +885,7 @@ func (s *postgresMemoryStore) Search(
 				if err := scanMemory(rows, &item, &score); err != nil {
 					return err
 				}
+				semanticAvailable = true
 				if score >= 0.35 {
 					matches = append(matches, MemoryMatch{Observation: item, Score: score})
 				}
@@ -893,7 +895,7 @@ func (s *postgresMemoryStore) Search(
 		if err != nil {
 			return MemorySearchResult{}, err
 		}
-		if len(matches) > 0 {
+		if semanticAvailable {
 			return MemorySearchResult{Mode: "semantic", Items: matches}, nil
 		}
 	}

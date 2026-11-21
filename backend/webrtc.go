@@ -469,6 +469,7 @@ func webrtcOfferHandler(
 					MediaConsent    bool                   `json:"mediaConsent"`
 					LiveViewConsent bool                   `json:"liveViewConsent"`
 					Query           string                 `json:"query"`
+					MemoryID        string                 `json:"memoryId"`
 				}
 
 				if err := json.Unmarshal(
@@ -524,6 +525,7 @@ func webrtcOfferHandler(
 						"enabled":               command.MemoryEnabled,
 						"semanticConsent":       command.MemoryEnabled && command.SemanticConsent,
 						"semanticServerEnabled": memoryEmbeddingsEnabled(),
+						"semanticProvider":      memoryEmbeddingProvider(),
 						"mediaConsent":          command.MemoryEnabled && command.MediaConsent && protectedMemoryMediaEnabled(),
 						"mediaServerEnabled":    protectedMemoryMediaEnabled(),
 						"storage":               memoryStoreStatus(),
@@ -544,6 +546,14 @@ func webrtcOfferHandler(
 						command.SemanticConsent,
 					); err != nil {
 						_ = session.sendMemoryError(command.RequestID, "Another memory request is pending or the request is invalid.")
+					}
+				case "memory.remember":
+					if err := session.requestMemoryRemember(command.RequestID); err != nil {
+						_ = session.sendMemoryError(command.RequestID, "Memory must be enabled and a current observation must be available.")
+					}
+				case "memory.delete":
+					if err := session.requestMemoryDelete(command.RequestID, command.MemoryID); err != nil {
+						_ = session.sendMemoryError(command.RequestID, "Another memory request is pending or the deletion request is invalid.")
 					}
 				case "memory.clear":
 					if err := session.requestMemoryClear(command.RequestID); err != nil {

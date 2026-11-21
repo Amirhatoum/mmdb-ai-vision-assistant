@@ -30,6 +30,7 @@ def detection_status() -> dict:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    from embedding_service import warm_embedding_provider
     from ocr_processor import warm_ocr_provider
 
     try:
@@ -42,6 +43,13 @@ async def lifespan(_app: FastAPI):
     except ModelUnavailableError:
         # Keep the API alive so /health and OCR provide useful diagnostics.
         pass
+
+    try:
+        await run_in_threadpool(warm_embedding_provider)
+    except Exception:
+        # The API remains available for local perception and lexical memory.
+        # Embedding requests will fail closed with their bounded 503 response.
+        _log.exception("Configured local embedding provider failed during startup")
     yield
 
 

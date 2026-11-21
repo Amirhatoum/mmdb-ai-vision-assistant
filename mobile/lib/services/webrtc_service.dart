@@ -508,6 +508,7 @@ class VisualMemoryConfiguration {
   final bool enabled;
   final bool semanticConsent;
   final bool semanticServerEnabled;
+  final String semanticProvider;
   final bool mediaConsent;
   final bool mediaServerEnabled;
   final String storage;
@@ -517,6 +518,7 @@ class VisualMemoryConfiguration {
     required this.enabled,
     required this.semanticConsent,
     required this.semanticServerEnabled,
+    required this.semanticProvider,
     required this.mediaConsent,
     required this.mediaServerEnabled,
     required this.storage,
@@ -527,6 +529,7 @@ class VisualMemoryConfiguration {
     final enabled = json['enabled'];
     final semanticConsent = json['semanticConsent'];
     final semanticServerEnabled = json['semanticServerEnabled'];
+    final semanticProvider = json['semanticProvider'] ?? 'configured';
     final mediaConsent = json['mediaConsent'];
     final mediaServerEnabled = json['mediaServerEnabled'];
     final storage = json['storage'];
@@ -536,6 +539,9 @@ class VisualMemoryConfiguration {
         enabled is! bool ||
         semanticConsent is! bool ||
         semanticServerEnabled is! bool ||
+        semanticProvider is! String ||
+        semanticProvider.isEmpty ||
+        semanticProvider.length > 100 ||
         mediaConsent is! bool ||
         mediaServerEnabled is! bool ||
         storage is! String ||
@@ -548,6 +554,7 @@ class VisualMemoryConfiguration {
       enabled: enabled,
       semanticConsent: semanticConsent,
       semanticServerEnabled: semanticServerEnabled,
+      semanticProvider: semanticProvider,
       mediaConsent: mediaConsent,
       mediaServerEnabled: mediaServerEnabled,
       storage: storage,
@@ -588,6 +595,39 @@ class VisualMemoryObservationSaved {
       summary: summary,
       source: source,
       storage: storage,
+    );
+  }
+}
+
+class VisualMemoryRememberResult {
+  final String requestId;
+  final bool saved;
+  final bool mediaProtected;
+  final VisualMemoryObservationSaved observation;
+
+  const VisualMemoryRememberResult({
+    required this.requestId,
+    required this.saved,
+    required this.mediaProtected,
+    required this.observation,
+  });
+
+  factory VisualMemoryRememberResult.fromJson(Map<String, dynamic> json) {
+    final requestId = json['requestId'];
+    final saved = json['saved'];
+    final mediaProtected = json['mediaProtected'];
+    if (requestId is! String ||
+        requestId.isEmpty ||
+        requestId.length > 64 ||
+        saved is! bool ||
+        mediaProtected is! bool) {
+      throw const FormatException('Invalid remember result');
+    }
+    return VisualMemoryRememberResult(
+      requestId: requestId,
+      saved: saved,
+      mediaProtected: mediaProtected,
+      observation: VisualMemoryObservationSaved.fromJson(json),
     );
   }
 }
@@ -650,6 +690,9 @@ class WebRTCService {
   final Map<String, Completer<AssistantAnswer>> _assistantRequests = {};
   final Map<String, Completer<VisualMemorySearchResult>> _memorySearchRequests =
       {};
+  final Map<String, Completer<VisualMemoryRememberResult>>
+  _memoryRememberRequests = {};
+  final Map<String, Completer<bool>> _memoryDeleteRequests = {};
   final Map<String, Completer<int>> _memoryClearRequests = {};
   final Map<String, Completer<VisualMemoryConfiguration>>
   _memoryConfigurationRequests = {};
@@ -840,9 +883,32 @@ class WebRTCService {
               );
               break;
 
+            case 'memory.remember_result':
+              final result = VisualMemoryRememberResult.fromJson(decoded);
+              _memoryRememberRequests
+                  .remove(result.requestId)
+                  ?.complete(result);
+              if (result.saved) {
+                onMemoryObservationSaved(result.observation);
+              }
+              break;
+
             case 'memory.search_result':
               final result = VisualMemorySearchResult.fromJson(decoded);
               _memorySearchRequests.remove(result.requestId)?.complete(result);
+              break;
+
+            case 'memory.delete_result':
+              final id = decoded['requestId'];
+              final memoryId = decoded['memoryId'];
+              final deleted = decoded['deleted'];
+              if (id is String &&
+                  id.isNotEmpty &&
+                  memoryId is String &&
+                  memoryId.isNotEmpty &&
+                  deleted is bool) {
+                _memoryDeleteRequests.remove(id)?.complete(deleted);
+              }
               break;
 
             case 'memory.clear_result':
@@ -859,6 +925,8 @@ class WebRTCService {
               if (id is String && text is String && text.length <= 500) {
                 final error = StateError(text);
                 _memorySearchRequests.remove(id)?.completeError(error);
+                _memoryRememberRequests.remove(id)?.completeError(error);
+                _memoryDeleteRequests.remove(id)?.completeError(error);
                 _memoryClearRequests.remove(id)?.completeError(error);
                 _memoryConfigurationRequests.remove(id)?.completeError(error);
               }
@@ -1200,6 +1268,75 @@ class WebRTCService {
     }
   }
 
+  Future<VisualMemoryRememberResult> rememberCurrentObservation() async {
+    final channel = _detectionChannel;
+    if (channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw StateError('Vision data channel is not connected');
+    }
+    if (_memorySearchRequests.isNotEmpty ||
+        _memoryRememberRequests.isNotEmpty ||
+        _memoryDeleteRequests.isNotEmpty ||
+        _memoryClearRequests.isNotEmpty) {
+      throw StateError('Another memory request is already pending');
+    }
+    final id = 'memory-remember-${++_memorySequence}';
+    final completer = Completer<VisualMemoryRememberResult>();
+    _memoryRememberRequests[id] = completer;
+    try {
+      await channel.send(
+        RTCDataChannelMessage(
+          jsonEncode({
+            'type': 'memory.remember',
+            'version': 1,
+            'requestId': id,
+          }),
+        ),
+      );
+      return await completer.future.timeout(const Duration(seconds: 25));
+    } finally {
+      _memoryRememberRequests.remove(id);
+    }
+  }
+
+  Future<bool> deleteMemory(String memoryId) async {
+    final channel = _detectionChannel;
+    final cleanMemoryId = memoryId.trim();
+    if (channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      throw StateError('Vision data channel is not connected');
+    }
+    if (!RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$',
+    ).hasMatch(cleanMemoryId)) {
+      throw StateError('The selected memory identifier is invalid');
+    }
+    if (_memorySearchRequests.isNotEmpty ||
+        _memoryRememberRequests.isNotEmpty ||
+        _memoryDeleteRequests.isNotEmpty ||
+        _memoryClearRequests.isNotEmpty) {
+      throw StateError('Another memory request is already pending');
+    }
+    final id = 'memory-delete-${++_memorySequence}';
+    final completer = Completer<bool>();
+    _memoryDeleteRequests[id] = completer;
+    try {
+      await channel.send(
+        RTCDataChannelMessage(
+          jsonEncode({
+            'type': 'memory.delete',
+            'version': 1,
+            'requestId': id,
+            'memoryId': cleanMemoryId,
+          }),
+        ),
+      );
+      return await completer.future.timeout(const Duration(seconds: 15));
+    } finally {
+      _memoryDeleteRequests.remove(id);
+    }
+  }
+
   Future<bool> configureDashboardLiveView({required bool enabled}) async {
     final channel = _detectionChannel;
     if (channel == null ||
@@ -1239,7 +1376,9 @@ class WebRTCService {
         channel.state != RTCDataChannelState.RTCDataChannelOpen) {
       throw StateError('Vision data channel is not connected');
     }
-    if (_memorySearchRequests.isNotEmpty || _memoryClearRequests.isNotEmpty) {
+    if (_memorySearchRequests.isNotEmpty ||
+        _memoryDeleteRequests.isNotEmpty ||
+        _memoryClearRequests.isNotEmpty) {
       throw StateError('Another memory request is already pending');
     }
     final id = 'memory-${++_memorySequence}';
@@ -1290,6 +1429,12 @@ class WebRTCService {
     final pendingMemorySearch = _memorySearchRequests.values.toList(
       growable: false,
     );
+    final pendingMemoryRemember = _memoryRememberRequests.values.toList(
+      growable: false,
+    );
+    final pendingMemoryDelete = _memoryDeleteRequests.values.toList(
+      growable: false,
+    );
     final pendingMemoryClear = _memoryClearRequests.values.toList(
       growable: false,
     );
@@ -1299,6 +1444,8 @@ class WebRTCService {
       growable: false,
     );
     _memorySearchRequests.clear();
+    _memoryRememberRequests.clear();
+    _memoryDeleteRequests.clear();
     _memoryClearRequests.clear();
     _memoryConfigurationRequests.clear();
     _dashboardLiveRequests.clear();
@@ -1306,6 +1453,16 @@ class WebRTCService {
       _dashboardLiveConsent = false;
     }
     for (final request in pendingMemorySearch) {
+      if (!request.isCompleted) {
+        request.completeError(StateError('Memory connection closed'));
+      }
+    }
+    for (final request in pendingMemoryRemember) {
+      if (!request.isCompleted) {
+        request.completeError(StateError('Memory connection closed'));
+      }
+    }
+    for (final request in pendingMemoryDelete) {
       if (!request.isCompleted) {
         request.completeError(StateError('Memory connection closed'));
       }

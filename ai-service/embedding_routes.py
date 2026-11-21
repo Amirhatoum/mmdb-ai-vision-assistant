@@ -15,7 +15,10 @@ router = APIRouter(
     tags=["embeddings"],
     dependencies=[Depends(require_service_token)],
 )
-_embedding_slot = asyncio.Semaphore(2)
+# Local transformer inference and the remote provider share one bounded slot.
+# This prevents duplicate model work from competing with live perception on
+# the small CPU deployment target.
+_embedding_slot = asyncio.Semaphore(1)
 _log = logging.getLogger(__name__)
 
 

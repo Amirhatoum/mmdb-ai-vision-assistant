@@ -17,6 +17,7 @@ enum UserOperation {
   location,
   visualAnalysis,
   memorySearch,
+  memorySave,
   memorySettings,
   memoryClear,
   dashboardLive,
@@ -91,6 +92,14 @@ class OperationFailureGuidance {
           displayMessage: arabic
               ? 'البحث في الذاكرة البصرية غير متاح الآن. حاول مرة أخرى.'
               : 'Visual memory search is unavailable right now. Try again.',
+        );
+
+      case UserOperation.memorySave:
+        return OperationFailureGuidance(
+          kind: OperationFailureKind.memory,
+          displayMessage: arabic
+              ? 'تعذر حفظ الملاحظة الآن. تأكد من تشغيل الذاكرة وثبّت الهاتف ثم حاول مرة أخرى.'
+              : 'The observation could not be saved. Make sure memory is on, hold the phone steady, and try again.',
         );
 
       case UserOperation.memorySettings:

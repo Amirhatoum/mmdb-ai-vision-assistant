@@ -66,6 +66,45 @@ void main() {
     }
   });
 
+  test('routes explicit English and Arabic remember commands', () {
+    for (final command in [
+      'Remember this',
+      'Save this observation',
+      'ØªØ°ÙƒØ± Ù‡ÙŠØ¯Ø§',
+      'Ø§Ø­ÙØ¸ Ù‡Ø°Ù‡ Ø§Ù„Ù…Ù„Ø§Ø­Ø¸Ø©',
+    ]) {
+      final result = VoiceCommandProcessor.process(
+        question: command,
+        language: command.contains('Ø') ? 'ar' : 'en',
+      );
+      expect(result.action, VoiceCommandAction.rememberObservation);
+    }
+  });
+
+  test('requires explicit voice confirmation before forgetting a memory', () {
+    final expectations = <String, VoiceCommandAction>{
+      'Forget this memory': VoiceCommandAction.forgetMemory,
+      'احذف هذه الذكرى': VoiceCommandAction.forgetMemory,
+      'Confirm delete': VoiceCommandAction.confirmMemoryDeletion,
+      'نعم احذفها': VoiceCommandAction.confirmMemoryDeletion,
+      'Cancel delete': VoiceCommandAction.cancelMemoryDeletion,
+      'لا تحذفها': VoiceCommandAction.cancelMemoryDeletion,
+    };
+
+    for (final entry in expectations.entries) {
+      expect(
+        VoiceCommandProcessor.process(
+          question: entry.key,
+          language: RegExp(r'[\u0600-\u06ff]').hasMatch(entry.key)
+              ? 'ar'
+              : 'en',
+        ).action,
+        entry.value,
+        reason: entry.key,
+      );
+    }
+  });
+
   test('routes repeat requests to the existing answer', () {
     final result = VoiceCommandProcessor.process(
       question: 'Can you explain that again?',

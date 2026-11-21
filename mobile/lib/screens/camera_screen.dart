@@ -94,6 +94,8 @@ class _CameraScreenState extends State<CameraScreen>
   String? _lastVoiceAnswer;
   String? _lastAnswerSource;
   String? _assistantNotice;
+  String? _pendingMemoryDeleteId;
+  DateTime? _pendingMemoryDeleteExpiresAt;
   String _memoryStatus = 'Observation metadata memory is on.';
   String _liveTranscript = '';
   String _voiceStatus = 'Ready for a spoken question';
@@ -748,6 +750,22 @@ class _CameraScreenState extends State<CameraScreen>
         await _answerVisualQuestion(question, language, session, turn);
         return;
 
+      case VoiceCommandAction.rememberObservation:
+        await _rememberCurrentObservation(language, session, turn);
+        return;
+
+      case VoiceCommandAction.forgetMemory:
+        await _requestVoiceMemoryDeletion(language, session, turn);
+        return;
+
+      case VoiceCommandAction.confirmMemoryDeletion:
+        await _confirmVoiceMemoryDeletion(language, session, turn);
+        return;
+
+      case VoiceCommandAction.cancelMemoryDeletion:
+        await _cancelVoiceMemoryDeletion(language, session, turn);
+        return;
+
       case VoiceCommandAction.searchMemory:
         await _answerMemoryQuestion(question, language, session, turn);
         return;
@@ -910,6 +928,229 @@ class _CameraScreenState extends State<CameraScreen>
     }
   }
 
+  Future<void> _rememberCurrentObservation(
+    String language,
+    int session,
+    int turn,
+  ) async {
+    if (!_memoryEnabled) {
+      await _speakVoiceAnswer(
+        language == 'ar'
+            ? 'الذاكرة البصرية متوقفة. فعّل حفظ بيانات الملاحظات من الإعدادات أولاً.'
+            : 'Visual memory is off. Enable observation metadata in Settings first.',
+        language,
+        session,
+        turn,
+      );
+      return;
+    }
+    setState(() {
+      _memoryBusy = true;
+      _memoryStatus = 'Saving the current observation...';
+    });
+    try {
+      final result = await webRTCService.rememberCurrentObservation();
+      if (!_isCurrentVoiceTurn(session, turn)) return;
+      final answer = result.saved
+          ? language == 'ar'
+                ? result.mediaProtected
+                      ? 'حفظت الملاحظة مع صورة محمية.'
+                      : 'حفظت الملاحظة.'
+                : result.mediaProtected
+                ? 'I saved the observation with a protected image.'
+                : 'I saved the observation.'
+          : language == 'ar'
+          ? 'هذه الملاحظة محفوظة حديثاً، لذلك لم أنشئ نسخة مكررة.'
+          : 'That observation was saved recently, so I did not create a duplicate.';
+      setState(() {
+        _lastAnswerSource = 'memory:manual';
+        _memoryStatus = result.saved
+            ? 'Saved the current observation.'
+            : 'The current observation was already saved recently.';
+      });
+      await _speakVoiceAnswer(answer, language, session, turn);
+    } catch (error) {
+      if (!_isCurrentVoiceTurn(session, turn)) return;
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.memorySave,
+        error,
+        language: language,
+      );
+      await _speakVoiceAnswer(
+        guidance.displayMessage,
+        language,
+        session,
+        turn,
+        error: guidance.displayMessage,
+      );
+    } finally {
+      if (_isCurrentVoiceTurn(session, turn)) {
+        setState(() => _memoryBusy = false);
+      }
+    }
+  }
+
+  Future<void> _requestVoiceMemoryDeletion(
+    String language,
+    int session,
+    int turn,
+  ) async {
+    final items = _lastMemorySearch?.items ?? const <VisualMemoryItem>[];
+    if (items.isEmpty) {
+      await _speakVoiceAnswer(
+        language == 'ar'
+            ? 'لا توجد ذاكرة محددة للحذف. اسأل عن ذاكرة أولاً.'
+            : 'No memory is selected. Ask about a past memory first.',
+        language,
+        session,
+        turn,
+      );
+      return;
+    }
+    final selected = items.first;
+    setState(() {
+      _pendingMemoryDeleteId = selected.id;
+      _pendingMemoryDeleteExpiresAt = DateTime.now().add(
+        const Duration(minutes: 1),
+      );
+      _memoryStatus = 'Waiting for spoken confirmation before deletion.';
+    });
+    await _speakVoiceAnswer(
+      language == 'ar'
+          ? 'سأحذف هذه الذاكرة نهائياً: ${selected.summary} قل نعم احذفها، أو قل لا تحذفها.'
+          : 'I will permanently delete this memory: ${selected.summary} Say confirm delete, or say cancel delete.',
+      language,
+      session,
+      turn,
+    );
+  }
+
+  Future<void> _confirmVoiceMemoryDeletion(
+    String language,
+    int session,
+    int turn,
+  ) async {
+    final memoryId = _pendingMemoryDeleteId;
+    final expiresAt = _pendingMemoryDeleteExpiresAt;
+    if (memoryId == null ||
+        expiresAt == null ||
+        DateTime.now().isAfter(expiresAt)) {
+      setState(() {
+        _pendingMemoryDeleteId = null;
+        _pendingMemoryDeleteExpiresAt = null;
+      });
+      await _speakVoiceAnswer(
+        language == 'ar'
+            ? 'لا يوجد طلب حذف بانتظار التأكيد. قل احذف هذه الذاكرة أولاً.'
+            : 'There is no pending deletion. Say delete this memory first.',
+        language,
+        session,
+        turn,
+      );
+      return;
+    }
+    setState(() {
+      _memoryBusy = true;
+      _memoryStatus = 'Deleting the confirmed memory...';
+    });
+    try {
+      final deleted = await webRTCService.deleteMemory(memoryId);
+      if (!_isCurrentVoiceTurn(session, turn)) return;
+      setState(() {
+        _pendingMemoryDeleteId = null;
+        _pendingMemoryDeleteExpiresAt = null;
+        if (deleted) _lastMemorySearch = null;
+        _memoryStatus = deleted
+            ? 'Deleted the selected memory.'
+            : 'The selected memory was not found.';
+      });
+      await _speakVoiceAnswer(
+        deleted
+            ? language == 'ar'
+                  ? 'تم حذف الذاكرة.'
+                  : 'The memory was deleted.'
+            : language == 'ar'
+            ? 'لم أجد هذه الذاكرة. ربما حذفت سابقاً.'
+            : 'I could not find that memory. It may already have been deleted.',
+        language,
+        session,
+        turn,
+      );
+    } catch (error) {
+      if (!_isCurrentVoiceTurn(session, turn)) return;
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.memoryClear,
+        error,
+        language: language,
+      );
+      await _speakVoiceAnswer(
+        guidance.displayMessage,
+        language,
+        session,
+        turn,
+        error: guidance.displayMessage,
+      );
+    } finally {
+      if (_isCurrentVoiceTurn(session, turn)) {
+        setState(() => _memoryBusy = false);
+      }
+    }
+  }
+
+  Future<void> _cancelVoiceMemoryDeletion(
+    String language,
+    int session,
+    int turn,
+  ) async {
+    final pending = _pendingMemoryDeleteId != null;
+    setState(() {
+      _pendingMemoryDeleteId = null;
+      _pendingMemoryDeleteExpiresAt = null;
+      if (pending) _memoryStatus = 'Memory deletion canceled.';
+    });
+    await _speakVoiceAnswer(
+      pending
+          ? language == 'ar'
+                ? 'تم إلغاء الحذف. احتفظت بالذاكرة.'
+                : 'Deletion canceled. I kept the memory.'
+          : language == 'ar'
+          ? 'لا يوجد طلب حذف لإلغائه.'
+          : 'There is no pending deletion to cancel.',
+      language,
+      session,
+      turn,
+    );
+  }
+
+  Future<void> _rememberCurrentFromScreen() async {
+    if (!_assistantActive || !_connectionReady || _memoryBusy) return;
+    setState(() {
+      _memoryBusy = true;
+      _memoryStatus = 'Saving the current observation...';
+    });
+    try {
+      final result = await webRTCService.rememberCurrentObservation();
+      if (!mounted) return;
+      setState(() {
+        _memoryStatus = result.saved
+            ? result.mediaProtected
+                  ? 'Saved the current observation with a protected image.'
+                  : 'Saved the current observation.'
+            : 'This observation was already saved recently.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      final guidance = OperationFailureGuidance.from(
+        UserOperation.memorySave,
+        error,
+        language: _effectiveInterfaceLanguage,
+      );
+      setState(() => _memoryStatus = guidance.displayMessage);
+    } finally {
+      if (mounted) setState(() => _memoryBusy = false);
+    }
+  }
+
   String _memoryConfigurationStatus(VisualMemoryConfiguration configuration) {
     if (!configuration.enabled) return 'Observation memory is off.';
     if (configuration.storage == 'unavailable') {
@@ -921,7 +1162,7 @@ class _CameraScreenState extends State<CameraScreen>
     if (!configuration.semanticServerEnabled) {
       return 'Metadata memory is on (${configuration.storage}); semantic consent is on, but the server provider is disabled, so search falls back to text.';
     }
-    return 'Metadata memory is on (${configuration.storage}); semantic embeddings are enabled when provider requests succeed.';
+    return 'Metadata memory is on (${configuration.storage}); ${configuration.semanticProvider} semantic embeddings are enabled when provider requests succeed.';
   }
 
   Future<void> _configureMemoryPreferences() async {
@@ -1488,6 +1729,8 @@ class _CameraScreenState extends State<CameraScreen>
       _memoryConfiguration = null;
       _lastSavedMemory = null;
       _lastMemorySearch = null;
+      _pendingMemoryDeleteId = null;
+      _pendingMemoryDeleteExpiresAt = null;
     });
 
     await _connectAssistantSession(session, recovering: false);
@@ -1765,6 +2008,8 @@ class _CameraScreenState extends State<CameraScreen>
       _assistantNotice = null;
       _memoryConfiguration = null;
       _lastMemorySearch = null;
+      _pendingMemoryDeleteId = null;
+      _pendingMemoryDeleteExpiresAt = null;
     });
 
     try {
@@ -2332,11 +2577,11 @@ class _CameraScreenState extends State<CameraScreen>
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               title: const Text(
-                'Allow cloud semantic embeddings',
+                'Enable semantic memory',
                 style: TextStyle(color: Colors.white70, fontSize: 13),
               ),
               subtitle: const Text(
-                'Off by default. Sends derived observation text and memory queries, never the camera image, to configured Gemini embeddings.',
+                'Off by default. Uses the configured local multilingual model when available. If the server administrator selects Gemini, only derived observation text and queries are sent after this consent; camera images are never sent for embeddings.',
                 style: TextStyle(color: Colors.white54, fontSize: 11),
               ),
               value: _semanticMemoryConsent,
@@ -2463,6 +2708,14 @@ class _CameraScreenState extends State<CameraScreen>
             'Last search used ${_lastMemorySearch!.mode} retrieval.',
             style: const TextStyle(color: Color(0xFFBFDBFE)),
           ),
+        const SizedBox(height: 8),
+        ElevatedButton.icon(
+          onPressed: _assistantActive && _connectionReady && !_memoryBusy
+              ? _rememberCurrentFromScreen
+              : null,
+          icon: const Icon(Icons.bookmark_add_outlined),
+          label: Text(_memoryBusy ? 'Working...' : 'Remember current view'),
+        ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
           onPressed: _assistantActive && _connectionReady && !_memoryBusy

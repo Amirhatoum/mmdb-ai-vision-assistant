@@ -377,23 +377,57 @@ than represented by mocks or configuration alone.
   safety. Safety-specific questions retain their conservative warning path.
   Focused assertions and the complete Go test/vet/build gate pass.
 
+- [x] Complete the Priority 3 local semantic-memory provider without a paid
+  dependency. The MIT-licensed `intfloat/multilingual-e5-small` revision
+  `fd1525a9fd15316a2d503bf26ab031a61d056e98` is acquired only by a pinned,
+  hash-verifying script and loaded with runtime downloads disabled. Official
+  `query:`/`passage:` prefixes and mean pooling are used. Normalized native
+  384-dimensional vectors are zero-padded to the retained PostgreSQL
+  `vector(768)` column, preserving cosine similarity while keeping local and
+  Gemini model identifiers incompatible. FastAPI warms the local model during
+  startup so its measured 29.8-second first CPU kernel initialization cannot
+  consume the first user's request timeout; warm requests complete normally.
+- [x] Add explicit grounded memory creation and safe bilingual deletion.
+  "Remember this" / "Save this observation" and Arabic/Lebanese equivalents
+  capture fresh detections, OCR and scene evidence, then apply the configured
+  embedding and protected-media policies. "Forget this memory" requires a
+  second English or Arabic spoken confirmation within one minute; cancel and
+  expired-confirmation paths preserve the record. Owner-scoped deletion also
+  removes associated protected media through the existing store boundary.
+- [x] Prove real multilingual semantics through the complete service path. An
+  authenticated FastAPI endpoint generated an English document vector and an
+  Arabic query vector from the pinned local model; Go persisted the observation
+  in a fresh PostgreSQL 17 + pgvector 0.8.7 schema and pgvector returned it in
+  `semantic` mode at cosine score 0.7724. The same integration passed durable
+  list/read, protected-image bytes, conversation persistence, deletion and RLS
+  owner isolation. The temporary database and API process were removed after
+  the run; protected container IDs `70c401efc87d`, `616b3dfa4b50` and
+  `44e9cc6e9bd5` were not recreated and remain healthy.
+- [x] Pass the Priority 3 full regression gate: Flutter analysis, all 113 tests
+  and an arm64 debug APK; Go tests/vet/build; all 51 Python tests, Ruff,
+  bytecode compilation and dependency checks; dashboard TypeScript checking,
+  all 7 tests, production build and production-dependency audit; Compose
+  rendering; and the isolated local fallback/preflight audit. The current APK
+  is 179,144,722 bytes with SHA-256
+  `60D4134E1CC75E63C5171829151B571F300ACF39B72E14DFA71A99E162ADDB41`.
+
 ## Mandatory Beast Mode reconciliation
 
-- Priority 1 has a complete computer-side path for camera/WebRTC perception,
-  bounded bilingual voice interaction, OCR and transcription fallbacks, and
-  evidence-qualified detector/depth/segmentation orchestration. Priority 2 now
-  has the accessible navigation and uncluttered camera shell, but later
-  priorities still require implementation and end-to-end evidence.
+- Priorities 1 through 3 have complete computer-side paths for camera/WebRTC
+  perception, bounded bilingual voice interaction, accessible navigation,
+  explicit observation creation and genuine multilingual pgvector retrieval.
+  Physical Arabic/acoustic acceptance and later product priorities still
+  require implementation and end-to-end evidence.
 - Evidence-driven architecture decisions remain intentional: Pion/FFmpeg are
   retained, YOLO26 is selectable while the locally stronger YOLO11 remains the
   default, and unsupported hazard labels remain silent rather than being
   inferred from unrelated classes.
 - Multiple mandatory features remain unblocked and computer-verifiable,
-  including complete pgvector semantic-memory behavior, location-tagged
-  memories, mobile protected-media retrieval, shared galleries, convenient
-  dashboard authentication and the unified `mmdb.ps1` entry point. Work is
-  continuing in the specified priority order. This is not an end-to-end
-  completion declaration.
+  including Priority 4 privacy-image qualification, location-tagged memories,
+  mobile protected-media retrieval, shared galleries, convenient dashboard
+  authentication and the unified `mmdb.ps1` entry point. Work is continuing
+  in the specified priority order. This is not an end-to-end completion
+  declaration.
 
 ## Active implementation work
 
@@ -404,9 +438,12 @@ than represented by mocks or configuration alone.
   this item.
 - [x] Complete the Priority 2 accessible Assistant / My Memories / Settings
   navigation, camera-screen simplification and concise local answers.
-- [ ] Complete Priority 3 semantic memory, including genuine pgvector
-  retrieval with explicit mode reporting and natural Arabic/English commands;
-  then prove persistence and owner isolation through the real database.
+- [x] Complete Priority 3 semantic memory with a real local multilingual model,
+  explicit semantic/text mode reporting, English/Arabic create/search/delete
+  voice commands, and persistence/RLS evidence through PostgreSQL + pgvector.
+- [ ] Complete Priority 4 persisted-image privacy qualification for visible
+  faces, multiple/partial/angled faces, person-without-face, no-person and
+  processor-failure cases by inspecting the bytes that are actually stored.
 
 ## Current external blockers
 
@@ -448,11 +485,11 @@ than represented by mocks or configuration alone.
 1. Execute the TECNO Arabic voice checklist when the unlocked device is
    available; record actual activation, STT and interruption latency without
    converting host evidence into a hardware claim.
-2. Audit and complete Priority 3 semantic-memory creation and retrieval against
-   the retained PostgreSQL/pgvector store, including Arabic queries and
-   persistence evidence.
-3. Continue Priority 4 only after the semantic-memory gate is green: verify
-   privacy-processed persisted bytes for face/person/failure cases.
+2. Complete Priority 4 now that the semantic-memory gate is green: verify
+   privacy-processed persisted bytes for face/person/failure cases without
+   writing raw source frames.
+3. Continue Priority 5 only after the privacy-image gate is green: add fresh,
+   explicit opt-in location metadata to the shared memory record.
 4. Expand localized sign and hazard evaluation only with licensed, labeled
    day/night/weather data; keep failed and unsupported classes explicit.
 5. Replace research-only model assets before any commercial deployment.
@@ -460,6 +497,26 @@ than represented by mocks or configuration alone.
    deployment environment; do not invent local substitutes.
 
 ## Acquired model ledger
+
+### Multilingual E5 Small semantic memory
+
+- Source: official `intfloat/multilingual-e5-small` repository, pinned revision
+  `fd1525a9fd15316a2d503bf26ab031a61d056e98`; model card license MIT.
+  Reproducible acquisition is `tools/download_embedding_model.ps1`.
+- `model.safetensors`: 470,641,600 bytes,
+  `1A55775F53449DAC10A2BCBC312469FAC40B96D53198C407081A831F81C98477`.
+- `tokenizer.json`: 17,082,730 bytes,
+  `0B44A9D7B51C3C62626640CDA0E2C2F70FDACDC25BBBD68038369D14EBDF4C39`.
+- `sentencepiece.bpe.model`: 5,069,051 bytes,
+  `CFC8146ABE2A0488E9E2A0C56DE7952F7C11AB059ECA145A0A727AFCE0DB2865`.
+- The script additionally pins `config.json`, `tokenizer_config.json`,
+  `special_tokens_map.json` and the model card by exact size and SHA-256. It
+  deliberately excludes the pickle-based checkpoint and refuses unexpected
+  existing files.
+- Runtime: CPU-only local Transformers, one bounded request at a time, no
+  runtime network access. The model's normalized 384 values are padded with
+  384 zeros solely for the existing pgvector schema; cosine rankings are
+  unchanged and model IDs prevent comparisons with Gemini vectors.
 
 ### General YOLO detectors and qualification corpus
 

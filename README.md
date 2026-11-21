@@ -74,9 +74,12 @@ The current evidence-backed architecture and feature audit is in
     Images are off by default and require explicit phone consent; when enabled,
     only a fail-closed YuNet/person-anonymized JPEG is persisted. Raw camera
     images are never written by the memory workflow.
-12. Optional consent-gated Gemini embeddings provide 768-dimensional
-    multilingual semantic retrieval. Without them, search is visibly labelled
-    as text/object-label matching.
+12. Consent-gated semantic memory uses the pinned local multilingual E5 Small
+    model by default. Its normalized 384-dimensional output is zero-padded to
+    the retained PostgreSQL `vector(768)` column, which preserves cosine
+    similarity. Gemini remains an explicit cloud-provider option; when no
+    compatible vector is available, search is honestly labelled as
+    text/object-label matching.
 13. Flutter coordinates STT, typed input, TTS, OCR, memory, foreground answers
     and lower-priority proactive announcements through one assistant screen.
 14. Requested answers may use the authenticated ElevenLabs proxy only after
@@ -219,16 +222,27 @@ permits local HTTP for the ADB-reversed development endpoint.
 
 ## Optional Gemini configuration
 
-Local camera streaming, YOLO, OCR, deterministic visual answers and text/label
-memory search do not require Gemini. Provider features are independently off by
-default. Configure the key outside the repository, then enable only the needed
-capability in the parent PowerShell process:
+Local camera streaming, YOLO, OCR, deterministic visual answers and local
+semantic memory do not require Gemini. Download and checksum the pinned
+MIT-licensed embedding model once; the supported launcher then enables it
+locally and warms it before accepting requests:
+
+```powershell
+.\tools\download_embedding_model.ps1
+.\tools\start_mmdb_dev.ps1
+```
+
+Cloud provider features are independently off by default. Configure the key
+outside the repository, then enable only the needed capability in the parent
+PowerShell process. Set the embedding provider to `gemini` only when cloud text
+processing is explicitly intended:
 
 ```powershell
 # First inject GEMINI_API_KEY into this process with an approved credential
 # manager without echoing it or placing it in shell history.
 $env:MMDB_VLM_ENABLED = "true"          # On-demand image questions
-$env:MMDB_EMBEDDINGS_ENABLED = "true"   # Multilingual memory vectors
+$env:MMDB_EMBEDDING_PROVIDER = "gemini" # Optional cloud memory vectors
+$env:MMDB_EMBEDDINGS_ENABLED = "true"
 $env:MMDB_SCENE_ANALYSIS_ENABLED = "true" # Optional background scene analysis
 .\tools\start_mmdb_dev.ps1
 ```
@@ -236,11 +250,11 @@ $env:MMDB_SCENE_ANALYSIS_ENABLED = "true" # Optional background scene analysis
 Do not paste a real key into source, command history or `.env.example`. The
 launcher gives the key only to the Python process and removes it from the
 parent before Go, Gradle, ADB and Flutter start. Provider calls additionally
-require the corresponding consent switch on the phone. Current defaults are
+require the corresponding consent switch on the phone. The cloud defaults are
 `gemini-3.5-flash-lite` for image questions and `gemini-embedding-2` with 768
 dimensions for multilingual memory. Model availability and billing must be
-rechecked before deployment; no provider feature is considered verified until
-a real request succeeds in the configured project.
+rechecked before deployment; no cloud provider feature is considered verified
+until a real request succeeds in the configured project.
 
 ## Optional ElevenLabs natural voice
 

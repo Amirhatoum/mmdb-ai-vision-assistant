@@ -522,6 +522,7 @@ func handleDashboardSettings(w http.ResponseWriter, r *http.Request) {
 	writeDashboardJSON(w, http.StatusOK, map[string]any{
 		"memoryRetentionDays":           integerEnvironment("MMDB_MEMORY_RETENTION_DAYS", 30, 1, 365),
 		"embeddingsEnabled":             memoryEmbeddingsEnabled(),
+		"embeddingProvider":             memoryEmbeddingProvider(),
 		"cloudQuestionsEnabled":         cloudQuestionsEnabled(),
 		"sceneAnalysisEnabled":          environmentBool("MMDB_SCENE_ANALYSIS_ENABLED"),
 		"liveViewRequiresMobileConsent": true,

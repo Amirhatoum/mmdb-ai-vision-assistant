@@ -1,6 +1,10 @@
 enum VoiceCommandAction {
   startAssistant,
   askVision,
+  rememberObservation,
+  forgetMemory,
+  confirmMemoryDeletion,
+  cancelMemoryDeletion,
   searchMemory,
   readText,
   getLocation,
@@ -32,6 +36,57 @@ class VoiceCommandProcessor {
       'افتح المساعد',
     ])) {
       return const VoiceCommandResult(VoiceCommandAction.startAssistant);
+    }
+
+    if (_containsAny(normalized, const [
+      'remember this',
+      'save this observation',
+      'save what i see',
+      'ØªØ°ÙƒØ± Ù‡Ø°Ø§',
+      'ØªØ°ÙƒØ± Ù‡ÙŠØ¯Ø§',
+      'Ø§Ø­ÙØ¸ Ù‡Ø°Ù‡ Ø§Ù„Ù…Ù„Ø§Ø­Ø¸Ø©',
+      'Ø§Ø­ÙØ¸ Ù‡ÙŠØ¯Ø§',
+      'Ø®Ø²Ù† Ù‡ÙŠØ¯Ø§',
+    ])) {
+      return const VoiceCommandResult(VoiceCommandAction.rememberObservation);
+    }
+
+    if (_containsAny(normalized, const [
+      'forget this memory',
+      'delete this memory',
+      'delete my last memory',
+      'forget my last memory',
+      'انس هذه الذكرى',
+      'انسى هذه الذكرى',
+      'احذف هذه الذكرى',
+      'امسح هالذكرى',
+      'احذف اخر ذكرى',
+    ])) {
+      return const VoiceCommandResult(VoiceCommandAction.forgetMemory);
+    }
+
+    if (_containsAny(normalized, const [
+      'confirm delete',
+      'yes delete it',
+      'delete it now',
+      'نعم احذفها',
+      'اكد الحذف',
+      'احذفها الان',
+      'ايه امسحها',
+    ])) {
+      return const VoiceCommandResult(VoiceCommandAction.confirmMemoryDeletion);
+    }
+
+    if (_containsAny(normalized, const [
+      'cancel delete',
+      'do not delete it',
+      'keep this memory',
+      'الغ الحذف',
+      'لا تحذفها',
+      'خليها',
+      'احتفظ بالذكرى',
+    ])) {
+      return const VoiceCommandResult(VoiceCommandAction.cancelMemoryDeletion);
     }
 
     if (_containsAny(normalized, const [

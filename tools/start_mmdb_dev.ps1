@@ -40,6 +40,9 @@ $environmentNames = @(
     "AI_PRIVACY_URL",
     "AI_SPEECH_URL",
     "GEMINI_API_KEY",
+    "MMDB_EMBEDDINGS_ENABLED",
+    "MMDB_EMBEDDING_PROVIDER",
+    "MMDB_LOCAL_EMBEDDING_MODEL_PATH",
     "MMDB_LOCAL_MEMORY_PATH",
     "FFMPEG_PATH",
     "DATABASE_URL",
@@ -520,6 +523,19 @@ try {
     }
     Write-Host "Whisper speech: Small Q8_0 and local runtime present"
 
+    $embeddingModel = Join-Path $aiDirectory "models\multilingual-e5-small"
+    foreach ($embeddingFile in @(
+        "config.json",
+        "model.safetensors",
+        "tokenizer.json",
+        "tokenizer_config.json"
+    )) {
+        if (-not (Test-Path -LiteralPath (Join-Path $embeddingModel $embeddingFile) -PathType Leaf)) {
+            throw "Local multilingual semantic-memory model is incomplete. Run .\tools\download_embedding_model.ps1 before starting."
+        }
+    }
+    Write-Host "Semantic memory: local multilingual E5 model present"
+
     $ocrModelDirectory = Join-Path $env:USERPROFILE ".EasyOCR\model"
     $ocrReady = (Test-Path -LiteralPath (Join-Path $ocrModelDirectory "craft_mlt_25k.pth")) -and
         (Test-Path -LiteralPath (Join-Path $ocrModelDirectory "arabic.pth"))
@@ -561,6 +577,9 @@ try {
     $env:AI_METRICS_URL = "http://127.0.0.1:8000/metrics/perception"
     $env:AI_PRIVACY_URL = "http://127.0.0.1:8000/privacy/redact"
     $env:AI_SPEECH_URL = "http://127.0.0.1:8000/speech/transcribe"
+    $env:MMDB_EMBEDDINGS_ENABLED = "true"
+    $env:MMDB_EMBEDDING_PROVIDER = "local"
+    $env:MMDB_LOCAL_EMBEDDING_MODEL_PATH = $embeddingModel
     $memoryDirectory = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "MMDBVision"
     New-Item -ItemType Directory -Path $memoryDirectory -Force | Out-Null
     $env:MMDB_LOCAL_MEMORY_PATH = Join-Path $memoryDirectory "visual-observations.json"
@@ -583,7 +602,8 @@ try {
 
     $geminiSceneEnabled = $env:MMDB_SCENE_ANALYSIS_ENABLED -eq "true"
     $geminiQuestionsEnabled = $env:MMDB_VLM_ENABLED -eq "true"
-    $geminiEmbeddingsEnabled = $env:MMDB_EMBEDDINGS_ENABLED -eq "true"
+    $geminiEmbeddingsEnabled = $env:MMDB_EMBEDDINGS_ENABLED -eq "true" -and
+        $env:MMDB_EMBEDDING_PROVIDER -eq "gemini"
     if ($geminiSceneEnabled -or $geminiQuestionsEnabled -or $geminiEmbeddingsEnabled) {
         if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) {
             Write-Warning "Gemini was enabled but GEMINI_API_KEY is not configured. Local YOLO and OCR will continue."

@@ -59,6 +59,7 @@ void main() {
       'enabled': true,
       'semanticConsent': false,
       'semanticServerEnabled': false,
+      'semanticProvider': 'local',
       'mediaConsent': false,
       'mediaServerEnabled': true,
       'storage': 'local-text',
@@ -72,8 +73,25 @@ void main() {
 
     expect(configuration.storage, 'local-text');
     expect(configuration.semanticServerEnabled, isFalse);
+    expect(configuration.semanticProvider, 'local');
     expect(saved.createdAt.isUtc, isTrue);
     expect(saved.summary, contains('backpack'));
+  });
+
+  test('parses a correlated remember result', () {
+    final result = VisualMemoryRememberResult.fromJson({
+      'requestId': 'memory-remember-1',
+      'saved': true,
+      'mediaProtected': true,
+      'createdAt': '2026-11-11T05:00:00Z',
+      'summary': 'Observed a laptop in the center.',
+      'source': 'manual:assistant',
+      'storage': 'postgres-vector',
+    });
+
+    expect(result.saved, isTrue);
+    expect(result.mediaProtected, isTrue);
+    expect(result.observation.summary, contains('laptop'));
   });
 
   test('rejects an uncorrelated memory configuration response', () {

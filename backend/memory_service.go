@@ -27,6 +27,14 @@ func memoryEmbeddingsEnabled() bool {
 	return err == nil && enabled
 }
 
+func memoryEmbeddingProvider() string {
+	provider := strings.ToLower(strings.TrimSpace(os.Getenv("MMDB_EMBEDDING_PROVIDER")))
+	if provider == "gemini" {
+		return "gemini"
+	}
+	return "local"
+}
+
 func requestMemoryEmbedding(
 	ctx context.Context,
 	text string,
@@ -203,27 +211,9 @@ func (s *VisionSession) rememberObservation(
 		defer func() { <-s.memorySlots }()
 		ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
 		defer cancel()
-		if mediaConsent && frame != nil {
-			protected, err := protectMemoryFrame(ctx, *frame)
-			if err == nil {
-				observation.ProtectedMedia = protected.JPEG
-				observation.MediaContentType = "image/jpeg"
-				observation.FaceRedactedAt = protected.RedactedAt
-				observation.RedactionVersion = protected.RedactionVersion
-			} else if s.ctx.Err() == nil {
-				fmt.Println("Privacy processing failed closed; no image persisted:", err)
-			}
-		}
-		if semanticConsent && memoryEmbeddingsEnabled() {
-			embedding, err := requestMemoryEmbedding(ctx, observation.Summary, "document")
-			if err == nil {
-				observation.Embedding = embedding.Values
-				observation.EmbeddingModel = embedding.Model
-			} else if s.ctx.Err() == nil {
-				fmt.Println("Memory embedding unavailable; storing text metadata:", err)
-			}
-		}
-		saved, err := activeMemoryStore.Save(ctx, observation)
+		observation, saved, err := s.enrichAndSaveMemory(
+			ctx, observation, semanticConsent, mediaConsent, frame,
+		)
 		if err != nil {
 			if s.ctx.Err() == nil {
 				fmt.Println("Visual memory save failed:", err)
@@ -243,6 +233,133 @@ func (s *VisionSession) rememberObservation(
 			})
 		}
 	}()
+}
+
+func (s *VisionSession) enrichAndSaveMemory(
+	ctx context.Context,
+	observation MemoryObservation,
+	semanticConsent bool,
+	mediaConsent bool,
+	frame *RawFrame,
+) (MemoryObservation, bool, error) {
+	if mediaConsent && frame != nil {
+		protected, err := protectMemoryFrame(ctx, *frame)
+		if err == nil {
+			observation.ProtectedMedia = protected.JPEG
+			observation.MediaContentType = "image/jpeg"
+			observation.FaceRedactedAt = protected.RedactedAt
+			observation.RedactionVersion = protected.RedactionVersion
+		} else if s.ctx.Err() == nil {
+			fmt.Println("Privacy processing failed closed; no image persisted:", err)
+		}
+	}
+	if semanticConsent && memoryEmbeddingsEnabled() {
+		embedding, err := requestMemoryEmbedding(ctx, observation.Summary, "document")
+		if err == nil {
+			observation.Embedding = embedding.Values
+			observation.EmbeddingModel = embedding.Model
+		} else if s.ctx.Err() == nil {
+			fmt.Println("Memory embedding unavailable; storing text metadata:", err)
+		}
+	}
+	saved, err := activeMemoryStore.Save(ctx, observation)
+	return observation, saved, err
+}
+
+func currentMemoryObservation(
+	ownerID string,
+	snapshot assistantSnapshot,
+	now time.Time,
+) (MemoryObservation, *RawFrame, error) {
+	if snapshot.frameAt.IsZero() ||
+		now.Sub(snapshot.frameAt) > assistantFrameMaxAge ||
+		snapshot.frameAt.After(now.Add(2*time.Second)) {
+		return MemoryObservation{}, nil, errors.New("a fresh camera frame is unavailable")
+	}
+	parts := make([]string, 0, 3)
+	labels := make([]string, 0, 8)
+	detectionDescriptions := make([]string, 0, 8)
+	for _, item := range freshDetections(snapshot, now) {
+		labels = append(labels, strings.ToLower(item.Name))
+		detectionDescriptions = append(
+			detectionDescriptions,
+			item.Name+directionForBox(item.Box, false),
+		)
+	}
+	if len(detectionDescriptions) > 0 {
+		parts = append(parts, "Observed "+strings.Join(detectionDescriptions, ", ")+".")
+	}
+	extractedText := ""
+	if snapshot.ocrText != "" && now.Sub(snapshot.ocrAt) <= 30*time.Second {
+		extractedText = cleanAssistantText(snapshot.ocrText, 1800)
+		parts = append(parts, "Visible text: "+extractedText+".")
+	}
+	sceneDescription := ""
+	if snapshot.scene != nil && now.Sub(snapshot.sceneAt) <= 10*time.Second {
+		sceneDescription = fmt.Sprintf(
+			"Door %s; path %s; dog context %s.",
+			snapshot.scene.DoorState,
+			snapshot.scene.PathState,
+			snapshot.scene.DogContext,
+		)
+		parts = append(parts, sceneDescription)
+	}
+	if len(parts) == 0 {
+		return MemoryObservation{}, nil, errors.New("no current observation is available")
+	}
+	frame := snapshot.frame
+	return MemoryObservation{
+		OwnerID:          ownerID,
+		CreatedAt:        snapshot.frameAt,
+		Summary:          strings.Join(parts, " "),
+		ObjectLabels:     labels,
+		ExtractedText:    extractedText,
+		SceneDescription: sceneDescription,
+		Source:           "manual:assistant",
+	}, &frame, nil
+}
+
+func (s *VisionSession) requestMemoryRemember(requestID string) error {
+	if !validAssistantID(requestID) {
+		return errors.New("invalid request ID")
+	}
+	enabled, semanticConsent, mediaConsent := s.memoryPreferences()
+	if !enabled || activeMemoryStore == nil {
+		return errors.New("visual memory is disabled")
+	}
+	select {
+	case s.memoryRequestSlots <- struct{}{}:
+		go func() {
+			defer func() { <-s.memoryRequestSlots }()
+			ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
+			defer cancel()
+			observation, frame, err := currentMemoryObservation(
+				s.userID, s.assistantSnapshot(), time.Now().UTC(),
+			)
+			if err != nil {
+				_ = s.sendMemoryError(requestID, "A fresh observation is unavailable. Hold the phone steady and try again.")
+				return
+			}
+			observation, saved, err := s.enrichAndSaveMemory(
+				ctx, observation, semanticConsent, mediaConsent, frame,
+			)
+			if err != nil {
+				_ = s.sendMemoryError(requestID, "Could not save the current observation.")
+				return
+			}
+			_ = s.send(map[string]any{
+				"type": "memory.remember_result", "version": 1,
+				"requestId": requestID, "saved": saved,
+				"createdAt": observation.CreatedAt.UTC().Format(time.RFC3339Nano),
+				"summary":   observation.Summary, "source": observation.Source,
+				"storage":        activeMemoryStore.Status(),
+				"mediaProtected": saved && observation.RedactionVersion != "",
+			})
+		}()
+		return nil
+	default:
+		return errors.New("a memory request is already pending")
+	}
 }
 
 func memoryAnswer(language string, result MemorySearchResult) string {
@@ -369,6 +486,36 @@ func (s *VisionSession) requestMemoryClear(requestID string) error {
 			_ = s.send(map[string]any{
 				"type": "memory.clear_result", "version": 1,
 				"requestId": requestID, "deleted": deleted,
+			})
+		}()
+		return nil
+	default:
+		return errors.New("a memory request is already pending")
+	}
+}
+
+func (s *VisionSession) requestMemoryDelete(requestID, memoryID string) error {
+	if !validAssistantID(requestID) || !validUUID(memoryID) {
+		return errors.New("invalid memory deletion request")
+	}
+	select {
+	case s.memoryRequestSlots <- struct{}{}:
+		go func() {
+			defer func() { <-s.memoryRequestSlots }()
+			if activeMemoryStore == nil {
+				_ = s.sendMemoryError(requestID, "Visual memory is unavailable.")
+				return
+			}
+			ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+			defer cancel()
+			deleted, err := activeMemoryStore.Delete(ctx, s.userID, memoryID)
+			if err != nil {
+				_ = s.sendMemoryError(requestID, "Could not delete the selected visual memory.")
+				return
+			}
+			_ = s.send(map[string]any{
+				"type": "memory.delete_result", "version": 1,
+				"requestId": requestID, "memoryId": memoryID, "deleted": deleted,
 			})
 		}()
 		return nil

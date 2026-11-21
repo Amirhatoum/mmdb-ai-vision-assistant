@@ -359,23 +359,40 @@ than represented by mocks or configuration alone.
   The exact pre-existing AI/backend container IDs were restarted after they
   were found already stopped, and joined the unchanged PostgreSQL container as
   healthy; no image, container, network or volume was recreated.
+- [x] Complete the first Priority 2 mobile accessibility slice without
+  replacing the working full-screen camera. A persistent three-destination
+  shell now exposes Assistant, My Memories and Settings while keeping the
+  assistant state alive. The camera surface retains the large Start/Stop,
+  Ask, Read and concise answer controls; detailed current results remain in a
+  modal instead of permanent camera clutter. Settings are grouped as Voice &
+  Languages, Memory & Storage, Privacy, Location, Dashboard Sharing,
+  Accessibility and Advanced Diagnostics. Screen-reader live regions,
+  explicit memory descriptions, ordered focus traversal, large touch targets
+  and system text scaling are preserved. Widget tests navigate every group and
+  exercise the primary UI at 200% text; Flutter analysis and all 110 mobile
+  tests pass.
+- [x] Make ordinary local object answers concise. A question such as “What's
+  in front of me?” now receives the grounded object/direction summary without
+  an unrelated paragraph about color, distance, relationships and path
+  safety. Safety-specific questions retain their conservative warning path.
+  Focused assertions and the complete Go test/vet/build gate pass.
 
 ## Mandatory Beast Mode reconciliation
 
-- All currently obtainable computer-side requirements in the original
-  directives have an implemented and tested path: camera/WebRTC perception,
-  bounded bilingual voice interaction, OCR and transcription fallbacks,
-  evidence-qualified detector/depth/segmentation orchestration, private visual
-  memory and conversations, authenticated dashboard operations, Compose and
-  development tooling.
+- Priority 1 has a complete computer-side path for camera/WebRTC perception,
+  bounded bilingual voice interaction, OCR and transcription fallbacks, and
+  evidence-qualified detector/depth/segmentation orchestration. Priority 2 now
+  has the accessible navigation and uncluttered camera shell, but later
+  priorities still require implementation and end-to-end evidence.
 - Evidence-driven architecture decisions remain intentional: Pion/FFmpeg are
   retained, YOLO26 is selectable while the locally stronger YOLO11 remains the
   default, and unsupported hazard labels remain silent rather than being
   inferred from unrelated classes.
-- No additional mandatory feature is both unblocked and computer-verifiable at
-  this checkpoint. The unfinished work requires physical hardware, paid
-  provider authorization, licensed replacement model assets or production
-  deployment credentials and is listed below. This is not an end-to-end
+- Multiple mandatory features remain unblocked and computer-verifiable,
+  including complete pgvector semantic-memory behavior, location-tagged
+  memories, mobile protected-media retrieval, shared galleries, convenient
+  dashboard authentication and the unified `mmdb.ps1` entry point. Work is
+  continuing in the specified priority order. This is not an end-to-end
   completion declaration.
 
 ## Active implementation work
@@ -385,8 +402,11 @@ than represented by mocks or configuration alone.
   follow-ups, environmental noise, speaker/headset barge-in latency,
   audio-focus, camera continuity and failure recovery. Host tests do not close
   this item.
-- [ ] Continue Priority 2 accessible mobile navigation and camera-screen
-  simplification now that the Priority 1 automated integration gate is green.
+- [x] Complete the Priority 2 accessible Assistant / My Memories / Settings
+  navigation, camera-screen simplification and concise local answers.
+- [ ] Complete Priority 3 semantic memory, including genuine pgvector
+  retrieval with explicit mode reporting and natural Arabic/English commands;
+  then prove persistence and owner isolation through the real database.
 
 ## Current external blockers
 
@@ -428,12 +448,15 @@ than represented by mocks or configuration alone.
 1. Execute the TECNO Arabic voice checklist when the unlocked device is
    available; record actual activation, STT and interruption latency without
    converting host evidence into a hardware claim.
-2. Complete the accessible Assistant / My Memories / Settings navigation and
-   move advanced diagnostics off the full-screen camera surface.
-3. Expand localized sign and hazard evaluation only with licensed, labeled
+2. Audit and complete Priority 3 semantic-memory creation and retrieval against
+   the retained PostgreSQL/pgvector store, including Arabic queries and
+   persistence evidence.
+3. Continue Priority 4 only after the semantic-memory gate is green: verify
+   privacy-processed persisted bytes for face/person/failure cases.
+4. Expand localized sign and hazard evaluation only with licensed, labeled
    day/night/weather data; keep failed and unsupported classes explicit.
-4. Replace research-only model assets before any commercial deployment.
-5. Provision production TLS/TURN, signing identities and managed secrets in the
+5. Replace research-only model assets before any commercial deployment.
+6. Provision production TLS/TURN, signing identities and managed secrets in the
    deployment environment; do not invent local substitutes.
 
 ## Acquired model ledger

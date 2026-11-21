@@ -253,9 +253,9 @@ func localAssistantAnswer(
 		descriptions = append(descriptions, name+directionForBox(item.Box, arabic))
 	}
 	joined := strings.Join(descriptions, ", ")
-	answer := "The object detector identified " + joined + ". It cannot reliably answer colors, relationships, exact distance, or whether the path is safe without configured on-demand image analysis."
+	answer := "I can see " + joined + "."
 	if arabic {
-		answer = "حدد كاشف الأجسام " + joined + ". لا يمكنه تحديد الألوان أو العلاقات أو المسافة الدقيقة أو سلامة المسار بشكل موثوق من دون تحليل صورة اختياري ومهيأ."
+		answer = "أرى " + joined + "."
 	}
 	return AssistantProviderAnswer{Answer: answer, Source: "local:yolo"}
 }

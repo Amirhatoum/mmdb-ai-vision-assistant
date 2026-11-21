@@ -20,8 +20,15 @@ import '../services/voice_language_policy.dart';
 import '../services/voice_turn_recovery.dart';
 import '../services/webrtc_service.dart';
 
+enum MMDBDestination { assistant, memories, settings }
+
 class CameraScreen extends StatefulWidget {
-  const CameraScreen({super.key});
+  const CameraScreen({
+    super.key,
+    this.initialDestination = MMDBDestination.assistant,
+  });
+
+  final MMDBDestination initialDestination;
 
   @override
   State<CameraScreen> createState() => _CameraScreenState();
@@ -73,6 +80,8 @@ class _CameraScreenState extends State<CameraScreen>
   bool _naturalVoiceEnabled = false;
   bool _resourceCleanupFailed = false;
   bool _appInForeground = true;
+
+  late MMDBDestination _destination;
 
   String _status = 'Ready to start';
   String? _errorMessage;
@@ -185,6 +194,7 @@ class _CameraScreenState extends State<CameraScreen>
   void initState() {
     super.initState();
 
+    _destination = widget.initialDestination;
     WidgetsBinding.instance.addObserver(this);
     alertCoordinator = SceneAlertCoordinator(
       speaker: _speakAlertAndRearm,
@@ -2002,101 +2012,6 @@ class _CameraScreenState extends State<CameraScreen>
             const SizedBox(height: 8),
             Text(_ocrError!, style: const TextStyle(color: Color(0xFFFCA5A5))),
           ],
-          Material(
-            color: Colors.transparent,
-            child: SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text(
-                'Hands-free foreground listening',
-                style: TextStyle(color: Colors.white70, fontSize: 13),
-              ),
-              subtitle: const Text(
-                'Listen for Start Assistant, Stop Assistant, and spoken questions while this screen is in the foreground.',
-                style: TextStyle(color: Colors.white54, fontSize: 11),
-              ),
-              value: _handsFreeEnabled,
-              onChanged: (value) => unawaited(_setHandsFreeEnabled(value)),
-            ),
-          ),
-          Material(
-            color: Colors.transparent,
-            child: SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text(
-                'Read recognized text aloud',
-                style: TextStyle(color: Colors.white70, fontSize: 13),
-              ),
-              value: _speakOCR,
-              onChanged: (value) {
-                setState(() => _speakOCR = value);
-              },
-            ),
-          ),
-          Material(
-            color: Colors.transparent,
-            child: SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text(
-                'Mute routine scene alerts',
-                style: TextStyle(color: Colors.white70, fontSize: 13),
-              ),
-              value: _alertsMuted,
-              onChanged: (value) {
-                setState(() => _alertsMuted = value);
-                unawaited(alertCoordinator.setMuted(value || _speechMuted));
-              },
-            ),
-          ),
-          Material(
-            color: Colors.transparent,
-            child: SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text(
-                'Natural cloud voice for requested answers',
-                style: TextStyle(color: Colors.white70, fontSize: 13),
-              ),
-              subtitle: const Text(
-                'Off by default. Requires server-side ElevenLabs credentials and paid-use approval. Hazard warnings always use immediate phone speech.',
-                style: TextStyle(color: Colors.white54, fontSize: 11),
-              ),
-              value: _naturalVoiceEnabled,
-              onChanged: (value) {
-                setState(() => _naturalVoiceEnabled = value);
-              },
-            ),
-          ),
-          OutlinedButton.icon(
-            onPressed: _testSpeech,
-            icon: const Icon(Icons.volume_up_outlined),
-            label: const Text('Test phone speech'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFF93C5FD),
-            ),
-          ),
-          Row(
-            children: [
-              const Text('Speech:', style: TextStyle(color: Colors.white70)),
-              const SizedBox(width: 12),
-              DropdownButton<String>(
-                value: _speechLanguage,
-                dropdownColor: const Color(0xFF1E293B),
-                style: const TextStyle(color: Colors.white),
-                items: const [
-                  DropdownMenuItem(value: 'auto', child: Text('Automatic')),
-                  DropdownMenuItem(value: 'en', child: Text('English')),
-                  DropdownMenuItem(value: 'ar', child: Text('Arabic')),
-                ],
-                onChanged: (value) {
-                  if (value != null) {
-                    unawaited(_setSpeechLanguagePreference(value));
-                  }
-                },
-              ),
-            ],
-          ),
         ],
       ),
     );
@@ -2268,49 +2183,6 @@ class _CameraScreenState extends State<CameraScreen>
               ],
             ),
           ],
-          Material(
-            color: Colors.transparent,
-            child: SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text(
-                'Mute all speech',
-                style: TextStyle(color: Colors.white70, fontSize: 13),
-              ),
-              subtitle: const Text(
-                'Answers remain visible while audio is muted.',
-                style: TextStyle(color: Colors.white54, fontSize: 11),
-              ),
-              value: _speechMuted,
-              onChanged: (value) => unawaited(_setSpeechMuted(value)),
-            ),
-          ),
-          Material(
-            color: Colors.transparent,
-            child: SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: const Text(
-                'Allow on-demand cloud image questions',
-                style: TextStyle(color: Colors.white70, fontSize: 13),
-              ),
-              subtitle: const Text(
-                'Off by default. When configured, one current frame is sent only after you ask a visual question.',
-                style: TextStyle(color: Colors.white54, fontSize: 11),
-              ),
-              value: _cloudImageConsent,
-              onChanged: _assistantActive
-                  ? (value) => setState(() => _cloudImageConsent = value)
-                  : null,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            _speechLanguage == 'en' && _offlineWakeReady
-                ? 'Start Assistant uses local sherpa-onnx foreground keyword spotting. Questions use private local whisper.cpp first, then the installed phone recognizer. Requested answers use a bounded echo-filtered interruption listener; proactive hazard warnings remain non-interruptible. Background activation is not claimed.'
-                : _speechLanguage == 'en'
-                ? 'Foreground control uses private whisper.cpp or the installed phone speech service when local sherpa-onnx activation is unavailable. Background activation is not claimed.'
-                : 'Arabic and automatic foreground control use private whisper.cpp first, then the installed phone recognizer. The bundled sherpa keyword model is English-only; background activation is not claimed.',
-            style: const TextStyle(color: Colors.white60, fontSize: 11),
-          ),
         ],
       ),
     );
@@ -2329,7 +2201,7 @@ class _CameraScreenState extends State<CameraScreen>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Text(
-            'Device location',
+            'Location',
             style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 8),
@@ -2362,7 +2234,9 @@ class _CameraScreenState extends State<CameraScreen>
               _locationLoading ? 'Getting location...' : 'Get My Location',
             ),
           ),
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
             children: [
               TextButton(
                 onPressed: locationService.openLocationSettings,
@@ -2384,144 +2258,477 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Widget _buildMemoryPanel() {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
-        borderRadius: BorderRadius.circular(16),
+    return Material(
+      color: const Color(0xFF1E293B),
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Memory & Storage',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _memoryStatus,
+              style: const TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+            if (_memoryConfiguration != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Backend storage: ${_memoryConfiguration!.storage} · '
+                'semantic server: ${_memoryConfiguration!.semanticServerEnabled ? 'enabled' : 'disabled'}',
+                style: const TextStyle(color: Colors.white54, fontSize: 11),
+              ),
+            ],
+            if (_lastSavedMemory != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Last saved: ${_lastSavedMemory!.summary}\n'
+                '${_lastSavedMemory!.createdAt.toLocal()} · ${_lastSavedMemory!.source}',
+                style: const TextStyle(color: Color(0xFFA7F3D0), fontSize: 11),
+              ),
+            ],
+            if (_lastMemorySearch != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _lastMemorySearch!.items.isEmpty
+                    ? 'Last retrieval: no match (${_lastMemorySearch!.mode}).'
+                    : 'Last retrieval (${_lastMemorySearch!.mode}): '
+                          '${_lastMemorySearch!.items.first.summary}',
+                style: const TextStyle(color: Color(0xFFBFDBFE), fontSize: 11),
+              ),
+            ],
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                'Save observation metadata',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              subtitle: const Text(
+                'Stores labels, text and timestamps with 30-day retention. Raw camera images are not saved.',
+                style: TextStyle(color: Colors.white54, fontSize: 11),
+              ),
+              value: _memoryEnabled,
+              onChanged: _assistantActive && _connectionReady && !_memoryBusy
+                  ? (value) {
+                      setState(() {
+                        _memoryEnabled = value;
+                        if (!value) {
+                          _semanticMemoryConsent = false;
+                          _protectedMediaConsent = false;
+                        }
+                      });
+                      unawaited(_configureMemoryPreferences());
+                    }
+                  : null,
+            ),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                'Allow cloud semantic embeddings',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              subtitle: const Text(
+                'Off by default. Sends derived observation text and memory queries, never the camera image, to configured Gemini embeddings.',
+                style: TextStyle(color: Colors.white54, fontSize: 11),
+              ),
+              value: _semanticMemoryConsent,
+              onChanged:
+                  _assistantActive &&
+                      _connectionReady &&
+                      _memoryEnabled &&
+                      !_memoryBusy
+                  ? (value) {
+                      setState(() => _semanticMemoryConsent = value);
+                      unawaited(_configureMemoryPreferences());
+                    }
+                  : null,
+            ),
+            OutlinedButton.icon(
+              onPressed: _assistantActive && _connectionReady && !_memoryBusy
+                  ? _confirmAndClearMemories
+                  : null,
+              icon: const Icon(Icons.delete_outline),
+              label: const Text('Clear personal memories'),
+            ),
+            const Text(
+              'Ask “What did I see earlier?” or “Where did I last see my backpack?” to search.',
+              style: TextStyle(color: Colors.white54, fontSize: 11),
+            ),
+          ],
+        ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-            'Visual memory',
-            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+    );
+  }
+
+  Widget _buildSettingsCard({
+    required String title,
+    required List<Widget> children,
+    String? description,
+  }) {
+    return Material(
+      color: const Color(0xFF1E293B),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: Colors.white12),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            if (description != null) ...[
+              const SizedBox(height: 4),
+              Text(description, style: const TextStyle(color: Colors.white60)),
+            ],
+            const SizedBox(height: 8),
+            ...children,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMemoryOverview() {
+    final items = _lastMemorySearch?.items ?? const <VisualMemoryItem>[];
+    return _buildSettingsCard(
+      title: 'Saved observations',
+      description: _memoryStatus,
+      children: [
+        if (_lastSavedMemory != null)
+          Semantics(
+            label:
+                'Latest saved observation. ${_lastSavedMemory!.summary}. Saved ${_lastSavedMemory!.createdAt.toLocal()}.',
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(
+                Icons.bookmark_added,
+                color: Color(0xFF86EFAC),
+              ),
+              title: Text(
+                _lastSavedMemory!.summary,
+                style: const TextStyle(color: Colors.white),
+              ),
+              subtitle: Text(
+                '${_lastSavedMemory!.createdAt.toLocal()} · ${_lastSavedMemory!.source}',
+                style: const TextStyle(color: Colors.white60),
+              ),
+            ),
           ),
-          const SizedBox(height: 6),
+        if (_lastSavedMemory == null && items.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 18),
+            child: Text(
+              'No saved observation has been received in this session. Ask “What did I see earlier?” to search your persistent memories.',
+              style: TextStyle(color: Colors.white70),
+            ),
+          ),
+        for (final item in items)
+          Semantics(
+            label: 'Memory from ${item.createdAt.toLocal()}. ${item.summary}.',
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.history, color: Color(0xFF93C5FD)),
+              title: Text(
+                item.summary,
+                style: const TextStyle(color: Colors.white),
+              ),
+              subtitle: Text(
+                '${item.createdAt.toLocal()} · ${item.source}',
+                style: const TextStyle(color: Colors.white60),
+              ),
+            ),
+          ),
+        if (_lastMemorySearch != null)
           Text(
-            _memoryStatus,
-            style: const TextStyle(color: Colors.white70, fontSize: 12),
+            'Last search used ${_lastMemorySearch!.mode} retrieval.',
+            style: const TextStyle(color: Color(0xFFBFDBFE)),
           ),
-          if (_memoryConfiguration != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              'Backend storage: ${_memoryConfiguration!.storage} · '
-              'semantic server: ${_memoryConfiguration!.semanticServerEnabled ? 'enabled' : 'disabled'}',
-              style: const TextStyle(color: Colors.white54, fontSize: 11),
-            ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _assistantActive && _connectionReady && !_memoryBusy
+              ? _confirmAndClearMemories
+              : null,
+          icon: const Icon(Icons.delete_outline),
+          label: const Text('Clear all personal memories'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildVoiceLanguageSettings() {
+    return _buildSettingsCard(
+      title: 'Voice & Languages',
+      description: 'Choose how questions are recognized and spoken answers are produced.',
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: _speechLanguage,
+          dropdownColor: const Color(0xFF1E293B),
+          style: const TextStyle(color: Colors.white),
+          decoration: const InputDecoration(
+            labelText: 'Conversation language',
+            helperText: 'Automatic follows the latest question.',
+            border: OutlineInputBorder(),
+          ),
+          items: const [
+            DropdownMenuItem(value: 'auto', child: Text('Automatic')),
+            DropdownMenuItem(value: 'ar', child: Text('Arabic')),
+            DropdownMenuItem(value: 'en', child: Text('English')),
           ],
-          if (_lastSavedMemory != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Last saved: ${_lastSavedMemory!.summary}\n'
-              '${_lastSavedMemory!.createdAt.toLocal()} · ${_lastSavedMemory!.source}',
-              style: const TextStyle(color: Color(0xFFA7F3D0), fontSize: 11),
-            ),
-          ],
-          if (_lastMemorySearch != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _lastMemorySearch!.items.isEmpty
-                  ? 'Last retrieval: no match (${_lastMemorySearch!.mode}).'
-                  : 'Last retrieval (${_lastMemorySearch!.mode}): '
-                        '${_lastMemorySearch!.items.first.summary}',
-              style: const TextStyle(color: Color(0xFFBFDBFE), fontSize: 11),
-            ),
-          ],
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            title: const Text(
-              'Save observation metadata',
-              style: TextStyle(color: Colors.white70, fontSize: 13),
-            ),
-            subtitle: const Text(
-              'Stores labels, text and timestamps with 30-day retention. Raw camera images are not saved.',
-              style: TextStyle(color: Colors.white54, fontSize: 11),
-            ),
-            value: _memoryEnabled,
-            onChanged: _assistantActive && _connectionReady && !_memoryBusy
-                ? (value) {
-                    setState(() {
-                      _memoryEnabled = value;
-                      if (!value) {
-                        _semanticMemoryConsent = false;
-                        _protectedMediaConsent = false;
-                      }
-                    });
-                    unawaited(_configureMemoryPreferences());
-                  }
-                : null,
+          onChanged: (value) {
+            if (value != null) {
+              unawaited(_setSpeechLanguagePreference(value));
+            }
+          },
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'Natural cloud voice',
+            style: TextStyle(color: Colors.white),
           ),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            title: const Text(
-              'Save privacy-protected snapshots',
-              style: TextStyle(color: Colors.white70, fontSize: 13),
-            ),
-            subtitle: const Text(
-              'Off by default. Faces and detected people are anonymized before an image can be stored. Failed privacy processing stores no image.',
-              style: TextStyle(color: Colors.white54, fontSize: 11),
-            ),
-            value: _protectedMediaConsent,
-            onChanged:
-                _assistantActive &&
-                    _connectionReady &&
-                    _memoryEnabled &&
-                    !_memoryBusy
-                ? (value) {
-                    setState(() => _protectedMediaConsent = value);
-                    unawaited(_configureMemoryPreferences());
-                  }
-                : null,
+          subtitle: const Text(
+            'Off by default. Applies only to requested answers when ElevenLabs is configured; hazards use immediate phone speech.',
+            style: TextStyle(color: Colors.white60),
           ),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            title: const Text(
-              'Allow cloud semantic embeddings',
-              style: TextStyle(color: Colors.white70, fontSize: 13),
-            ),
-            subtitle: const Text(
-              'Off by default. Sends derived observation text and memory queries, never the camera image, to configured Gemini embeddings.',
-              style: TextStyle(color: Colors.white54, fontSize: 11),
-            ),
-            value: _semanticMemoryConsent,
-            onChanged:
-                _assistantActive &&
-                    _connectionReady &&
-                    _memoryEnabled &&
-                    !_memoryBusy
-                ? (value) {
-                    setState(() => _semanticMemoryConsent = value);
-                    unawaited(_configureMemoryPreferences());
-                  }
-                : null,
+          value: _naturalVoiceEnabled,
+          onChanged: (value) => setState(() => _naturalVoiceEnabled = value),
+        ),
+        OutlinedButton.icon(
+          onPressed: _testSpeech,
+          icon: const Icon(Icons.volume_up_outlined),
+          label: const Text('Test phone speech'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPrivacySettings() {
+    return _buildSettingsCard(
+      title: 'Privacy',
+      description:
+          'Private image features remain off until you explicitly enable them.',
+      children: [
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'Save privacy-protected snapshots',
+            style: TextStyle(color: Colors.white),
           ),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            title: const Text(
-              'Share live view with my dashboard',
-              style: TextStyle(color: Colors.white70, fontSize: 13),
-            ),
-            subtitle: const Text(
-              'Off by default. While enabled, your authenticated dashboard can fetch recent frames. Frames are not saved by the dashboard.',
-              style: TextStyle(color: Colors.white54, fontSize: 11),
-            ),
-            value: _dashboardLiveConsent,
-            onChanged:
-                _assistantActive && _connectionReady && !_dashboardLiveBusy
-                ? (value) => unawaited(_configureDashboardLiveView(value))
-                : null,
+          subtitle: const Text(
+            'Faces and detected people are anonymized before storage. A processing failure stores no image.',
+            style: TextStyle(color: Colors.white60),
           ),
-          OutlinedButton.icon(
-            onPressed: _assistantActive && _connectionReady && !_memoryBusy
-                ? _confirmAndClearMemories
-                : null,
-            icon: const Icon(Icons.delete_outline),
-            label: const Text('Clear personal memories'),
+          value: _protectedMediaConsent,
+          onChanged:
+              _assistantActive &&
+                  _connectionReady &&
+                  _memoryEnabled &&
+                  !_memoryBusy
+              ? (value) {
+                  setState(() => _protectedMediaConsent = value);
+                  unawaited(_configureMemoryPreferences());
+                }
+              : null,
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'Allow on-demand cloud image questions',
+            style: TextStyle(color: Colors.white),
           ),
-          const Text(
-            'Ask “What did I see earlier?” or “Where did I last see my backpack?” to search.',
-            style: TextStyle(color: Colors.white54, fontSize: 11),
+          subtitle: const Text(
+            'Off by default. Sends one current frame only after you ask a visual question and the server provider is configured.',
+            style: TextStyle(color: Colors.white60),
+          ),
+          value: _cloudImageConsent,
+          onChanged: _assistantActive
+              ? (value) => setState(() => _cloudImageConsent = value)
+              : null,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDashboardSharingSettings() {
+    return _buildSettingsCard(
+      title: 'Dashboard Sharing',
+      description: 'Control whether your authenticated companion dashboard can request recent live frames.',
+      children: [
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'Share live view with my dashboard',
+            style: TextStyle(color: Colors.white),
+          ),
+          subtitle: const Text(
+            'Off by default. Frames are available only while this consent is enabled and are not saved by the dashboard.',
+            style: TextStyle(color: Colors.white60),
+          ),
+          value: _dashboardLiveConsent,
+          onChanged: _assistantActive && _connectionReady && !_dashboardLiveBusy
+              ? (value) => unawaited(_configureDashboardLiveView(value))
+              : null,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAccessibilitySettings() {
+    return _buildSettingsCard(
+      title: 'Accessibility',
+      description: 'Controls are labeled for screen readers and follow the system text scale.',
+      children: [
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'Hands-free foreground listening',
+            style: TextStyle(color: Colors.white),
+          ),
+          subtitle: const Text(
+            'Listen for assistant commands and questions while MMDB Vision is open in the foreground.',
+            style: TextStyle(color: Colors.white60),
+          ),
+          value: _handsFreeEnabled,
+          onChanged: (value) => unawaited(_setHandsFreeEnabled(value)),
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'Read recognized text aloud',
+            style: TextStyle(color: Colors.white),
+          ),
+          value: _speakOCR,
+          onChanged: (value) => setState(() => _speakOCR = value),
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'Mute routine scene alerts',
+            style: TextStyle(color: Colors.white),
+          ),
+          value: _alertsMuted,
+          onChanged: (value) {
+            setState(() => _alertsMuted = value);
+            unawaited(alertCoordinator.setMuted(value || _speechMuted));
+          },
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'Mute all speech',
+            style: TextStyle(color: Colors.white),
+          ),
+          subtitle: const Text(
+            'Answers remain visible while audio is muted.',
+            style: TextStyle(color: Colors.white60),
+          ),
+          value: _speechMuted,
+          onChanged: (value) => unawaited(_setSpeechMuted(value)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAdvancedDiagnostics() {
+    final wakeDescription = _speechLanguage == 'en' && _offlineWakeReady
+        ? 'English foreground keyword spotting is ready.'
+        : _speechLanguage == 'en'
+        ? 'English foreground control is using the bounded speech-recognition fallback.'
+        : 'Arabic and automatic foreground control use local Whisper first. The bundled keyword model is English-only.';
+    return _buildSettingsCard(
+      title: 'Advanced Diagnostics',
+      description: 'Technical status for troubleshooting. Background activation is not claimed.',
+      children: [
+        Text(wakeDescription, style: const TextStyle(color: Colors.white70)),
+        const SizedBox(height: 12),
+        _buildDetectionPanel(),
+      ],
+    );
+  }
+
+  Widget _buildMemoriesDestination() {
+    return SafeArea(
+      child: CustomScrollView(
+        key: const Key('memories-destination'),
+        slivers: [
+          const SliverAppBar(
+            pinned: true,
+            automaticallyImplyLeading: false,
+            backgroundColor: Color(0xFF0F172A),
+            foregroundColor: Colors.white,
+            title: Text('My Memories'),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 104),
+            sliver: SliverList.list(
+              children: [
+                _buildMemoryOverview(),
+                const SizedBox(height: 12),
+                _buildSettingsCard(
+                  title: 'Voice access',
+                  description: 'From Assistant, say “What did I see earlier?” or “Where did I last see my backpack?” Search results from this session appear above.',
+                  children: const [],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSettingsDestination() {
+    return SafeArea(
+      child: CustomScrollView(
+        key: const Key('settings-destination'),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        slivers: [
+          const SliverAppBar(
+            pinned: true,
+            automaticallyImplyLeading: false,
+            backgroundColor: Color(0xFF0F172A),
+            foregroundColor: Colors.white,
+            title: Text('Settings'),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 104),
+            sliver: SliverList.list(
+              children: [
+                _buildVoiceLanguageSettings(),
+                const SizedBox(height: 12),
+                _buildMemoryPanel(),
+                const SizedBox(height: 12),
+                _buildPrivacySettings(),
+                const SizedBox(height: 12),
+                _buildLocationPanel(),
+                const SizedBox(height: 12),
+                _buildDashboardSharingSettings(),
+                const SizedBox(height: 12),
+                _buildAccessibilitySettings(),
+                const SizedBox(height: 12),
+                _buildAdvancedDiagnostics(),
+              ],
+            ),
           ),
         ],
       ),
@@ -2546,10 +2753,6 @@ class _CameraScreenState extends State<CameraScreen>
           _buildVoicePanel(),
           const SizedBox(height: 10),
           _buildOCRPanel(),
-          const SizedBox(height: 10),
-          _buildMemoryPanel(),
-          const SizedBox(height: 10),
-          _buildLocationPanel(),
         ],
       ),
     );
@@ -2678,7 +2881,6 @@ class _CameraScreenState extends State<CameraScreen>
         children: [
           SizedBox(
             width: double.infinity,
-            height: 58,
             child: Semantics(
               button: true,
               label: _assistantActive
@@ -2712,6 +2914,7 @@ class _CameraScreenState extends State<CameraScreen>
                       ? const Color(0xFFB91C1C)
                       : const Color(0xFF2563EB),
                   foregroundColor: Colors.white,
+                  minimumSize: const Size.fromHeight(58),
                   textStyle: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w700,
@@ -2766,30 +2969,63 @@ class _CameraScreenState extends State<CameraScreen>
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final busy = _isStarting || _isStopping || _resourceCleanupFailed;
-
-    return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          ColoredBox(
-            color: Colors.black,
-            child: _assistantActive && _rendererReady
-                ? RTCVideoView(
-                    _renderer,
-                    objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
-                  )
-                : const Center(
-                    child: Text(
-                      'Camera is off',
-                      style: TextStyle(color: Colors.white70, fontSize: 18),
-                    ),
-                  ),
+  Widget _buildLatestAnswerOverlay() {
+    final answer = _lastVoiceAnswer;
+    final ocr = _ocrText;
+    if (answer == null && ocr == null) return const SizedBox.shrink();
+    final text = answer ?? (ocr!.isEmpty ? 'No readable text found.' : ocr);
+    final label = answer == null
+        ? 'Recognized text: $text'
+        : 'Assistant answer: $text';
+    return Semantics(
+      liveRegion: true,
+      label: label,
+      child: ExcludeSemantics(
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xF20F172A),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFF60A5FA)),
           ),
-          SafeArea(
+          child: Text(
+            text,
+            maxLines: 4,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAssistantDestination(bool busy) {
+    return Stack(
+      key: const Key('assistant-destination'),
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(
+          color: Colors.black,
+          child: _assistantActive && _rendererReady
+              ? RTCVideoView(
+                  _renderer,
+                  objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                )
+              : const Center(
+                  child: Text(
+                    'Camera is off',
+                    style: TextStyle(color: Colors.white70, fontSize: 18),
+                  ),
+                ),
+        ),
+        SafeArea(
+          minimum: const EdgeInsets.only(bottom: 74),
+          child: FocusTraversalGroup(
+            policy: OrderedTraversalPolicy(),
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
@@ -2813,6 +3049,10 @@ class _CameraScreenState extends State<CameraScreen>
                       ),
                     ),
                   ],
+                  if (_lastVoiceAnswer != null || _ocrText != null) ...[
+                    const SizedBox(height: 8),
+                    _buildLatestAnswerOverlay(),
+                  ],
                   const Spacer(),
                   _buildPrimaryControls(busy),
                   const SizedBox(height: 5),
@@ -2828,6 +3068,53 @@ class _CameraScreenState extends State<CameraScreen>
                 ],
               ),
             ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = _isStarting || _isStopping || _resourceCleanupFailed;
+
+    return Scaffold(
+      backgroundColor: const Color(0xFF0F172A),
+      extendBody: true,
+      body: IndexedStack(
+        index: _destination.index,
+        children: [
+          _buildAssistantDestination(busy),
+          _buildMemoriesDestination(),
+          _buildSettingsDestination(),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        key: const Key('primary-navigation'),
+        selectedIndex: _destination.index,
+        backgroundColor: const Color(0xF20F172A),
+        indicatorColor: const Color(0xFF1D4ED8),
+        labelTextStyle: WidgetStateProperty.all(
+          const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+        ),
+        onDestinationSelected: (index) {
+          setState(() => _destination = MMDBDestination.values[index]);
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.visibility_outlined, color: Colors.white70),
+            selectedIcon: Icon(Icons.visibility, color: Colors.white),
+            label: 'Assistant',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.photo_library_outlined, color: Colors.white70),
+            selectedIcon: Icon(Icons.photo_library, color: Colors.white),
+            label: 'My Memories',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined, color: Colors.white70),
+            selectedIcon: Icon(Icons.settings, color: Colors.white),
+            label: 'Settings',
           ),
         ],
       ),

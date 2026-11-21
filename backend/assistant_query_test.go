@@ -50,8 +50,11 @@ func TestLocalAssistantAnswerIsGroundedAndDirectional(t *testing.T) {
 	if !strings.Contains(answer.Answer, "chair on the left") {
 		t.Fatalf("expected grounded direction, got %q", answer.Answer)
 	}
-	if !strings.Contains(answer.Answer, "cannot reliably answer colors") {
-		t.Fatalf("expected explicit local limitation, got %q", answer.Answer)
+	if strings.Contains(answer.Answer, "cannot reliably answer") {
+		t.Fatalf("expected a concise object answer, got %q", answer.Answer)
+	}
+	if !strings.HasPrefix(answer.Answer, "I can see") {
+		t.Fatalf("expected a natural object answer, got %q", answer.Answer)
 	}
 	if answer.Source != "local:yolo" {
 		t.Fatalf("unexpected source %q", answer.Source)

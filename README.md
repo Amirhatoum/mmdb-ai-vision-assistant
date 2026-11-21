@@ -256,6 +256,35 @@ dimensions for multilingual memory. Model availability and billing must be
 rechecked before deployment; no cloud provider feature is considered verified
 until a real request succeeds in the configured project.
 
+## Privacy-protected snapshots
+
+Protected snapshots are explicit opt-in. The backend sends one in-memory JPEG
+to the authenticated local privacy route; YuNet face regions and YOLO person
+regions are anonymized before the returned JPEG is written to protected
+storage. If either detector or encoding fails, observation metadata may still
+be saved but no image bytes or image reference are persisted.
+
+Acquire and verify the pinned MIT-licensed YuNet checkpoint with:
+
+```powershell
+.\tools\download_yunet_model.ps1
+```
+
+The supported development launcher validates the exact model checksum and
+enables the server media capability. The ignored COCO128 assets can be used to
+repeat the real-image privacy qualification without writing protected outputs:
+
+```powershell
+.\tools\download_yolo_benchmark_assets.ps1
+Set-Location .\ai-service
+.\.venv\Scripts\python.exe .\validate_privacy_pipeline.py
+```
+
+The validation includes a visible face, multiple angled faces, an edge/partly
+obscured face, people whose faces are not detected, a no-person image, and an
+intentional processor failure. Detection is best-effort and cannot guarantee
+that every face or person in arbitrary real-world conditions will be found.
+
 ## Optional ElevenLabs natural voice
 
 Natural voice is paid and doubly opt-in. The API key and voice IDs remain only

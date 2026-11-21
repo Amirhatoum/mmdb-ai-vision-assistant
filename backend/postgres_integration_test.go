@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image/jpeg"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -145,6 +148,79 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 			realResult.Items[0].Score,
 		)
 	}
+	privacyImageList := strings.TrimSpace(os.Getenv("MMDB_INTEGRATION_PRIVACY_IMAGES"))
+	if privacyImageList != "" {
+		for index, imagePath := range strings.Split(privacyImageList, string(os.PathListSeparator)) {
+			imagePath = strings.TrimSpace(imagePath)
+			if imagePath == "" {
+				continue
+			}
+			sourceJPEG, readErr := os.ReadFile(imagePath)
+			if readErr != nil {
+				t.Fatalf("read privacy integration image %d: %v", index, readErr)
+			}
+			frame, decodeErr := integrationJPEGFrame(sourceJPEG)
+			if decodeErr != nil {
+				t.Fatalf("decode privacy integration image %d: %v", index, decodeErr)
+			}
+			protectedResult, privacyErr := protectMemoryFrame(ctx, frame)
+			if privacyErr != nil {
+				t.Fatalf("privacy service failed for image %d: %v", index, privacyErr)
+			}
+			if len(protectedResult.JPEG) == 0 ||
+				protectedResult.RedactionVersion != "opencv-yunet-yolo-person-v1" ||
+				bytes.Equal(protectedResult.JPEG, sourceJPEG) {
+				t.Fatalf("privacy service returned invalid evidence for image %d", index)
+			}
+			privacySource := "integration:privacy-" + string(rune('a'+index))
+			privacySaved, saveErr := memoryStore.Save(ctx, MemoryObservation{
+				OwnerID:          ownerOne,
+				Summary:          "Privacy validation observation " + string(rune('a'+index)) + ".",
+				ObjectLabels:     []string{"privacy-validation"},
+				Source:           privacySource,
+				ProtectedMedia:   protectedResult.JPEG,
+				MediaContentType: "image/jpeg",
+				FaceRedactedAt:   protectedResult.RedactedAt,
+				RedactionVersion: protectedResult.RedactionVersion,
+			})
+			if saveErr != nil || !privacySaved {
+				t.Fatalf("persist protected image %d failed: saved=%v err=%v", index, privacySaved, saveErr)
+			}
+			allItems, listErr := memoryStore.List(ctx, ownerOne, 50, 0)
+			if listErr != nil {
+				t.Fatalf("list protected image %d: %v", index, listErr)
+			}
+			var persisted MemoryObservation
+			for _, item := range allItems {
+				if item.Source == privacySource {
+					persisted = item
+					break
+				}
+			}
+			if persisted.ID == "" || persisted.MediaStorageKey == "" ||
+				persisted.RedactionVersion != protectedResult.RedactionVersion {
+				t.Fatalf("protected image metadata %d did not round-trip: %#v", index, persisted)
+			}
+			persistedBytes, mediaErr := readProtectedMedia(persisted.MediaStorageKey)
+			if mediaErr != nil || !bytes.Equal(persistedBytes, protectedResult.JPEG) {
+				t.Fatalf("persisted bytes %d differ from privacy output: err=%v", index, mediaErr)
+			}
+			if _, decodeErr := jpeg.Decode(bytes.NewReader(persistedBytes)); decodeErr != nil {
+				t.Fatalf("persisted protected image %d is not a JPEG: %v", index, decodeErr)
+			}
+			mediaPath, pathErr := protectedMediaPath(persisted.MediaStorageKey)
+			if pathErr != nil {
+				t.Fatal(pathErr)
+			}
+			deleted, deleteErr := memoryStore.Delete(ctx, ownerOne, persisted.ID)
+			if deleteErr != nil || !deleted {
+				t.Fatalf("delete protected image %d failed: deleted=%v err=%v", index, deleted, deleteErr)
+			}
+			if _, statErr := os.Stat(mediaPath); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("protected image %d survived deletion: %v", index, statErr)
+			}
+		}
+	}
 	otherOwnerItems, err := memoryStore.List(ctx, ownerTwo, 10, 0)
 	if err != nil || len(otherOwnerItems) != 0 {
 		t.Fatalf("RLS owner isolation failed: items=%#v err=%v", otherOwnerItems, err)
@@ -177,4 +253,27 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 	if _, err := os.Stat(mediaPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("protected JPEG survived database deletion: %v", err)
 	}
+}
+
+func integrationJPEGFrame(data []byte) (RawFrame, error) {
+	decoded, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		return RawFrame{}, err
+	}
+	bounds := decoded.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	if width <= 0 || height <= 0 || width > maxVideoWidth || height > maxVideoHeight {
+		return RawFrame{}, errors.New("privacy integration image dimensions are invalid")
+	}
+	pixels := make([]byte, width*height*3)
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			red, green, blue, _ := decoded.At(bounds.Min.X+x, bounds.Min.Y+y).RGBA()
+			offset := (y*width + x) * 3
+			pixels[offset] = byte(blue >> 8)
+			pixels[offset+1] = byte(green >> 8)
+			pixels[offset+2] = byte(red >> 8)
+		}
+	}
+	return RawFrame{Width: width, Height: height, Pixels: pixels}, nil
 }

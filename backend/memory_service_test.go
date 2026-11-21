@@ -1,6 +1,10 @@
 package main
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -78,5 +82,48 @@ func TestRequestMemoryDeleteRejectsInvalidIdentifiers(t *testing.T) {
 	session := &VisionSession{}
 	if err := session.requestMemoryDelete("bad request", "not-a-uuid"); err == nil {
 		t.Fatal("expected invalid deletion request to be rejected")
+	}
+}
+
+func TestPrivacyFailurePersistsMetadataWithoutAnyImage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "intentional privacy failure", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("AI_PRIVACY_URL", server.URL)
+
+	store, err := newLocalMemoryStore(filepath.Join(t.TempDir(), "memory.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := activeMemoryStore
+	activeMemoryStore = store
+	t.Cleanup(func() { activeMemoryStore = previous })
+
+	session := &VisionSession{ctx: context.Background()}
+	observation, saved, err := session.enrichAndSaveMemory(
+		context.Background(),
+		MemoryObservation{
+			OwnerID:      memoryOwnerOne,
+			Summary:      "Observed a person beside a door.",
+			ObjectLabels: []string{"person", "door"},
+			Source:       "test:privacy-failure",
+		},
+		false,
+		true,
+		&RawFrame{Width: 1, Height: 1, Pixels: []byte{10, 20, 30}},
+	)
+	if err != nil || !saved {
+		t.Fatalf("metadata fallback failed: saved=%v err=%v", saved, err)
+	}
+	if len(observation.ProtectedMedia) != 0 ||
+		observation.MediaStorageKey != "" ||
+		observation.RedactionVersion != "" ||
+		!observation.FaceRedactedAt.IsZero() {
+		t.Fatalf("privacy failure retained image metadata: %#v", observation)
+	}
+	items, err := store.List(context.Background(), memoryOwnerOne, 10, 0)
+	if err != nil || len(items) != 1 || items[0].MediaStorageKey != "" {
+		t.Fatalf("privacy failure persisted an image: items=%#v err=%v", items, err)
 	}
 }

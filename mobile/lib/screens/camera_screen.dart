@@ -97,6 +97,7 @@ class _CameraScreenState extends State<CameraScreen>
   String? _pendingMemoryDeleteId;
   DateTime? _pendingMemoryDeleteExpiresAt;
   String _memoryStatus = 'Observation metadata memory is on.';
+  String _privacyStatus = 'Protected snapshot storage is off.';
   String _liveTranscript = '';
   String _voiceStatus = 'Ready for a spoken question';
   String _speechLanguage = 'en';
@@ -475,8 +476,14 @@ class _CameraScreenState extends State<CameraScreen>
     if (!mounted || session != _sessionId) return;
     setState(() {
       _lastSavedMemory = observation;
-      _memoryStatus =
-          'Saved observation metadata (${observation.storage}); raw images were not saved.';
+      _memoryStatus = observation.mediaProtected
+          ? 'Saved observation metadata and a privacy-protected image (${observation.storage}).'
+          : 'Saved observation metadata (${observation.storage}); no image was stored.';
+      if (_protectedMediaConsent) {
+        _privacyStatus = observation.mediaProtected
+            ? 'The latest saved image was anonymized before storage.'
+            : 'No image was stored. A fresh frame or privacy processing may have been unavailable.';
+      }
     });
   }
 
@@ -955,9 +962,13 @@ class _CameraScreenState extends State<CameraScreen>
           ? language == 'ar'
                 ? result.mediaProtected
                       ? 'حفظت الملاحظة مع صورة محمية.'
+                      : _protectedMediaConsent
+                      ? 'حفظت بيانات الملاحظة فقط. تعذرت معالجة الخصوصية، لذلك لم أحفظ صورة.'
                       : 'حفظت الملاحظة.'
                 : result.mediaProtected
                 ? 'I saved the observation with a protected image.'
+                : _protectedMediaConsent
+                ? 'I saved the observation metadata only. Privacy processing was unavailable, so I did not store an image.'
                 : 'I saved the observation.'
           : language == 'ar'
           ? 'هذه الملاحظة محفوظة حديثاً، لذلك لم أنشئ نسخة مكررة.'
@@ -967,6 +978,11 @@ class _CameraScreenState extends State<CameraScreen>
         _memoryStatus = result.saved
             ? 'Saved the current observation.'
             : 'The current observation was already saved recently.';
+        if (_protectedMediaConsent && result.saved) {
+          _privacyStatus = result.mediaProtected
+              ? 'The latest saved image was anonymized before storage.'
+              : 'Privacy processing was unavailable, so no image was stored.';
+        }
       });
       await _speakVoiceAnswer(answer, language, session, turn);
     } catch (error) {
@@ -1137,6 +1153,11 @@ class _CameraScreenState extends State<CameraScreen>
                   ? 'Saved the current observation with a protected image.'
                   : 'Saved the current observation.'
             : 'This observation was already saved recently.';
+        if (_protectedMediaConsent && result.saved) {
+          _privacyStatus = result.mediaProtected
+              ? 'The latest saved image was anonymized before storage.'
+              : 'Privacy processing was unavailable, so no image was stored.';
+        }
       });
     } catch (error) {
       if (!mounted) return;
@@ -1168,6 +1189,7 @@ class _CameraScreenState extends State<CameraScreen>
   Future<void> _configureMemoryPreferences() async {
     if (!_assistantActive || !_connectionReady || _memoryBusy) return;
     final session = _sessionId;
+    final requestedMediaConsent = _protectedMediaConsent;
     setState(() {
       _memoryBusy = true;
       _memoryStatus = 'Applying memory setting...';
@@ -1185,6 +1207,13 @@ class _CameraScreenState extends State<CameraScreen>
         _semanticMemoryConsent = configuration.semanticConsent;
         _protectedMediaConsent = configuration.mediaConsent;
         _memoryStatus = _memoryConfigurationStatus(configuration);
+        _privacyStatus = configuration.mediaConsent
+            ? 'Protected snapshot storage is on. Faces and detected people are anonymized before persistence.'
+            : requestedMediaConsent && !configuration.mediaServerEnabled
+            ? 'Protected snapshot storage is unavailable because the server privacy feature is disabled.'
+            : requestedMediaConsent
+            ? 'Protected snapshot storage could not be enabled. Check the server privacy configuration.'
+            : 'Protected snapshot storage is off.';
       });
     } catch (error) {
       if (!mounted || session != _sessionId) return;
@@ -1193,7 +1222,14 @@ class _CameraScreenState extends State<CameraScreen>
         error,
         language: _speechLanguage,
       );
-      setState(() => _memoryStatus = guidance.displayMessage);
+      setState(() {
+        _memoryStatus = guidance.displayMessage;
+        if (requestedMediaConsent) {
+          _protectedMediaConsent = _memoryConfiguration?.mediaConsent ?? false;
+          _privacyStatus =
+              'Protected snapshot storage could not be enabled. ${guidance.displayMessage}';
+        }
+      });
     } finally {
       if (mounted && session == _sessionId) {
         setState(() => _memoryBusy = false);
@@ -1774,6 +1810,11 @@ class _CameraScreenState extends State<CameraScreen>
           _semanticMemoryConsent = memoryConfiguration.semanticConsent;
           _protectedMediaConsent = memoryConfiguration.mediaConsent;
           _memoryStatus = _memoryConfigurationStatus(memoryConfiguration);
+          _privacyStatus = memoryConfiguration.mediaConsent
+              ? 'Protected snapshot storage is on. Faces and detected people are anonymized before persistence.'
+              : memoryConfiguration.mediaServerEnabled
+              ? 'Protected snapshot storage is off.'
+              : 'Protected snapshot storage is unavailable because the server privacy feature is disabled.';
         }
       });
       if (recovering) {
@@ -2778,9 +2819,15 @@ class _CameraScreenState extends State<CameraScreen>
   Widget _buildPrivacySettings() {
     return _buildSettingsCard(
       title: 'Privacy',
-      description:
-          'Private image features remain off until you explicitly enable them.',
+      description: 'Protected image storage is explicit opt-in and never keeps an unprocessed source frame.',
       children: [
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            _privacyStatus,
+            style: const TextStyle(color: Color(0xFFBFDBFE)),
+          ),
+        ),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text(

@@ -69,6 +69,7 @@ void main() {
       'summary': 'Observed backpack on the left.',
       'source': 'local:yolo',
       'storage': 'local-text',
+      'mediaProtected': true,
     });
 
     expect(configuration.storage, 'local-text');
@@ -76,6 +77,7 @@ void main() {
     expect(configuration.semanticProvider, 'local');
     expect(saved.createdAt.isUtc, isTrue);
     expect(saved.summary, contains('backpack'));
+    expect(saved.mediaProtected, isTrue);
   });
 
   test('parses a correlated remember result', () {
@@ -91,6 +93,7 @@ void main() {
 
     expect(result.saved, isTrue);
     expect(result.mediaProtected, isTrue);
+    expect(result.observation.mediaProtected, isTrue);
     expect(result.observation.summary, contains('laptop'));
   });
 

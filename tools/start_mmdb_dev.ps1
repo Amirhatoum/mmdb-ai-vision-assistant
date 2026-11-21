@@ -43,6 +43,9 @@ $environmentNames = @(
     "MMDB_EMBEDDINGS_ENABLED",
     "MMDB_EMBEDDING_PROVIDER",
     "MMDB_LOCAL_EMBEDDING_MODEL_PATH",
+    "MMDB_MEMORY_MEDIA_ENABLED",
+    "MMDB_FACE_MODEL_PATH",
+    "MMDB_FACE_MODEL_SHA256",
     "MMDB_LOCAL_MEMORY_PATH",
     "FFMPEG_PATH",
     "DATABASE_URL",
@@ -536,6 +539,17 @@ try {
     }
     Write-Host "Semantic memory: local multilingual E5 model present"
 
+    $faceModel = Join-Path $aiDirectory "face_detection_yunet_2026may.onnx"
+    $faceModelSha256 = "EBAFCE4E3C118D6554634BE5C27AB333B4C047A9A8C3FAF1D7CF93101C22F0F0"
+    if (-not (Test-Path -LiteralPath $faceModel -PathType Leaf)) {
+        throw "YuNet privacy model is missing. Run .\tools\download_yunet_model.ps1 before enabling protected snapshots."
+    }
+    $actualFaceModelSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $faceModel).Hash
+    if ($actualFaceModelSha256 -ne $faceModelSha256) {
+        throw "YuNet privacy model checksum mismatch at $faceModel."
+    }
+    Write-Host "Protected snapshots: checksum-pinned YuNet model present"
+
     $ocrModelDirectory = Join-Path $env:USERPROFILE ".EasyOCR\model"
     $ocrReady = (Test-Path -LiteralPath (Join-Path $ocrModelDirectory "craft_mlt_25k.pth")) -and
         (Test-Path -LiteralPath (Join-Path $ocrModelDirectory "arabic.pth"))
@@ -580,6 +594,9 @@ try {
     $env:MMDB_EMBEDDINGS_ENABLED = "true"
     $env:MMDB_EMBEDDING_PROVIDER = "local"
     $env:MMDB_LOCAL_EMBEDDING_MODEL_PATH = $embeddingModel
+    $env:MMDB_MEMORY_MEDIA_ENABLED = "true"
+    $env:MMDB_FACE_MODEL_PATH = $faceModel
+    $env:MMDB_FACE_MODEL_SHA256 = $faceModelSha256
     $memoryDirectory = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "MMDBVision"
     New-Item -ItemType Directory -Path $memoryDirectory -Force | Out-Null
     $env:MMDB_LOCAL_MEMORY_PATH = Join-Path $memoryDirectory "visual-observations.json"

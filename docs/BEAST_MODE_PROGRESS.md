@@ -410,24 +410,56 @@ than represented by mocks or configuration alone.
   rendering; and the isolated local fallback/preflight audit. The current APK
   is 179,144,722 bytes with SHA-256
   `60D4134E1CC75E63C5171829151B571F300ACF39B72E14DFA71A99E162ADDB41`.
+- [x] Complete the Priority 4 real-image privacy qualification against the
+  production YuNet + YOLO processor. Five hash-pinned COCO128/chair cases cover
+  one visible face/person, five angled faces with four people, one partly
+  obscured edge face, four people with no YuNet-detectable face, and no person
+  or face. Every detected region changed materially after anonymization
+  (minimum mean absolute region delta 23.83 to 37.19); the no-person image was
+  byte-identical to its quality-matched JPEG baseline. Warm end-to-end processor
+  times for these cases were 63.8-110.4 ms. An injected person-model failure
+  raised a privacy error and produced no output image.
+- [x] Inspect the bytes actually persisted, not only processor previews. An
+  authenticated FastAPI privacy service processed all five representative
+  images; Go saved each returned JPEG through the real PostgreSQL/pgvector and
+  protected-file path, read back byte-identical privacy output, decoded it as
+  JPEG, then deleted both the owner-scoped record and file. A separate failure
+  test proves privacy-service HTTP 503 stores metadata only with no bytes,
+  media key, redaction version or timestamp. The fresh isolated database and
+  API process were removed; the protected Compose containers were untouched.
+- [x] Repair the native protected-snapshot switch cause. The supported launcher
+  now checksum-validates and explicitly configures the YuNet path, hash and
+  `MMDB_MEMORY_MEDIA_ENABLED=true`; it previously left the backend flag unset,
+  so the server correctly rejected every phone opt-in. Mobile now surfaces
+  effective server availability, resets a failed opt-in, distinguishes
+  metadata-only saves from protected-image saves, and announces when privacy
+  processing failed closed. The pinned YuNet acquisition script refuses
+  unexpected existing bytes and performs no implicit runtime download.
+- [x] Pass the Priority 4 regression gate: Flutter analysis, all 113 tests and
+  an arm64 APK; Go tests/vet/build; all 51 Python tests, Ruff, bytecode
+  compilation, dependency checks and the five-case real privacy qualification;
+  dashboard TypeScript checking, all 7 tests and production build; Compose
+  rendering; and host-only launcher validation including the exact YuNet hash.
+  The current APK is 179,146,341 bytes with SHA-256
+  `A460C88E4294F6835CECF6C7D89D187DAF7EEC479404F0918D3C7F93C171A127`.
 
 ## Mandatory Beast Mode reconciliation
 
-- Priorities 1 through 3 have complete computer-side paths for camera/WebRTC
+- Priorities 1 through 4 have complete computer-side paths for camera/WebRTC
   perception, bounded bilingual voice interaction, accessible navigation,
-  explicit observation creation and genuine multilingual pgvector retrieval.
-  Physical Arabic/acoustic acceptance and later product priorities still
-  require implementation and end-to-end evidence.
+  explicit observation creation, genuine multilingual pgvector retrieval and
+  fail-closed protected-image persistence. Physical Arabic/acoustic acceptance
+  and later product priorities still require implementation and end-to-end
+  evidence.
 - Evidence-driven architecture decisions remain intentional: Pion/FFmpeg are
   retained, YOLO26 is selectable while the locally stronger YOLO11 remains the
   default, and unsupported hazard labels remain silent rather than being
   inferred from unrelated classes.
 - Multiple mandatory features remain unblocked and computer-verifiable,
-  including Priority 4 privacy-image qualification, location-tagged memories,
-  mobile protected-media retrieval, shared galleries, convenient dashboard
-  authentication and the unified `mmdb.ps1` entry point. Work is continuing
-  in the specified priority order. This is not an end-to-end completion
-  declaration.
+  including location-tagged memories, mobile protected-media retrieval, shared
+  galleries, convenient dashboard authentication and the unified `mmdb.ps1`
+  entry point. Work is continuing in the specified priority order. This is not
+  an end-to-end completion declaration.
 
 ## Active implementation work
 
@@ -441,9 +473,11 @@ than represented by mocks or configuration alone.
 - [x] Complete Priority 3 semantic memory with a real local multilingual model,
   explicit semantic/text mode reporting, English/Arabic create/search/delete
   voice commands, and persistence/RLS evidence through PostgreSQL + pgvector.
-- [ ] Complete Priority 4 persisted-image privacy qualification for visible
+- [x] Complete Priority 4 persisted-image privacy qualification for visible
   faces, multiple/partial/angled faces, person-without-face, no-person and
   processor-failure cases by inspecting the bytes that are actually stored.
+- [ ] Complete Priority 5 fresh opt-in location tagging, persistence,
+  location-aware recall and deletion without continuous tracking.
 
 ## Current external blockers
 
@@ -485,11 +519,11 @@ than represented by mocks or configuration alone.
 1. Execute the TECNO Arabic voice checklist when the unlocked device is
    available; record actual activation, STT and interruption latency without
    converting host evidence into a hardware claim.
-2. Complete Priority 4 now that the semantic-memory gate is green: verify
-   privacy-processed persisted bytes for face/person/failure cases without
-   writing raw source frames.
-3. Continue Priority 5 only after the privacy-image gate is green: add fresh,
-   explicit opt-in location metadata to the shared memory record.
+2. Complete Priority 5 now that the privacy-image gate is green: add fresh,
+   explicit opt-in location metadata to the shared memory record and retrieve
+   it without inventing a place.
+3. Continue Priority 6 only after location retention/deletion is proven: build
+   shared authenticated protected-image galleries in Flutter and React.
 4. Expand localized sign and hazard evaluation only with licensed, labeled
    day/night/weather data; keep failed and unsupported classes explicit.
 5. Replace research-only model assets before any commercial deployment.
@@ -517,6 +551,18 @@ than represented by mocks or configuration alone.
   runtime network access. The model's normalized 384 values are padded with
   384 zeros solely for the existing pgvector schema; cosine rankings are
   unchanged and model IDs prevent comparisons with Gemini vectors.
+
+### OpenCV Zoo YuNet face privacy model
+
+- Source: official OpenCV Zoo face-detection directory, pinned revision
+  `26cc381e4d2594bb9f47a26eb8fd96c94a13660d`; that directory declares the MIT
+  license. Reproducible acquisition is `tools/download_yunet_model.ps1`.
+- `face_detection_yunet_2026may.onnx`: 229,738 bytes,
+  `EBAFCE4E3C118D6554634BE5C27AB333B4C047A9A8C3FAF1D7CF93101C22F0F0`.
+- The model is loaded only from the verified local path. Face regions are
+  combined with the already-qualified YOLO11 person regions; neither model is
+  allowed to download assets at runtime. Missed detections remain a documented
+  limitation rather than a guarantee of complete anonymization.
 
 ### General YOLO detectors and qualification corpus
 

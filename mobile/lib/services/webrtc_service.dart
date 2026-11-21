@@ -567,18 +567,21 @@ class VisualMemoryObservationSaved {
   final String summary;
   final String source;
   final String storage;
+  final bool mediaProtected;
 
   const VisualMemoryObservationSaved({
     required this.createdAt,
     required this.summary,
     required this.source,
     required this.storage,
+    required this.mediaProtected,
   });
 
   factory VisualMemoryObservationSaved.fromJson(Map<String, dynamic> json) {
     final summary = json['summary'];
     final source = json['source'];
     final storage = json['storage'];
+    final mediaProtected = json['mediaProtected'];
     if (summary is! String ||
         summary.isEmpty ||
         summary.length > 1200 ||
@@ -587,7 +590,8 @@ class VisualMemoryObservationSaved {
         source.length > 120 ||
         storage is! String ||
         storage.isEmpty ||
-        storage.length > 100) {
+        storage.length > 100 ||
+        (mediaProtected != null && mediaProtected is! bool)) {
       throw const FormatException('Invalid saved visual memory');
     }
     return VisualMemoryObservationSaved(
@@ -595,6 +599,7 @@ class VisualMemoryObservationSaved {
       summary: summary,
       source: source,
       storage: storage,
+      mediaProtected: mediaProtected == true,
     );
   }
 }

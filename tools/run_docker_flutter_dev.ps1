@@ -303,7 +303,7 @@ function Get-MMDBDevelopmentUserId {
     return $created
 }
 
-function Get-MMDBTecnoDevice {
+function Get-MMDBAndroidDevice {
     $output = @(& $adb devices -l)
     if ($LASTEXITCODE -ne 0) {
         throw "ADB could not enumerate Android devices."
@@ -320,7 +320,8 @@ function Get-MMDBTecnoDevice {
             else {
                 ""
             }
-            if ($model -match '^TECNO(?:_|-)?') {
+            if ($id -notmatch '^emulator-' -and
+                $properties -notmatch '(?:^|\s)(?:product|model|device):(?:sdk|generic)') {
                 $devices.Add([pscustomobject]@{ Id = $id; Model = $model })
             }
         }
@@ -329,15 +330,15 @@ function Get-MMDBTecnoDevice {
     if (-not [string]::IsNullOrWhiteSpace($DeviceId)) {
         $selected = @($devices | Where-Object { $_.Id -eq $DeviceId })
         if ($selected.Count -ne 1) {
-            throw "The requested authorized TECNO is not connected."
+            throw "The requested authorized physical Android device is not connected."
         }
         return $selected[0]
     }
     if ($devices.Count -eq 0) {
-        throw "No authorized connected TECNO device was found."
+        throw "No authorized connected physical Android device was found."
     }
     if ($devices.Count -gt 1) {
-        throw "Multiple authorized TECNO devices are connected; pass -DeviceId."
+        throw "Multiple authorized physical Android devices are connected; pass -DeviceId."
     }
     return $devices[0]
 }
@@ -594,8 +595,13 @@ function Install-MMDBDebugApp {
 
     Push-Location $mobilePath
     try {
-        Write-Host "Building the existing Flutter debug app without fetching packages..."
-        & $flutter build apk --debug --no-pub
+        Write-Host "Resolving locked Flutter packages..."
+        & $flutter pub get
+        if ($LASTEXITCODE -ne 0) {
+            throw "Flutter package resolution failed."
+        }
+        Write-Host "Building the arm64 Flutter debug app..."
+        & $flutter build apk --debug --target-platform android-arm64 --no-pub
         if ($LASTEXITCODE -ne 0) {
             throw "Flutter debug APK build failed."
         }
@@ -691,8 +697,8 @@ try {
     }
     Write-Host "Docker readiness checks passed."
 
-    $selectedDevice = Get-MMDBTecnoDevice
-    Write-Host "Using the authorized connected TECNO: $($selectedDevice.Model)"
+    $selectedDevice = Get-MMDBAndroidDevice
+    Write-Host "Using the authorized connected Android device: $($selectedDevice.Model)"
     $reverseWasPresent = Test-MMDBReversePresent `
         -SelectedDeviceId $selectedDevice.Id
     Set-MMDBAdbReverse -SelectedDeviceId $selectedDevice.Id

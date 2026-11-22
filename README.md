@@ -133,8 +133,63 @@ never downloads model weights at runtime. Optional PaddleOCR, depth, specialist
 and open-vocabulary packages have separate requirements and operations in
 [perception model operations](docs/perception-model-operations.md).
 
-Connect one physical Android device with USB or wireless debugging, then run
-this from the repository root:
+## Official unified startup
+
+The supported entry point coordinates the Compose host stack, dashboard and an
+optional physical Android phone:
+
+```powershell
+.\mmdb.ps1 start
+```
+
+The dashboard, backend, PostgreSQL and AI service start even when no phone is
+connected. If exactly one authorized physical Android device is available, the
+launcher builds/installs the arm64 debug app, provisions a short-lived token in
+app-private storage and supervises renewal. Press `q` to end that phone session;
+the host services remain running. Use `-NoPhone` for host-only startup, or
+select a device explicitly when more than one is connected:
+
+```powershell
+.\mmdb.ps1 start -NoPhone
+.\mmdb.ps1 start -DeviceId "192.168.10.217:45681"
+```
+
+All lifecycle and validation commands use the same entry point:
+
+```powershell
+.\mmdb.ps1 status
+.\mmdb.ps1 logs -Service backend -Tail 100
+.\mmdb.ps1 logs -Follow
+.\mmdb.ps1 test
+.\mmdb.ps1 restart -NoPhone
+.\mmdb.ps1 stop
+```
+
+`stop` stops only the fixed `mmdb-vision` Compose project and never removes
+named PostgreSQL/protected-media volumes or images. `start` reuses existing
+containers with `--no-recreate`, preventing accidental replacement of a
+working database or AI service. On a new checkout, if `.env` is absent, the
+launcher creates a Git-ignored local development file with independent random
+secrets and a stable local user UUID; it never prints those values.
+
+If the compatibility check proves that preserved application containers
+predate the current authenticated dashboard API, review the migration and run:
+
+```powershell
+.\mmdb.ps1 start -NoPhone -RecreateApplication
+```
+
+That explicit path rebuilds/recreates only `backend` and `dashboard`; it leaves
+the AI and PostgreSQL container identities and every named volume intact.
+`-WhatIf` previews start, stop and restart without mutation. The `test` command
+runs Compose/host validation, Go, Python, Flutter and dashboard gates followed
+by the isolated alternate-port fallback integration; pass `-SkipIntegration`
+only for a focused source gate.
+
+## Alternative host-process Android launcher
+
+The older non-Docker development launcher remains available for focused host
+diagnostics. Connect one physical Android device, then run:
 
 ```powershell
 .\tools\start_mmdb_dev.ps1

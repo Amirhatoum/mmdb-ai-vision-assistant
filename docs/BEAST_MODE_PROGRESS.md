@@ -540,24 +540,47 @@ than represented by mocks or configuration alone.
   `5FF13E5CDF3785FB92EFDAA53FAA2374FACC88DDD7C48F5E115C6EE7D51F339B`.
   Physical switch/reconnect acceptance remains open rather than inferred from
   host evidence.
+- [x] Implement the Priority 9 official `mmdb.ps1` entry point with
+  `start`, `stop`, `restart`, `status`, `logs` and `test`. Host services no
+  longer require an Android device; one unambiguous physical device enters the
+  existing app-private credential/install/renewal flow, while `-NoPhone` and
+  `-DeviceId` make selection explicit. Startup uses the fixed `mmdb-vision`
+  Compose project and `--no-recreate`; stop preserves images and every named
+  volume. Missing `.env` setup generates Git-ignored random local secrets, and
+  lifecycle changes support `-WhatIf`. A controlled `-RecreateApplication`
+  path rebuilds only backend/dashboard while retaining the AI/database
+  containers and volumes.
+- [x] Validate the unified command surface without replacing the protected
+  stack. Parser, status, filtered logs and all lifecycle `-WhatIf` routes pass.
+  A real host-only start built and created the previously missing healthy
+  dashboard container, then the compatibility probe truthfully rejected the
+  preserved stale backend's HTTP 404 instead of declaring the application
+  ready. The full default `mmdb.ps1 test` passed Compose/host validation, Go
+  tests/vet/build, Ruff/source compilation/all 51 Python tests, Flutter
+  analysis/all 128 tests, dashboard typecheck/all 13 tests/production build,
+  zero production npm vulnerabilities and the dynamic alternate-port core
+  fallback/authenticated-preflight/no-secret-log audit. Protected AI, backend
+  and PostgreSQL full IDs remained running, healthy and unchanged. The
+  deliberate application-container migration was not executed.
 
 ## Mandatory Beast Mode reconciliation
 
-- Priorities 1 through 8 have complete computer-side paths for camera/WebRTC
-  perception, bounded bilingual voice interaction, accessible navigation,
+- Priorities 1 through 9 have complete computer-side implementation paths for
+  camera/WebRTC perception, bounded bilingual voice interaction, accessible navigation,
   explicit observation creation, genuine multilingual pgvector retrieval and
   fail-closed protected-image persistence, fresh opt-in location metadata, and
   shared authenticated mobile/dashboard galleries and the companion console.
-  Physical Arabic/acoustic/GPS/TalkBack/toggle acceptance and later product
-  priorities still require implementation and end-to-end evidence.
+  Physical Arabic/acoustic/GPS/TalkBack/toggle acceptance, the controlled
+  current-stack backend refresh, and final delivery evidence remain open.
 - Evidence-driven architecture decisions remain intentional: Pion/FFmpeg are
   retained, YOLO26 is selectable while the locally stronger YOLO11 remains the
   default, and unsupported hazard labels remain silent rather than being
   inferred from unrelated classes.
-- Multiple mandatory features remain unblocked and computer-verifiable,
-  beginning with the unified `mmdb.ps1` entry point. Work is
-  continuing in the specified priority order. This is not an end-to-end
-  completion declaration.
+- The unified command implementation and isolated current-source validation are
+  complete. The deliberately preserved backend container is older than the
+  dashboard API and is now reported as incompatible. Updating it requires the
+  documented explicit application-only Compose migration; no end-to-end
+  completion is declared before that migration and physical acceptance.
 
 ## Active implementation work
 
@@ -587,6 +610,10 @@ than represented by mocks or configuration alone.
 - [x] Complete Priority 8 persistent, disconnected mobile controls for
   observation memory, semantic embeddings, protected snapshots and dashboard
   live sharing with privacy-safe first-run defaults and reconnect application.
+- [x] Implement and source/integration-test Priority 9 unified lifecycle,
+  status, logs and test commands with optional secure physical-phone launch.
+  The current protected backend/dashboard compatibility migration remains a
+  deliberately unexecuted acceptance item.
 
 ## Current external blockers
 
@@ -614,6 +641,13 @@ than represented by mocks or configuration alone.
   available. Bearer validation remains production-safe; the new cookie issuer
   is deliberately absent unless explicitly enabled on a loopback development
   host.
+- The preserved Compose backend container is healthy but predates the
+  authenticated dashboard API: direct and dashboard-proxied system requests
+  both return HTTP 404. `mmdb.ps1 status` exposes this mismatch and `start`
+  exits nonzero. The documented `-RecreateApplication` migration would rebuild
+  only backend/dashboard and preserve AI, PostgreSQL and named volumes, but it
+  was not run because this continuation was required to retain full protected
+  container identities.
 - Flutter analysis/tests and arm64 sherpa APK packaging pass, but packaging
   reports that `flutter_tts`, `flutter_webrtc` and `record_android` must
   eventually migrate away from applying the Kotlin Gradle Plugin before a
@@ -635,9 +669,10 @@ than represented by mocks or configuration alone.
 2. Execute the Priority 5 permission/GPS checklist on an unlocked physical
    phone; do not convert simulated coordinates or host database evidence into
    a device claim.
-3. Continue Priority 9: implement and validate the official `mmdb.ps1`
-   start/stop/restart/status/logs/test entry point without recreating the
-   protected stack or requiring an Android device for host services.
+3. Review and execute the explicit `mmdb.ps1 start -NoPhone
+   -RecreateApplication` migration when changing the protected backend ID is
+   authorized; then prove cookie login and real dashboard API/gallery access
+   through the live Compose proxy.
 4. Expand localized sign and hazard evaluation only with licensed, labeled
    day/night/weather data; keep failed and unsupported classes explicit.
 5. Replace research-only model assets before any commercial deployment.

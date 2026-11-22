@@ -50,6 +50,7 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 	embedding[0] = 1
 	latitude, longitude, accuracy := 33.8938, 35.5018, 7.0
 	locationAcquiredAt := time.Now().UTC().Add(-2 * time.Second)
+	persistStarted := time.Now()
 	saved, err := memoryStore.Save(ctx, MemoryObservation{
 		OwnerID: ownerOne, Summary: "Keys were visible on the kitchen table.",
 		ObjectLabels: []string{"keys", "table"}, Source: "integration:yolo",
@@ -62,6 +63,10 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 	if err != nil || !saved {
 		t.Fatalf("PostgreSQL protected-memory save failed: saved=%v err=%v", saved, err)
 	}
+	t.Logf(
+		"protected memory persistence including JPEG write: %.2f ms",
+		float64(time.Since(persistStarted).Microseconds())/1000,
+	)
 	// This record intentionally has no image or privacy timestamp, exercising
 	// the nullable PostgreSQL path rather than a synthetic year-one timestamp.
 	saved, err = memoryStore.Save(ctx, MemoryObservation{
@@ -91,6 +96,7 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 		t.Fatalf("protected JPEG did not round-trip: %v", err)
 	}
 
+	searchStarted := time.Now()
 	result, err := memoryStore.Search(
 		ctx, ownerOne, "Where were my keys?", embedding, "integration-vector-v1", 5,
 	)
@@ -98,6 +104,10 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 		result.Items[0].Observation.ID != protected.ID {
 		t.Fatalf("pgvector retrieval failed: result=%#v err=%v", result, err)
 	}
+	t.Logf(
+		"pgvector semantic memory search: %.2f ms",
+		float64(time.Since(searchStarted).Microseconds())/1000,
+	)
 	if answer := memoryAnswer("en", "Where were my keys?", result); !strings.Contains(answer, "33.89380") {
 		t.Fatalf("location-aware retrieval omitted persisted coordinates: %q", answer)
 	}

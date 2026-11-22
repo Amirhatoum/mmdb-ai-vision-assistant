@@ -562,16 +562,29 @@ than represented by mocks or configuration alone.
   fallback/authenticated-preflight/no-secret-log audit. Protected AI, backend
   and PostgreSQL full IDs remained running, healthy and unchanged. The
   deliberate application-container migration was not executed.
+- [x] Complete the Priority 10 computer-side regression and delivery audit.
+  A fresh disposable PostgreSQL 17 + pgvector 0.8.7 instance accepted the
+  migration twice, passed the rollback-only RLS suite, and passed the current
+  protected-image, metadata, location, conversation and semantic-memory Go
+  integration path. Five final-source runs measured protected JPEG/database
+  persistence at 11.57 ms median (9.33-12.36 ms) and pgvector search at
+  6.81 ms median (6.25-9.55 ms) on this host. The consolidated evidence and
+  changed-file ledger are in `BEAST_MODE_VALIDATION_2026-11-22.md`; the full
+  unlocked-device protocol is in `TECNO_KF8_BEAST_MODE_ACCEPTANCE.md`. This
+  closes the reproducible computer-side audit, not physical or production
+  acceptance.
 
 ## Mandatory Beast Mode reconciliation
 
-- Priorities 1 through 9 have complete computer-side implementation paths for
-  camera/WebRTC perception, bounded bilingual voice interaction, accessible navigation,
-  explicit observation creation, genuine multilingual pgvector retrieval and
-  fail-closed protected-image persistence, fresh opt-in location metadata, and
-  shared authenticated mobile/dashboard galleries and the companion console.
+- Priorities 1 through 10 have complete computer-side implementation and
+  validation paths for camera/WebRTC perception, bounded bilingual voice
+  interaction, accessible navigation, explicit observation creation, genuine
+  multilingual pgvector retrieval and fail-closed protected-image persistence,
+  fresh opt-in location metadata, and shared authenticated mobile/dashboard
+  galleries and the companion console.
   Physical Arabic/acoustic/GPS/TalkBack/toggle acceptance, the controlled
-  current-stack backend refresh, and final delivery evidence remain open.
+  current-stack backend refresh, and physical/production delivery evidence
+  remain open.
 - Evidence-driven architecture decisions remain intentional: Pion/FFmpeg are
   retained, YOLO26 is selectable while the locally stronger YOLO11 remains the
   default, and unsupported hazard labels remain silent rather than being
@@ -614,6 +627,13 @@ than represented by mocks or configuration alone.
   status, logs and test commands with optional secure physical-phone launch.
   The current protected backend/dashboard compatibility migration remains a
   deliberately unexecuted acceptance item.
+- [x] Complete Priority 10 computer-side regression, fresh-database/RLS
+  validation, repeatable host performance evidence, changed-file accounting,
+  artifact hashing and comprehensive physical acceptance documentation.
+- [ ] Execute `docs/TECNO_KF8_BEAST_MODE_ACCEPTANCE.md` against the final APK
+  and a current migrated backend/dashboard stack. Host evidence does not close
+  Arabic acoustics, TalkBack, real GPS, reconnect settings, device latency,
+  CPU/RAM or battery acceptance.
 
 ## Current external blockers
 
@@ -663,21 +683,20 @@ than represented by mocks or configuration alone.
 
 ## Exact next actions
 
-1. Execute the TECNO Arabic voice checklist when the unlocked device is
-   available; record actual activation, STT and interruption latency without
-   converting host evidence into a hardware claim.
-2. Execute the Priority 5 permission/GPS checklist on an unlocked physical
-   phone; do not convert simulated coordinates or host database evidence into
-   a device claim.
-3. Review and execute the explicit `mmdb.ps1 start -NoPhone
+1. Review and execute the explicit `mmdb.ps1 start -NoPhone
    -RecreateApplication` migration when changing the protected backend ID is
    authorized; then prove cookie login and real dashboard API/gallery access
    through the live Compose proxy.
+2. Execute `docs/TECNO_KF8_BEAST_MODE_ACCEPTANCE.md` on an unlocked TECNO KF8,
+   including Arabic voice/interruption, TalkBack, fresh GPS, privacy toggles,
+   reconnect persistence and device performance. Do not convert host evidence
+   into a hardware claim.
+3. Provision the iOS and production deployment prerequisites (device/signing,
+   trusted identity, TLS/TURN and managed secrets) and run their acceptance
+   gates; do not invent local substitutes.
 4. Expand localized sign and hazard evaluation only with licensed, labeled
    day/night/weather data; keep failed and unsupported classes explicit.
 5. Replace research-only model assets before any commercial deployment.
-6. Provision production TLS/TURN, signing identities and managed secrets in the
-   deployment environment; do not invent local substitutes.
 
 ## Acquired model ledger
 

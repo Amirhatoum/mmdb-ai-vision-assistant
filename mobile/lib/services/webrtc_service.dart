@@ -806,7 +806,7 @@ class WebRTCService {
   final Map<String, Completer<bool>> _dashboardLiveRequests = {};
   int _memorySequence = 0;
   int _dashboardSequence = 0;
-  bool _memoryEnabled = true;
+  bool _memoryEnabled = false;
   bool _memorySemanticConsent = false;
   bool _memoryMediaConsent = false;
   bool _memoryLocationConsent = false;
@@ -820,6 +820,20 @@ class WebRTCService {
 
   bool get canReadText =>
       _detectionChannel?.state == RTCDataChannelState.RTCDataChannelOpen;
+
+  void setDesiredSessionPreferences({
+    required bool memoryEnabled,
+    required bool semanticMemoryConsent,
+    required bool protectedMediaConsent,
+    required bool locationMemoryConsent,
+    required bool dashboardLiveConsent,
+  }) {
+    _memoryEnabled = memoryEnabled;
+    _memorySemanticConsent = memoryEnabled && semanticMemoryConsent;
+    _memoryMediaConsent = memoryEnabled && protectedMediaConsent;
+    _memoryLocationConsent = memoryEnabled && locationMemoryConsent;
+    _dashboardLiveConsent = dashboardLiveConsent;
+  }
 
   Future<void> connect({
     required void Function(RTCPeerConnectionState) onStateChanged,

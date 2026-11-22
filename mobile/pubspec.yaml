@@ -43,6 +43,7 @@ dependencies:
   sherpa_onnx: 2.0.1
   record: 6.1.2
   path_provider: 2.1.5
+  shared_preferences: 2.5.6
 
 # The supported Android deployment target is arm64-v8a. sherpa_onnx declares
 # every Android ABI as a transitive Flutter plugin, which makes Gradle package

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import '../services/alert_coordinator.dart';
+import '../services/assistant_preferences_service.dart';
 import '../services/best_effort_cleanup.dart';
 import '../services/connection_recovery_guidance.dart';
 import '../services/connection_recovery_policy.dart';
@@ -28,9 +29,11 @@ class CameraScreen extends StatefulWidget {
   const CameraScreen({
     super.key,
     this.initialDestination = MMDBDestination.assistant,
+    this.preferencesService,
   });
 
   final MMDBDestination initialDestination;
+  final AssistantPreferencesService? preferencesService;
 
   @override
   State<CameraScreen> createState() => _CameraScreenState();
@@ -48,6 +51,7 @@ class _CameraScreenState extends State<CameraScreen>
   final SpeechService speechService = SpeechService();
   final KeywordActivationService keywordActivationService =
       KeywordActivationService();
+  late final AssistantPreferencesService assistantPreferencesService;
   final RTCVideoRenderer _renderer = RTCVideoRenderer();
   final TextEditingController _typedQuestionController =
       TextEditingController();
@@ -57,6 +61,7 @@ class _CameraScreenState extends State<CameraScreen>
   Timer? _ocrTimeout;
   Timer? _handsFreeTimer;
   Timer? _connectionRecoveryTimer;
+  late final Future<void> _preferencesReady;
 
   bool _rendererReady = false;
   bool _isStarting = false;
@@ -70,7 +75,7 @@ class _CameraScreenState extends State<CameraScreen>
   bool _alertsMuted = false;
   bool _speechMuted = false;
   bool _cloudImageConsent = false;
-  bool _memoryEnabled = true;
+  bool _memoryEnabled = false;
   bool _semanticMemoryConsent = false;
   bool _protectedMediaConsent = false;
   bool _locationMemoryConsent = false;
@@ -197,6 +202,58 @@ class _CameraScreenState extends State<CameraScreen>
     }
   }
 
+  AssistantPreferences get _currentAssistantPreferences => AssistantPreferences(
+    speechLanguage: _speechLanguage,
+    memoryEnabled: _memoryEnabled,
+    semanticMemoryConsent: _semanticMemoryConsent,
+    protectedMediaConsent: _protectedMediaConsent,
+    locationMemoryConsent: _locationMemoryConsent,
+    dashboardLiveConsent: _dashboardLiveConsent,
+    cloudImageConsent: _cloudImageConsent,
+    naturalVoiceEnabled: _naturalVoiceEnabled,
+    handsFreeEnabled: _handsFreeEnabled,
+  );
+
+  Future<void> _loadAssistantPreferences() async {
+    try {
+      final preferences = await assistantPreferencesService.load();
+      if (!mounted) return;
+      setState(() {
+        _speechLanguage = preferences.speechLanguage;
+        _memoryEnabled = preferences.memoryEnabled;
+        _semanticMemoryConsent = preferences.semanticMemoryConsent;
+        _protectedMediaConsent = preferences.protectedMediaConsent;
+        _locationMemoryConsent = preferences.locationMemoryConsent;
+        _dashboardLiveConsent = preferences.dashboardLiveConsent;
+        _cloudImageConsent = preferences.cloudImageConsent;
+        _naturalVoiceEnabled = preferences.naturalVoiceEnabled;
+        _handsFreeEnabled = preferences.handsFreeEnabled;
+        _memoryStatus = preferences.memoryEnabled
+            ? 'Saved memory preferences will apply when the assistant connects.'
+            : 'Observation metadata memory is off.';
+        _privacyStatus = preferences.protectedMediaConsent
+            ? 'Protected snapshot storage is requested and will be verified when the assistant connects.'
+            : 'Protected snapshot storage is off.';
+      });
+      alertCoordinator.setLanguage(_effectiveInterfaceLanguage);
+    } catch (_) {
+      debugPrint(
+        'Assistant preferences unavailable; privacy-safe defaults remain active.',
+      );
+    }
+  }
+
+  Future<void> _persistAssistantPreferences() async {
+    try {
+      await assistantPreferencesService.save(_currentAssistantPreferences);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _assistantNotice = 'This setting applies now but could not be saved for the next app launch.';
+      });
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -207,6 +264,9 @@ class _CameraScreenState extends State<CameraScreen>
       speaker: _speakAlertAndRearm,
       cancelSpeech: speechService.stopSpeaking,
     );
+    assistantPreferencesService =
+        widget.preferencesService ?? AssistantPreferencesService();
+    _preferencesReady = _loadAssistantPreferences();
     _initializeRenderer();
 
     _freshnessTimer = Timer.periodic(
@@ -218,6 +278,7 @@ class _CameraScreenState extends State<CameraScreen>
   Future<void> _initializeRenderer() async {
     try {
       await _renderer.initialize();
+      await _preferencesReady;
 
       if (!mounted) return;
 
@@ -585,6 +646,7 @@ class _CameraScreenState extends State<CameraScreen>
         _locationMemoryConsent = false;
         _locationError = guidance.displayMessage;
       });
+      await _persistAssistantPreferences();
     } finally {
       if (mounted) setState(() => _locationLoading = false);
     }
@@ -1411,10 +1473,22 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Future<void> _configureMemoryPreferences() async {
-    if (!_assistantActive || !_connectionReady || _memoryBusy) return;
+    if (_memoryBusy) return;
+    await _persistAssistantPreferences();
+    if (!_assistantActive || !_connectionReady) {
+      if (!mounted) return;
+      setState(() {
+        _memoryStatus = _memoryEnabled
+            ? 'Memory preference saved. It will apply when the assistant connects.'
+            : 'Observation metadata memory is off.';
+        _privacyStatus = _protectedMediaConsent
+            ? 'Protected snapshot preference saved. Server availability will be verified on connection.'
+            : 'Protected snapshot storage is off.';
+      });
+      return;
+    }
     final session = _sessionId;
     final requestedMediaConsent = _protectedMediaConsent;
-    final requestedLocationConsent = _locationMemoryConsent;
     setState(() {
       _memoryBusy = true;
       _memoryStatus = 'Applying memory setting...';
@@ -1442,6 +1516,7 @@ class _CameraScreenState extends State<CameraScreen>
             ? 'Protected snapshot storage could not be enabled. Check the server privacy configuration.'
             : 'Protected snapshot storage is off.';
       });
+      unawaited(_persistAssistantPreferences());
     } catch (error) {
       if (!mounted || session != _sessionId) return;
       final guidance = OperationFailureGuidance.from(
@@ -1452,13 +1527,8 @@ class _CameraScreenState extends State<CameraScreen>
       setState(() {
         _memoryStatus = guidance.displayMessage;
         if (requestedMediaConsent) {
-          _protectedMediaConsent = _memoryConfiguration?.mediaConsent ?? false;
           _privacyStatus =
-              'Protected snapshot storage could not be enabled. ${guidance.displayMessage}';
-        }
-        if (requestedLocationConsent) {
-          _locationMemoryConsent =
-              _memoryConfiguration?.locationConsent ?? false;
+              'Protected snapshot preference was saved but could not be applied to this session. ${guidance.displayMessage}';
         }
       });
     } finally {
@@ -1518,7 +1588,19 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Future<void> _configureDashboardLiveView(bool enabled) async {
-    if (!_assistantActive || !_connectionReady || _dashboardLiveBusy) return;
+    if (_dashboardLiveBusy) return;
+    setState(() => _dashboardLiveConsent = enabled);
+    await _persistAssistantPreferences();
+    if (!_assistantActive || !_connectionReady) {
+      if (mounted) {
+        setState(() {
+          _assistantNotice = enabled
+              ? 'Dashboard sharing preference saved. It will apply only while the assistant is connected.'
+              : 'Dashboard sharing is off.';
+        });
+      }
+      return;
+    }
     final session = _sessionId;
     setState(() => _dashboardLiveBusy = true);
     try {
@@ -1527,6 +1609,7 @@ class _CameraScreenState extends State<CameraScreen>
       );
       if (!mounted || session != _sessionId) return;
       setState(() => _dashboardLiveConsent = confirmed);
+      await _persistAssistantPreferences();
     } catch (error) {
       if (!mounted || session != _sessionId) return;
       final guidance = OperationFailureGuidance.from(
@@ -1534,10 +1617,13 @@ class _CameraScreenState extends State<CameraScreen>
         error,
         language: _speechLanguage,
       );
-      setState(() {
-        _dashboardLiveConsent = false;
-        _errorMessage = guidance.displayMessage;
-      });
+      setState(() => _errorMessage = guidance.displayMessage);
+      if (!enabled) {
+        await _stopAssistant(
+          finalStatus: 'Dashboard sharing disabled',
+          finalError: 'The live session was stopped because sharing revocation could not be confirmed.',
+        );
+      }
     } finally {
       if (mounted && session == _sessionId) {
         setState(() => _dashboardLiveBusy = false);
@@ -1741,6 +1827,7 @@ class _CameraScreenState extends State<CameraScreen>
                 : 'Listening for Start Assistant')
           : 'Hands-free foreground listening is off';
     });
+    await _persistAssistantPreferences();
     if (!value) {
       final session = _sessionId;
       final disabledTurn = _voiceTurnId;
@@ -1965,11 +2052,24 @@ class _CameraScreenState extends State<CameraScreen>
       _liveTranscript = '';
       _voiceError = null;
     });
+    await _persistAssistantPreferences();
     alertCoordinator.setLanguage(_effectiveInterfaceLanguage);
     _scheduleHandsFreeListening(const Duration(milliseconds: 300));
   }
 
+  Future<void> _setCloudImageConsent(bool value) async {
+    setState(() => _cloudImageConsent = value);
+    await _persistAssistantPreferences();
+  }
+
+  Future<void> _setNaturalVoiceEnabled(bool value) async {
+    setState(() => _naturalVoiceEnabled = value);
+    await _persistAssistantPreferences();
+  }
+
   Future<void> _startAssistant() async {
+    await _preferencesReady;
+    if (!mounted) return;
     if (!_rendererReady ||
         _isStarting ||
         _isStopping ||
@@ -2008,6 +2108,13 @@ class _CameraScreenState extends State<CameraScreen>
     required bool recovering,
   }) async {
     try {
+      webRTCService.setDesiredSessionPreferences(
+        memoryEnabled: _memoryEnabled,
+        semanticMemoryConsent: _semanticMemoryConsent,
+        protectedMediaConsent: _protectedMediaConsent,
+        locationMemoryConsent: _locationMemoryConsent,
+        dashboardLiveConsent: _dashboardLiveConsent,
+      );
       await webRTCService.connect(
         onStateChanged: (state) => _handleConnectionState(state, session),
         onDetections: (result) => _receiveDetections(result, session),
@@ -2049,6 +2156,7 @@ class _CameraScreenState extends State<CameraScreen>
               : 'Protected snapshot storage is unavailable because the server privacy feature is disabled.';
         }
       });
+      unawaited(_persistAssistantPreferences());
       if (recovering) {
         final guidance = ConnectionRecoveryGuidance.forLanguage(
           _effectiveInterfaceLanguage,
@@ -2272,7 +2380,6 @@ class _CameraScreenState extends State<CameraScreen>
       _ocrRequestId = null;
       _memoryBusy = false;
       _dashboardLiveBusy = false;
-      _dashboardLiveConsent = false;
       _voiceState = VoiceInteractionState.idle;
       _voiceStatus = 'Ready for a spoken or typed question';
       _liveTranscript = '';
@@ -2499,39 +2606,46 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Widget _buildOCRPanel() {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-            'Read signs and labels',
-            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          ElevatedButton.icon(
-            onPressed: _assistantActive && _connectionReady && !_ocrPending
-                ? _readText
-                : null,
-            icon: const Icon(Icons.document_scanner_outlined),
-            label: Text(_ocrPending ? 'Reading text...' : 'Read text now'),
-          ),
-          if (_ocrText != null) ...[
-            const SizedBox(height: 8),
-            SelectableText(
-              _ocrText!.isEmpty ? 'No readable text found.' : _ocrText!,
-              style: const TextStyle(color: Colors.white70),
+    return Material(
+      color: const Color(0xFF1E293B),
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Read signs and labels',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-          ],
-          if (_ocrError != null) ...[
             const SizedBox(height: 8),
-            Text(_ocrError!, style: const TextStyle(color: Color(0xFFFCA5A5))),
+            ElevatedButton.icon(
+              onPressed: _assistantActive && _connectionReady && !_ocrPending
+                  ? _readText
+                  : null,
+              icon: const Icon(Icons.document_scanner_outlined),
+              label: Text(_ocrPending ? 'Reading text...' : 'Read text now'),
+            ),
+            if (_ocrText != null) ...[
+              const SizedBox(height: 8),
+              SelectableText(
+                _ocrText!.isEmpty ? 'No readable text found.' : _ocrText!,
+                style: const TextStyle(color: Colors.white70),
+              ),
+            ],
+            if (_ocrError != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _ocrError!,
+                style: const TextStyle(color: Color(0xFFFCA5A5)),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -2710,91 +2824,90 @@ class _CameraScreenState extends State<CameraScreen>
   Widget _buildLocationPanel() {
     final location = _currentLocation;
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-            'Location',
-            style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            title: const Text(
-              'Save location with memories',
-              style: TextStyle(color: Colors.white),
-            ),
-            subtitle: const Text(
-              'Off by default. Requests one fresh location only when you explicitly save a memory; no background tracking.',
-              style: TextStyle(color: Colors.white60, fontSize: 12),
-            ),
-            value: _locationMemoryConsent,
-            onChanged:
-                _assistantActive &&
-                    _connectionReady &&
-                    _memoryEnabled &&
-                    !_memoryBusy &&
-                    !_locationLoading
-                ? (value) => unawaited(_setLocationMemoryConsent(value))
-                : null,
-          ),
-          if (location == null)
+    return Material(
+      color: const Color(0xFF1E293B),
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             const Text(
-              'Location stays off until you request it.',
-              style: TextStyle(color: Colors.white70),
-            )
-          else ...[
-            SelectableText(
-              'Latitude: ${location.latitude.toStringAsFixed(6)}\n'
-              'Longitude: ${location.longitude.toStringAsFixed(6)}\n'
-              'Estimated accuracy: ${location.accuracyMeters.toStringAsFixed(0)} m\n'
-              'Acquired: ${location.recordedAt.toLocal()}',
-              style: const TextStyle(color: Colors.white70),
+              'Location',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-            TextButton(
-              onPressed: _clearLocation,
-              child: const Text('Clear displayed location'),
+            const SizedBox(height: 8),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                'Save location with memories',
+                style: TextStyle(color: Colors.white),
+              ),
+              subtitle: const Text(
+                'Off by default. Requests one fresh location only when you explicitly save a memory; no background tracking.',
+                style: TextStyle(color: Colors.white60, fontSize: 12),
+              ),
+              value: _locationMemoryConsent,
+              onChanged: _memoryEnabled && !_memoryBusy && !_locationLoading
+                  ? (value) => unawaited(_setLocationMemoryConsent(value))
+                  : null,
             ),
-          ],
-          if (_locationError != null)
-            Text(
-              _locationError!,
-              style: const TextStyle(color: Color(0xFFFCA5A5)),
-            ),
-          OutlinedButton.icon(
-            onPressed: _locationLoading ? null : _getLocation,
-            icon: const Icon(Icons.my_location),
-            label: Text(
-              _locationLoading ? 'Getting location...' : 'Get My Location',
-            ),
-          ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              TextButton(
-                onPressed: locationService.openLocationSettings,
-                child: const Text('Location settings'),
+            if (location == null)
+              const Text(
+                'Location stays off until you request it.',
+                style: TextStyle(color: Colors.white70),
+              )
+            else ...[
+              SelectableText(
+                'Latitude: ${location.latitude.toStringAsFixed(6)}\n'
+                'Longitude: ${location.longitude.toStringAsFixed(6)}\n'
+                'Estimated accuracy: ${location.accuracyMeters.toStringAsFixed(0)} m\n'
+                'Acquired: ${location.recordedAt.toLocal()}',
+                style: const TextStyle(color: Colors.white70),
               ),
               TextButton(
-                onPressed: locationService.openAppSettings,
-                child: const Text('App permissions'),
+                onPressed: _clearLocation,
+                child: const Text('Clear displayed location'),
               ),
             ],
-          ),
-          Text(
-            _locationMemoryConsent
-                ? 'The displayed point is local. A new point is requested and sent only with an explicit memory save.'
-                : 'Get My Location only displays a point on this device; it is not uploaded or saved.',
-            style: TextStyle(color: Colors.white60, fontSize: 11),
-          ),
-        ],
+            if (_locationError != null)
+              Text(
+                _locationError!,
+                style: const TextStyle(color: Color(0xFFFCA5A5)),
+              ),
+            OutlinedButton.icon(
+              onPressed: _locationLoading ? null : _getLocation,
+              icon: const Icon(Icons.my_location),
+              label: Text(
+                _locationLoading ? 'Getting location...' : 'Get My Location',
+              ),
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                TextButton(
+                  onPressed: locationService.openLocationSettings,
+                  child: const Text('Location settings'),
+                ),
+                TextButton(
+                  onPressed: locationService.openAppSettings,
+                  child: const Text('App permissions'),
+                ),
+              ],
+            ),
+            Text(
+              _locationMemoryConsent
+                  ? 'The displayed point is local. A new point is requested and sent only with an explicit memory save.'
+                  : 'Get My Location only displays a point on this device; it is not uploaded or saved.',
+              style: TextStyle(color: Colors.white60, fontSize: 11),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -2854,11 +2967,11 @@ class _CameraScreenState extends State<CameraScreen>
                 style: TextStyle(color: Colors.white70, fontSize: 13),
               ),
               subtitle: const Text(
-                'Stores labels, text and timestamps with 30-day retention. Raw camera images are not saved.',
+                'Saved locally and applied on the next connection. Stores labels, text and timestamps with 30-day retention; raw camera images are not saved.',
                 style: TextStyle(color: Colors.white54, fontSize: 11),
               ),
               value: _memoryEnabled,
-              onChanged: _assistantActive && _connectionReady && !_memoryBusy
+              onChanged: !_memoryBusy
                   ? (value) {
                       setState(() {
                         _memoryEnabled = value;
@@ -2879,15 +2992,11 @@ class _CameraScreenState extends State<CameraScreen>
                 style: TextStyle(color: Colors.white70, fontSize: 13),
               ),
               subtitle: const Text(
-                'Off by default. Uses the configured local multilingual model when available. If the server administrator selects Gemini, only derived observation text and queries are sent after this consent; camera images are never sent for embeddings.',
+                'Off by default and saved only after you choose it. Uses the configured local multilingual model when available. Gemini receives only derived text and queries when explicitly configured; camera images are never sent for embeddings.',
                 style: TextStyle(color: Colors.white54, fontSize: 11),
               ),
               value: _semanticMemoryConsent,
-              onChanged:
-                  _assistantActive &&
-                      _connectionReady &&
-                      _memoryEnabled &&
-                      !_memoryBusy
+              onChanged: _memoryEnabled && !_memoryBusy
                   ? (value) {
                       setState(() => _semanticMemoryConsent = value);
                       unawaited(_configureMemoryPreferences());
@@ -3106,11 +3215,11 @@ class _CameraScreenState extends State<CameraScreen>
             style: TextStyle(color: Colors.white),
           ),
           subtitle: const Text(
-            'Off by default. Applies only to requested answers when ElevenLabs is configured; hazards use immediate phone speech.',
+            'Off by default. Your choice is saved. Applies only to requested answers when ElevenLabs is configured; hazards use immediate phone speech.',
             style: TextStyle(color: Colors.white60),
           ),
           value: _naturalVoiceEnabled,
-          onChanged: (value) => setState(() => _naturalVoiceEnabled = value),
+          onChanged: (value) => unawaited(_setNaturalVoiceEnabled(value)),
         ),
         OutlinedButton.icon(
           onPressed: _testSpeech,
@@ -3140,15 +3249,11 @@ class _CameraScreenState extends State<CameraScreen>
             style: TextStyle(color: Colors.white),
           ),
           subtitle: const Text(
-            'Faces and detected people are anonymized before storage. A processing failure stores no image.',
+            'Your saved choice is verified against the server on connection. Faces and detected people are anonymized before storage; failure stores no image.',
             style: TextStyle(color: Colors.white60),
           ),
           value: _protectedMediaConsent,
-          onChanged:
-              _assistantActive &&
-                  _connectionReady &&
-                  _memoryEnabled &&
-                  !_memoryBusy
+          onChanged: _memoryEnabled && !_memoryBusy
               ? (value) {
                   setState(() => _protectedMediaConsent = value);
                   unawaited(_configureMemoryPreferences());
@@ -3162,13 +3267,11 @@ class _CameraScreenState extends State<CameraScreen>
             style: TextStyle(color: Colors.white),
           ),
           subtitle: const Text(
-            'Off by default. Sends one current frame only after you ask a visual question and the server provider is configured.',
+            'Off by default and saved only after you choose it. Sends one current frame only after you ask and the provider is configured.',
             style: TextStyle(color: Colors.white60),
           ),
           value: _cloudImageConsent,
-          onChanged: _assistantActive
-              ? (value) => setState(() => _cloudImageConsent = value)
-              : null,
+          onChanged: (value) => unawaited(_setCloudImageConsent(value)),
         ),
       ],
     );
@@ -3186,11 +3289,11 @@ class _CameraScreenState extends State<CameraScreen>
             style: TextStyle(color: Colors.white),
           ),
           subtitle: const Text(
-            'Off by default. Frames are available only while this consent is enabled and are not saved by the dashboard.',
+            'Off by default. Your choice is saved, but frames are available only while the assistant is connected and are never saved by the dashboard.',
             style: TextStyle(color: Colors.white60),
           ),
           value: _dashboardLiveConsent,
-          onChanged: _assistantActive && _connectionReady && !_dashboardLiveBusy
+          onChanged: !_dashboardLiveBusy
               ? (value) => unawaited(_configureDashboardLiveView(value))
               : null,
         ),
@@ -3329,6 +3432,23 @@ class _CameraScreenState extends State<CameraScreen>
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 104),
             sliver: SliverList.list(
               children: [
+                if (_assistantNotice != null) ...[
+                  Semantics(
+                    liveRegion: true,
+                    child: Material(
+                      color: const Color(0xFF1E3A5F),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(
+                          _assistantNotice!,
+                          style: const TextStyle(color: Color(0xFFDBEAFE)),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 _buildVoiceLanguageSettings(),
                 const SizedBox(height: 12),
                 _buildMemoryPanel(),

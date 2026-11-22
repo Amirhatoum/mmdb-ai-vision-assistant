@@ -256,6 +256,29 @@ dimensions for multilingual memory. Model availability and billing must be
 rechecked before deployment; no cloud provider feature is considered verified
 until a real request succeeds in the configured project.
 
+## Saved mobile privacy preferences
+
+The Settings screen keeps deliberate assistant choices on the device, so they
+can be changed while disconnected and applied after the next authenticated
+WebRTC data channel opens. Fresh installs keep observation metadata, semantic
+embeddings, protected snapshots, location-tagged memories, cloud image
+questions and dashboard live sharing off. Enabling observation metadata is a
+prerequisite for semantic embeddings, protected snapshots and location tags;
+turning it off also clears those dependent consents.
+
+The semantic switch permits the configured embedding provider. The default
+local multilingual model keeps derived text on the host; selecting Gemini on
+the server additionally requires the same explicit phone consent before any
+derived observation text or query can be sent. Camera frames are never sent
+for embeddings.
+
+At connection time the phone reconciles saved requests with the backend's
+effective capabilities and shows why a feature could not be enabled. Settings
+also reports a local persistence failure instead of silently losing the
+choice. Dashboard sharing remains transient and authenticated; if disabling it
+cannot be confirmed, the phone closes the assistant session to fail closed.
+Reconnects reapply the saved choices, but do not manufacture consent.
+
 ## Privacy-protected snapshots
 
 Protected snapshots are explicit opt-in. The backend sends one in-memory JPEG

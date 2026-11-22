@@ -524,24 +524,38 @@ than represented by mocks or configuration alone.
   tests and dashboard TypeScript/all 13 tests pass. A managed production
   identity issuer remains an external deployment prerequisite; the restricted
   loopback workflow is the completed local personal-console path.
+- [x] Complete Priority 8 mobile preference persistence and disconnected
+  control wiring. Observation metadata, semantic embeddings (including the
+  separately configured cloud provider), privacy-protected snapshots and
+  dashboard live sharing can now be intentionally selected before a WebRTC
+  session. Choices are stored locally, applied after the authenticated data
+  channel opens, reconciled with effective server capability, and reapplied on
+  bounded reconnects. Fresh installs fail closed: observation memory,
+  embeddings, protected media, location tagging, cloud images and dashboard
+  sharing are all off until selected. A failed local write is visible in
+  Settings, missing server capability has an actionable status, and an
+  unconfirmed live-sharing revocation closes the camera session instead of
+  claiming success. Flutter analysis, all 128 tests and an arm64 debug APK
+  pass. The 157,536,816-byte artifact has SHA-256
+  `5FF13E5CDF3785FB92EFDAA53FAA2374FACC88DDD7C48F5E115C6EE7D51F339B`.
+  Physical switch/reconnect acceptance remains open rather than inferred from
+  host evidence.
 
 ## Mandatory Beast Mode reconciliation
 
-- Priorities 1 through 7 have complete computer-side paths for camera/WebRTC
+- Priorities 1 through 8 have complete computer-side paths for camera/WebRTC
   perception, bounded bilingual voice interaction, accessible navigation,
   explicit observation creation, genuine multilingual pgvector retrieval and
   fail-closed protected-image persistence, fresh opt-in location metadata, and
   shared authenticated mobile/dashboard galleries and the companion console.
-  Physical
-  Arabic/acoustic/GPS/TalkBack acceptance and later product priorities still
-  require implementation and end-to-end evidence.
+  Physical Arabic/acoustic/GPS/TalkBack/toggle acceptance and later product
+  priorities still require implementation and end-to-end evidence.
 - Evidence-driven architecture decisions remain intentional: Pion/FFmpeg are
   retained, YOLO26 is selectable while the locally stronger YOLO11 remains the
   default, and unsupported hazard labels remain silent rather than being
   inferred from unrelated classes.
 - Multiple mandatory features remain unblocked and computer-verifiable,
-  including persistent mobile privacy toggles and the unified `mmdb.ps1`
-  entry point. Work is
+  beginning with the unified `mmdb.ps1` entry point. Work is
   continuing in the specified priority order. This is not an end-to-end
   completion declaration.
 
@@ -570,6 +584,9 @@ than represented by mocks or configuration alone.
 - [x] Complete Priority 7 dashboard management with validated convenient local
   authentication, owner data controls, active mobile preference visibility,
   and real API tests. Production identity issuance remains deployment-blocked.
+- [x] Complete Priority 8 persistent, disconnected mobile controls for
+  observation memory, semantic embeddings, protected snapshots and dashboard
+  live sharing with privacy-safe first-run defaults and reconnect application.
 
 ## Current external blockers
 
@@ -618,9 +635,9 @@ than represented by mocks or configuration alone.
 2. Execute the Priority 5 permission/GPS checklist on an unlocked physical
    phone; do not convert simulated coordinates or host database evidence into
    a device claim.
-3. Continue Priority 8: make every mobile memory/privacy/sharing toggle
-   persist intentionally, explain disabled dependencies, and prove reconnect
-   behavior without automatically granting consent.
+3. Continue Priority 9: implement and validate the official `mmdb.ps1`
+   start/stop/restart/status/logs/test entry point without recreating the
+   protected stack or requiring an Android device for host services.
 4. Expand localized sign and hazard evaluation only with licensed, labeled
    day/night/weather data; keep failed and unsupported classes explicit.
 5. Replace research-only model assets before any commercial deployment.

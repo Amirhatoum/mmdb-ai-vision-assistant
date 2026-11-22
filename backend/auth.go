@@ -152,16 +152,28 @@ func requireAuthentication(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := strings.TrimSpace(r.Header.Get("Authorization"))
 		const prefix = "Bearer "
-		if !strings.HasPrefix(header, prefix) {
-			writeAuthenticationError(
-				w,
-				"authentication_required",
-				"authentication required",
-			)
+		token := ""
+		cookieAuthenticated := false
+		if header != "" {
+			if !strings.HasPrefix(header, prefix) {
+				writeAuthenticationError(w, "invalid_token", "invalid access token")
+				return
+			}
+			token = strings.TrimSpace(header[len(prefix):])
+		} else if cookie, err := r.Cookie(dashboardSessionCookieName); err == nil {
+			token = strings.TrimSpace(cookie.Value)
+			cookieAuthenticated = true
+		}
+		if token == "" {
+			writeAuthenticationError(w, "authentication_required", "authentication required")
+			return
+		}
+		if cookieAuthenticated && requestChangesState(r.Method) && !requestOriginMatchesHost(r) {
+			writeAuthenticationError(w, "invalid_origin", "same-origin request required")
 			return
 		}
 
-		userID, err := verifyAccessToken(strings.TrimSpace(header[len(prefix):]), time.Now())
+		userID, err := verifyAccessToken(token, time.Now())
 		if err != nil {
 			if errors.Is(err, errAccessTokenExpired) {
 				writeAuthenticationError(

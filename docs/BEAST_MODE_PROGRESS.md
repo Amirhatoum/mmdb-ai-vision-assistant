@@ -1,6 +1,6 @@
 # MMDB Vision completion progress
 
-Last updated: 2026-11-21
+Last updated: 2026-11-22
 Branch: `beast-mode-upgrade`
 
 This file is the continuity ledger for the full-product implementation. A
@@ -502,6 +502,17 @@ than represented by mocks or configuration alone.
   `B61E595DB854941D1F1598477330CE2DE30F2BCB1BEA1B56AF52DD26431D64D2`.
   Physical TalkBack, image-viewer and cross-interface phone acceptance remain
   open and are not inferred from host evidence.
+- [x] Replace normal local dashboard JWT pasting with an explicit,
+  loopback-only browser session. The backend issues a bounded HttpOnly
+  `SameSite=Strict` cookie only when development mode and a valid development
+  UUID are both configured; production defaults to 404. Cookie-authenticated
+  mutations require exact same-origin proof, logout clears the cookie, bearer
+  JWT validation remains as an Advanced workflow, and Nginx preserves the
+  external host for origin enforcement. A real alternate-port HTTP process
+  proved issue/restore/mutate/logout behavior, rejected a foreign origin and
+  rejected mutation without `Origin`. Go tests/vet and dashboard TypeScript,
+  all 11 tests and production build pass. This closes the Priority 7
+  authentication subtask, not the complete dashboard-management priority.
 
 ## Mandatory Beast Mode reconciliation
 
@@ -517,8 +528,8 @@ than represented by mocks or configuration alone.
   default, and unsupported hazard labels remain silent rather than being
   inferred from unrelated classes.
 - Multiple mandatory features remain unblocked and computer-verifiable,
-  including convenient dashboard authentication and the unified `mmdb.ps1`
-  entry point. Work is
+  including the remaining dashboard management workflows and unified
+  `mmdb.ps1` entry point. Work is
   continuing in the specified priority order. This is not an end-to-end
   completion declaration.
 
@@ -544,6 +555,9 @@ than represented by mocks or configuration alone.
   and full-image access, semantic/text search, spoken descriptions, authorized
   dashboard download and independent image/location/memory deletion. Physical
   TalkBack and phone image-viewer acceptance remains open.
+- [ ] Complete Priority 7 dashboard management after the validated convenient
+  local authentication path: add the remaining owner data controls and
+  preference workflows, then repeat full-stack and accessibility acceptance.
 
 ## Current external blockers
 
@@ -588,8 +602,9 @@ than represented by mocks or configuration alone.
 2. Execute the Priority 5 permission/GPS checklist on an unlocked physical
    phone; do not convert simulated coordinates or host database evidence into
    a device claim.
-3. Continue Priority 7: finish the companion-dashboard authentication and
-   management workflow without weakening JWT identity or transport security.
+3. Continue Priority 7: finish companion-dashboard owner data controls and
+   preference management, then validate the complete workflow without
+   weakening JWT identity or transport security.
 4. Expand localized sign and hazard evaluation only with licensed, labeled
    day/night/weather data; keep failed and unsupported classes explicit.
 5. Replace research-only model assets before any commercial deployment.

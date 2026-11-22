@@ -38,6 +38,10 @@ h3 { letter-spacing: -.02em; }
 .eyebrow { color: var(--accent); text-transform: uppercase; letter-spacing: .18em; font-size: .76rem; font-weight: 700; margin-bottom: .75rem; }
 .login-copy, .security-note { color: var(--muted); line-height: 1.65; }
 .login-panel form { display: grid; gap: .75rem; margin-top: 2rem; }
+.login-primary { width: 100%; margin-top: 1.25rem; }
+.advanced-login { margin-top: 1.25rem; border-top: 1px solid var(--line); padding-top: 1.25rem; }
+.advanced-login summary { color: #c8d8e4; cursor: pointer; font-weight: 700; }
+.advanced-login form { margin-top: 1rem; }
 label { font-weight: 600; }
 textarea, input, select { width: 100%; color: #fff; background: #071422; border: 1px solid var(--line); border-radius: .8rem; padding: .9rem 1rem; }
 textarea { resize: vertical; }

@@ -133,6 +133,13 @@ fallback output as provider-backed or semantic.
 
 ## Authenticated dashboard telemetry
 
+Dashboard REST routes accept the same signed bearer JWT as mobile. They also
+accept the `mmdb_dashboard_session` HttpOnly cookie. The cookie is issued only
+when development mode is explicitly enabled, the configured user is a UUID,
+and the request is same-origin on `localhost` or a loopback IP. Mutations also
+require exact same-origin proof. Logout clears the cookie. Production leaves
+the development route disabled and uses a trusted identity issuer.
+
 `GET /api/v1/system` includes validated AI perception counters: total requests
 and failures, all-time average/last/maximum processing milliseconds, plus a
 nearest-rank p95 over at most the latest 128 durations. The backend fetches the

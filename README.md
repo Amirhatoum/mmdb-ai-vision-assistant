@@ -377,6 +377,8 @@ terminal 1 and choose one JWT secret to reuse in terminal 3:
 . .\tools\set_dev_secrets.ps1 -AIServiceToken -JwtSecret
 $env:MMDB_JWT_ISSUER = "mmdb-vision"
 $env:MMDB_JWT_AUDIENCE = "mmdb-mobile"
+$env:MMDB_DEVELOPMENT_MODE = "true"
+$env:MMDB_DEV_USER_ID = "11111111-1111-4111-8111-111111111111"
 $env:AI_DETECT_URL = "http://127.0.0.1:8000/detect"
 $env:AI_OCR_URL = "http://127.0.0.1:8000/vision/ocr"
 $env:AI_SCENE_URL = "http://127.0.0.1:8000/vision/scene"
@@ -397,7 +399,24 @@ The Go server listens on port 8080. With no database variables, `/health`
 reports `"database":"disabled"` and `"memory":"local-text"`; camera,
 detection, OCR and persistent local metadata memory remain available.
 
-### Terminal 3 — physical Android phone
+### Terminal 3 — local companion dashboard
+
+Open another terminal at the repository root:
+
+```powershell
+Set-Location .\dashboard
+npm run dev
+```
+
+Open `http://127.0.0.1:5173` and select **Continue on this computer**. The
+backend issues an HttpOnly, `SameSite=Strict` cookie only when development mode
+is explicitly enabled, the configured user ID is a UUID, and the request is
+same-origin on `localhost` or a loopback IP. State-changing cookie requests
+also require a matching `Origin`. The endpoint is disabled by default and is
+not a production identity provider. Signed access-token entry remains under
+the Advanced disclosure for production identity integration and diagnostics.
+
+### Terminal 4 — physical Android phone
 
 Open a third terminal at the repository root, enable USB or wireless debugging,
 and enter the same JWT secret used in terminal 2:

@@ -8,11 +8,17 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('requires authenticated token verification before showing the console', async () => {
+it('opens an explicit local browser session without exposing a token', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const path = String(input)
-    const payload = path.endsWith('/auth/session')
-      ? { authenticated: true, userId: '11111111-1111-4111-8111-111111111111' }
+    if (path.endsWith('/auth/session')) {
+      return new Response(JSON.stringify({ error: 'authentication required' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    const payload = path.endsWith('/auth/development-session')
+      ? { authenticated: true, userId: '11111111-1111-4111-8111-111111111111', mode: 'local-development' }
       : path.includes('/live/sessions')
       ? { items: [] }
       : {
@@ -30,9 +36,45 @@ it('requires authenticated token verification before showing the console', async
   })
 
   render(<App />)
-  expect(screen.getByRole('heading', { name: 'Operations console' })).toBeInTheDocument()
+  await screen.findByRole('heading', { name: 'Operations console' })
+  fireEvent.click(screen.getByRole('button', { name: 'Continue on this computer' }))
+
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument())
+  expect(sessionStorage.getItem('mmdb.dashboard.token')).toBeNull()
+})
+
+it('keeps signed token login as an advanced session-only fallback', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const path = String(input)
+    if (path.endsWith('/auth/session')) {
+      const headers = new Headers(init?.headers)
+      const authenticated = headers.get('Authorization') === 'Bearer signed-token'
+      return new Response(JSON.stringify(authenticated
+        ? { authenticated: true, userId: '11111111-1111-4111-8111-111111111111' }
+        : { error: 'authentication required' }), {
+        status: authenticated ? 200 : 401,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    const payload = path.includes('/live/sessions') ? { items: [] } : {
+      status: 'ok', database: 'ready', memory: 'local-text',
+      conversation: 'local-text', ai: { status: 'ok' },
+      perception: { status: 'unavailable', requests: 0, failures: 0,
+        failureRate: 0, averageProcessingMs: 0, lastProcessingMs: 0,
+        maximumProcessingMs: 0 }, activeSessions: 0,
+      checkedAt: '2026-11-20T00:00:00Z',
+    }
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  })
+
+  render(<App />)
+  await screen.findByRole('heading', { name: 'Operations console' })
+  fireEvent.click(screen.getByText('Advanced: use a signed access token'))
   fireEvent.change(screen.getByLabelText('Access token'), { target: { value: 'signed-token' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Enter secure console' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Verify token' }))
 
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Overview' })).toBeInTheDocument())
   expect(sessionStorage.getItem('mmdb.dashboard.token')).toBe('signed-token')
@@ -102,11 +144,6 @@ it('shows privacy-safe perception latency and failure telemetry', async () => {
   })
 
   render(<App />)
-  fireEvent.change(screen.getByLabelText('Access token'), {
-    target: { value: 'signed-token' },
-  })
-  fireEvent.click(screen.getByRole('button', { name: 'Enter secure console' }))
-
   expect(await screen.findByText('42 ms')).toBeInTheDocument()
   expect(screen.getByText('1 / 10')).toBeInTheDocument()
   expect(screen.getByText(/72 ms recent p95/)).toBeInTheDocument()

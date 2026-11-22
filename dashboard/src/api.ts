@@ -27,17 +27,21 @@ async function readError(response: Response): Promise<string> {
 }
 
 export class DashboardApi {
-  constructor(private readonly token: string) {}
+  constructor(private readonly token = '') {}
+
+  private authorizationHeaders(): Record<string, string> {
+    return this.token ? { Authorization: `Bearer ${this.token}` } : {}
+  }
 
   private async request<T>(path: string, init?: RequestInit): Promise<T> {
+    const headers = new Headers(init?.headers)
+    if (!headers.has('Accept')) headers.set('Accept', 'application/json')
+    if (this.token) headers.set('Authorization', `Bearer ${this.token}`)
     const response = await fetch(`${API_ROOT}${path}`, {
       ...init,
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${this.token}`,
-        ...init?.headers,
-      },
+      headers,
       cache: 'no-store',
+      credentials: 'same-origin',
     })
     if (!response.ok) throw new ApiError(await readError(response), response.status)
     return (await response.json()) as T
@@ -45,6 +49,17 @@ export class DashboardApi {
 
   session() {
     return this.request<{ authenticated: boolean; userId: string }>('/auth/session')
+  }
+
+  developmentSession() {
+    return this.request<{ authenticated: boolean; userId: string; expiresAt: string; mode: string }>(
+      '/auth/development-session',
+      { method: 'POST' },
+    )
+  }
+
+  logout() {
+    return this.request<{ signedOut: boolean }>('/auth/logout', { method: 'POST' })
   }
 
   system() {
@@ -64,8 +79,9 @@ export class DashboardApi {
     const response = await fetch(
       `${API_ROOT}/live/frame?sessionId=${encodeURIComponent(sessionId)}`,
       {
-        headers: { Authorization: `Bearer ${this.token}` },
+        headers: this.authorizationHeaders(),
         cache: 'no-store',
+        credentials: 'same-origin',
         signal,
       },
     )
@@ -93,8 +109,9 @@ export class DashboardApi {
 
   async memoryMedia(id: string, signal?: AbortSignal) {
     const response = await fetch(`${API_ROOT}/memories/${encodeURIComponent(id)}/media`, {
-      headers: { Authorization: `Bearer ${this.token}` },
+      headers: this.authorizationHeaders(),
       cache: 'no-store',
+      credentials: 'same-origin',
       signal,
     })
     if (!response.ok) throw new ApiError(await readError(response), response.status)
@@ -121,8 +138,9 @@ export class DashboardApi {
 
   async downloadExport() {
     const response = await fetch(`${API_ROOT}/export`, {
-      headers: { Authorization: `Bearer ${this.token}` },
+      headers: this.authorizationHeaders(),
       cache: 'no-store',
+      credentials: 'same-origin',
     })
     if (!response.ok) throw new ApiError(await readError(response), response.status)
     return response.blob()

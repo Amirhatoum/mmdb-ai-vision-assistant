@@ -13,9 +13,24 @@ describe('DashboardApi', () => {
     const result = await new DashboardApi('signed-token').session()
 
     expect(result.authenticated).toBe(true)
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/session', expect.objectContaining({
-      headers: expect.objectContaining({ Authorization: 'Bearer signed-token' }),
-    }))
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/auth/session')
+    expect(fetchMock.mock.calls[0][1]).toEqual(expect.objectContaining({ credentials: 'same-origin' }))
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('Authorization')).toBe('Bearer signed-token')
+  })
+
+  it('uses same-origin cookies without manufacturing an empty bearer token', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      authenticated: true,
+      userId: '11111111-1111-4111-8111-111111111111',
+      mode: 'local-development',
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+
+    const result = await new DashboardApi().developmentSession()
+
+    expect(result.mode).toBe('local-development')
+    const request = fetchMock.mock.calls[0][1]
+    expect(request).toEqual(expect.objectContaining({ method: 'POST', credentials: 'same-origin' }))
+    expect(new Headers(request?.headers).has('Authorization')).toBe(false)
   })
 
   it('surfaces backend errors without treating them as data', async () => {
@@ -40,13 +55,11 @@ describe('DashboardApi', () => {
     )
 
     expect(result.deleted).toBe(true)
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(fetchMock.mock.calls[0][0]).toBe(
       '/api/v1/memories/11111111-1111-4111-8111-111111111111/location',
-      expect.objectContaining({
-        method: 'DELETE',
-        headers: expect.objectContaining({ Authorization: 'Bearer signed-token' }),
-      }),
     )
+    expect(fetchMock.mock.calls[0][1]).toEqual(expect.objectContaining({ method: 'DELETE' }))
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('Authorization')).toBe('Bearer signed-token')
   })
 
   it('deletes only the selected protected image through the authenticated route', async () => {
@@ -60,12 +73,10 @@ describe('DashboardApi', () => {
     )
 
     expect(result.deleted).toBe(true)
-    expect(fetchMock).toHaveBeenCalledWith(
+    expect(fetchMock.mock.calls[0][0]).toBe(
       '/api/v1/memories/11111111-1111-4111-8111-111111111111/media',
-      expect.objectContaining({
-        method: 'DELETE',
-        headers: expect.objectContaining({ Authorization: 'Bearer signed-token' }),
-      }),
     )
+    expect(fetchMock.mock.calls[0][1]).toEqual(expect.objectContaining({ method: 'DELETE' }))
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('Authorization')).toBe('Bearer signed-token')
   })
 })

@@ -40,7 +40,22 @@ function Login({ onLogin }: { onLogin: (token: string, userId: string) => void }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  async function submit(event: FormEvent) {
+  async function startDevelopmentSession() {
+    setBusy(true)
+    setError('')
+    try {
+      const session = await new DashboardApi().developmentSession()
+      onLogin('', session.userId)
+    } catch (requestError) {
+      setError(requestError instanceof ApiError && requestError.status === 404
+        ? 'Local sign-in is disabled on this server. Use a signed access token or enable the explicit loopback development session.'
+        : errorMessage(requestError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function submitToken(event: FormEvent) {
     event.preventDefault()
     const candidate = token.trim()
     if (!candidate) return
@@ -63,26 +78,32 @@ function Login({ onLogin }: { onLogin: (token: string, userId: string) => void }
         <p className="eyebrow">MMDB Vision</p>
         <h1 id="login-title">Operations console</h1>
         <p className="login-copy">
-          Use a signed MMDB access token. Tokens remain in this browser tab and are never written to local storage.
+          Open the personal console with a protected browser session. Local sign-in is available only when the server explicitly enables development mode on this loopback address.
         </p>
-        <form onSubmit={submit}>
-          <label htmlFor="access-token">Access token</label>
-          <textarea
-            id="access-token"
-            rows={4}
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="eyJ..."
-            required
-          />
-          {error && <p className="error-banner" role="alert">{error}</p>}
-          <button className="primary-button" disabled={busy} type="submit">
-            {busy ? 'Verifying…' : 'Enter secure console'}
-          </button>
-        </form>
-        <p className="security-note">Access is scoped by the token subject and enforced by PostgreSQL row-level security.</p>
+        {error && <p className="error-banner" role="alert">{error}</p>}
+        <button className="primary-button login-primary" disabled={busy} type="button" onClick={() => void startDevelopmentSession()}>
+          {busy ? 'Opening secure session…' : 'Continue on this computer'}
+        </button>
+        <details className="advanced-login">
+          <summary>Advanced: use a signed access token</summary>
+          <form onSubmit={submitToken}>
+            <label htmlFor="access-token">Access token</label>
+            <textarea
+              id="access-token"
+              rows={4}
+              value={token}
+              onChange={(event) => setToken(event.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="eyJ..."
+              required
+            />
+            <button className="ghost-button" disabled={busy} type="submit">
+              {busy ? 'Verifying…' : 'Verify token'}
+            </button>
+          </form>
+        </details>
+        <p className="security-note">The browser session is HttpOnly and same-site. Advanced tokens stay only in this browser tab. Access remains scoped to one user and enforced by PostgreSQL row-level security.</p>
       </section>
     </main>
   )
@@ -512,7 +533,7 @@ function EmptyState({ text }: { text: string }) {
   return <div className="empty-state"><span aria-hidden="true">◇</span><p>{text}</p></div>
 }
 
-function Console({ token, userId, onLogout }: { token: string; userId: string; onLogout: () => void }) {
+function Console({ token, userId, onLogout }: { token: string; userId: string; onLogout: () => Promise<void> }) {
   const [page, setPage] = useState<Page>('overview')
   const api = useMemo(() => new DashboardApi(token), [token])
   return (
@@ -520,7 +541,7 @@ function Console({ token, userId, onLogout }: { token: string; userId: string; o
       <aside className="sidebar">
         <div className="brand"><div className="brand-mark mini" aria-hidden="true"><span /></div><div><strong>MMDB Vision</strong><small>Secure console</small></div></div>
         <nav aria-label="Dashboard navigation">{pages.map((item) => <button key={item.id} className={page === item.id ? 'active' : ''} onClick={() => setPage(item.id)}><span aria-hidden="true">{item.glyph}</span>{item.label}</button>)}</nav>
-        <div className="sidebar-user"><small>Authenticated user</small><code>{userId.slice(0, 8)}…{userId.slice(-4)}</code><button onClick={onLogout}>Sign out</button></div>
+        <div className="sidebar-user"><small>Authenticated user</small><code>{userId.slice(0, 8)}…{userId.slice(-4)}</code><button onClick={() => void onLogout()}>Sign out</button></div>
       </aside>
       <main className="content">
         {page === 'overview' && <Overview api={api} />}
@@ -535,22 +556,65 @@ function Console({ token, userId, onLogout }: { token: string; userId: string; o
 
 export function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem('mmdb.dashboard.token') ?? '')
-  const [userId, setUserId] = useState(() => sessionStorage.getItem('mmdb.dashboard.user') ?? '')
+  const [userId, setUserId] = useState('')
+  const [checkingSession, setCheckingSession] = useState(true)
+
+  useEffect(() => {
+    let active = true
+    const restore = async () => {
+      const storedToken = sessionStorage.getItem('mmdb.dashboard.token') ?? ''
+      try {
+        const session = await new DashboardApi(storedToken).session()
+        if (active) {
+          setToken(storedToken)
+          setUserId(session.userId)
+        }
+      } catch {
+        sessionStorage.removeItem('mmdb.dashboard.token')
+        if (storedToken) {
+          try {
+            const session = await new DashboardApi().session()
+            if (active) {
+              setToken('')
+              setUserId(session.userId)
+            }
+          } catch {
+            if (active) {
+              setToken('')
+              setUserId('')
+            }
+          }
+        } else if (active) {
+          setToken('')
+          setUserId('')
+        }
+      } finally {
+        if (active) setCheckingSession(false)
+      }
+    }
+    void restore()
+    return () => { active = false }
+  }, [])
 
   function login(nextToken: string, nextUserId: string) {
-    sessionStorage.setItem('mmdb.dashboard.token', nextToken)
-    sessionStorage.setItem('mmdb.dashboard.user', nextUserId)
+    if (nextToken) sessionStorage.setItem('mmdb.dashboard.token', nextToken)
+    else sessionStorage.removeItem('mmdb.dashboard.token')
     setToken(nextToken)
     setUserId(nextUserId)
   }
 
-  function logout() {
-    sessionStorage.removeItem('mmdb.dashboard.token')
-    sessionStorage.removeItem('mmdb.dashboard.user')
-    setToken('')
-    setUserId('')
+  async function logout() {
+    try {
+      await new DashboardApi(token).logout()
+    } finally {
+      sessionStorage.removeItem('mmdb.dashboard.token')
+      sessionStorage.removeItem('mmdb.dashboard.user')
+      setToken('')
+      setUserId('')
+    }
   }
 
-  if (!token || !userId) return <Login onLogin={login} />
+  if (checkingSession) return <main className="login-shell"><p role="status">Restoring secure session…</p></main>
+  if (!userId) return <Login onLogin={login} />
   return <Console token={token} userId={userId} onLogout={logout} />
 }

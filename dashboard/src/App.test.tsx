@@ -134,6 +134,12 @@ it('shows privacy-safe perception latency and failure telemetry', async () => {
         aiProcessingMs: 190,
         pipelineLatencyMs: 275,
         liveViewConsent: false,
+        preferences: {
+          memoryEnabled: true,
+          semanticMemoryConsent: true,
+          protectedMediaConsent: false,
+          locationMemoryConsent: true,
+        },
         objects: [],
       }] }), {
         status: 200,
@@ -152,4 +158,56 @@ it('shows privacy-safe perception latency and failure telemetry', async () => {
   expect(screen.getByText('balanced · cpu')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Live vision' }))
   expect(await screen.findByText(/275 ms capture-to-result · 190 ms AI/)).toBeInTheDocument()
+  expect(screen.getByText('Mobile-controlled privacy')).toBeInTheDocument()
+})
+
+it('provides confirmed owner-wide visual-memory deletion', async () => {
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const path = String(input)
+    let payload: unknown
+    if (path.endsWith('/auth/session')) {
+      payload = { authenticated: true, userId: '11111111-1111-4111-8111-111111111111' }
+    } else if (path === '/api/v1/memories?confirm=true' && init?.method === 'DELETE') {
+      payload = { deleted: 2 }
+    } else if (path.endsWith('/settings')) {
+      payload = {
+        memoryRetentionDays: 30,
+        embeddingsEnabled: true,
+        embeddingProvider: 'local',
+        cloudQuestionsEnabled: false,
+        sceneAnalysisEnabled: false,
+        liveViewRequiresMobileConsent: true,
+        rawCameraImagesPersisted: false,
+        protectedImagesEnabled: true,
+        naturalVoiceEnabled: false,
+      }
+    } else if (path.includes('/live/sessions')) {
+      payload = { items: [] }
+    } else {
+      payload = {
+        status: 'ok', database: 'ready', memory: 'local-text',
+        conversation: 'local-text', ai: { status: 'ok' },
+        perception: { status: 'unavailable', requests: 0, failures: 0,
+          failureRate: 0, averageProcessingMs: 0, lastProcessingMs: 0,
+          maximumProcessingMs: 0 }, activeSessions: 0,
+        checkedAt: '2026-11-20T00:00:00Z',
+      }
+    }
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  })
+
+  render(<App />)
+  await screen.findByRole('heading', { name: 'Overview' })
+  fireEvent.click(screen.getByRole('button', { name: /System settings/ }))
+  await screen.findByRole('heading', { name: 'System settings' })
+  fireEvent.click(screen.getByRole('button', { name: 'Delete all visual memories' }))
+
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Deleted 2 visual memories and associated private data.',
+  )
+  expect(window.confirm).toHaveBeenCalledOnce()
 })

@@ -79,4 +79,17 @@ describe('DashboardApi', () => {
     expect(fetchMock.mock.calls[0][1]).toEqual(expect.objectContaining({ method: 'DELETE' }))
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('Authorization')).toBe('Bearer signed-token')
   })
+
+  it('requires the explicit confirmation query for owner-wide memory deletion', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      JSON.stringify({ deleted: 3 }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ))
+
+    const result = await new DashboardApi('signed-token').clearMemories()
+
+    expect(result.deleted).toBe(3)
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/memories?confirm=true')
+    expect(fetchMock.mock.calls[0][1]).toEqual(expect.objectContaining({ method: 'DELETE' }))
+  })
 })

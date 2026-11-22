@@ -154,6 +154,12 @@ rendered.
 and `detectionProcessedAt` are omitted until real timestamps exist; zero/year-1
 placeholders are forbidden. The dashboard derives fresh/stale/clock-skew state
 locally and never turns freshness into a route-safety conclusion.
+Each session also reports its effective observation-memory, semantic-memory,
+protected-media and location-memory consent booleans. These are diagnostic
+only: the dashboard cannot grant mobile consent. `DELETE /api/v1/memories`
+requires `confirm=true` and removes all owner-scoped memory records and their
+associated protected media; conversation deletion has the same explicit
+confirmation contract.
 
 ## Retention and isolation
 

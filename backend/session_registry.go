@@ -62,16 +62,24 @@ func (s *VisionSession) setLiveViewConsent(enabled bool) {
 }
 
 type dashboardLiveSession struct {
-	SessionID            string              `json:"sessionId"`
-	StartedAt            time.Time           `json:"startedAt"`
-	FrameCapturedAt      *time.Time          `json:"frameCapturedAt,omitempty"`
-	DetectionAt          *time.Time          `json:"detectionAt,omitempty"`
-	DetectionProcessedAt *time.Time          `json:"detectionProcessedAt,omitempty"`
-	AIProcessingMS       int                 `json:"aiProcessingMs"`
-	PipelineLatencyMS    int64               `json:"pipelineLatencyMs"`
-	LiveViewConsent      bool                `json:"liveViewConsent"`
-	Objects              []Detection         `json:"objects"`
-	GroundSegmentation   *GroundSegmentation `json:"groundSegmentation,omitempty"`
+	SessionID            string               `json:"sessionId"`
+	StartedAt            time.Time            `json:"startedAt"`
+	FrameCapturedAt      *time.Time           `json:"frameCapturedAt,omitempty"`
+	DetectionAt          *time.Time           `json:"detectionAt,omitempty"`
+	DetectionProcessedAt *time.Time           `json:"detectionProcessedAt,omitempty"`
+	AIProcessingMS       int                  `json:"aiProcessingMs"`
+	PipelineLatencyMS    int64                `json:"pipelineLatencyMs"`
+	LiveViewConsent      bool                 `json:"liveViewConsent"`
+	Preferences          dashboardPreferences `json:"preferences"`
+	Objects              []Detection          `json:"objects"`
+	GroundSegmentation   *GroundSegmentation  `json:"groundSegmentation,omitempty"`
+}
+
+type dashboardPreferences struct {
+	MemoryEnabled         bool `json:"memoryEnabled"`
+	SemanticMemoryConsent bool `json:"semanticMemoryConsent"`
+	ProtectedMediaConsent bool `json:"protectedMediaConsent"`
+	LocationMemoryConsent bool `json:"locationMemoryConsent"`
 }
 
 func (s *VisionSession) dashboardSnapshot() dashboardLiveSession {
@@ -98,8 +106,14 @@ func (s *VisionSession) dashboardSnapshot() dashboardLiveSession {
 		AIProcessingMS:       s.latestDetections.ProcessingMS,
 		PipelineLatencyMS:    pipelineLatency,
 		LiveViewConsent:      s.liveViewConsent,
-		Objects:              objects,
-		GroundSegmentation:   ground,
+		Preferences: dashboardPreferences{
+			MemoryEnabled:         s.memoryEnabled,
+			SemanticMemoryConsent: s.memorySemanticConsent,
+			ProtectedMediaConsent: s.memoryMediaConsent,
+			LocationMemoryConsent: s.memoryLocationConsent,
+		},
+		Objects:            objects,
+		GroundSegmentation: ground,
 	}
 }
 

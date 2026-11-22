@@ -513,14 +513,26 @@ than represented by mocks or configuration alone.
   rejected mutation without `Origin`. Go tests/vet and dashboard TypeScript,
   all 11 tests and production build pass. This closes the Priority 7
   authentication subtask, not the complete dashboard-management priority.
+- [x] Complete the unblocked Priority 7 companion-management surface. The
+  live-session view now reports the phone's actual observation-memory,
+  semantic-memory, protected-snapshot and location-tagging choices while
+  keeping consent authority on the phone. Settings adds confirmed owner-wide
+  memory deletion (including protected images and locations) alongside
+  conversation deletion and export. Existing overview, health, live consent,
+  detection diagnostics, semantic gallery/search, retention metadata and
+  per-record image/location/memory controls remain connected to real APIs. Go
+  tests and dashboard TypeScript/all 13 tests pass. A managed production
+  identity issuer remains an external deployment prerequisite; the restricted
+  loopback workflow is the completed local personal-console path.
 
 ## Mandatory Beast Mode reconciliation
 
-- Priorities 1 through 6 have complete computer-side paths for camera/WebRTC
+- Priorities 1 through 7 have complete computer-side paths for camera/WebRTC
   perception, bounded bilingual voice interaction, accessible navigation,
   explicit observation creation, genuine multilingual pgvector retrieval and
   fail-closed protected-image persistence, fresh opt-in location metadata, and
-  shared authenticated mobile/dashboard galleries. Physical
+  shared authenticated mobile/dashboard galleries and the companion console.
+  Physical
   Arabic/acoustic/GPS/TalkBack acceptance and later product priorities still
   require implementation and end-to-end evidence.
 - Evidence-driven architecture decisions remain intentional: Pion/FFmpeg are
@@ -528,8 +540,8 @@ than represented by mocks or configuration alone.
   default, and unsupported hazard labels remain silent rather than being
   inferred from unrelated classes.
 - Multiple mandatory features remain unblocked and computer-verifiable,
-  including the remaining dashboard management workflows and unified
-  `mmdb.ps1` entry point. Work is
+  including persistent mobile privacy toggles and the unified `mmdb.ps1`
+  entry point. Work is
   continuing in the specified priority order. This is not an end-to-end
   completion declaration.
 
@@ -555,9 +567,9 @@ than represented by mocks or configuration alone.
   and full-image access, semantic/text search, spoken descriptions, authorized
   dashboard download and independent image/location/memory deletion. Physical
   TalkBack and phone image-viewer acceptance remains open.
-- [ ] Complete Priority 7 dashboard management after the validated convenient
-  local authentication path: add the remaining owner data controls and
-  preference workflows, then repeat full-stack and accessibility acceptance.
+- [x] Complete Priority 7 dashboard management with validated convenient local
+  authentication, owner data controls, active mobile preference visibility,
+  and real API tests. Production identity issuance remains deployment-blocked.
 
 ## Current external blockers
 
@@ -581,6 +593,10 @@ than represented by mocks or configuration alone.
   device is connected.
 - Production TLS/TURN, signing, deployment identity and secret-manager values
   are not available.
+- No trusted production dashboard identity issuer or account-login contract is
+  available. Bearer validation remains production-safe; the new cookie issuer
+  is deliberately absent unless explicitly enabled on a loopback development
+  host.
 - Flutter analysis/tests and arm64 sherpa APK packaging pass, but packaging
   reports that `flutter_tts`, `flutter_webrtc` and `record_android` must
   eventually migrate away from applying the Kotlin Gradle Plugin before a
@@ -602,9 +618,9 @@ than represented by mocks or configuration alone.
 2. Execute the Priority 5 permission/GPS checklist on an unlocked physical
    phone; do not convert simulated coordinates or host database evidence into
    a device claim.
-3. Continue Priority 7: finish companion-dashboard owner data controls and
-   preference management, then validate the complete workflow without
-   weakening JWT identity or transport security.
+3. Continue Priority 8: make every mobile memory/privacy/sharing toggle
+   persist intentionally, explain disabled dependencies, and prove reconnect
+   behavior without automatically granting consent.
 4. Expand localized sign and hazard evaluation only with licensed, labeled
    day/night/weather data; keep failed and unsupported classes explicit.
 5. Replace research-only model assets before any commercial deployment.

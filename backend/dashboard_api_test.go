@@ -249,6 +249,23 @@ func TestDashboardSnapshotOmitsUnknownTimestamps(t *testing.T) {
 	}
 }
 
+func TestDashboardSnapshotReportsMobileControlledPreferences(t *testing.T) {
+	session := newVisionSession(memoryOwnerOne)
+	t.Cleanup(session.close)
+	session.configureMemory(true, true, true, true)
+	session.setLiveViewConsent(true)
+
+	snapshot := session.dashboardSnapshot()
+	if !snapshot.LiveViewConsent || !snapshot.Preferences.MemoryEnabled ||
+		!snapshot.Preferences.SemanticMemoryConsent ||
+		!snapshot.Preferences.LocationMemoryConsent {
+		t.Fatalf("active mobile preferences missing from dashboard snapshot: %+v", snapshot)
+	}
+	if snapshot.Preferences.ProtectedMediaConsent != protectedMemoryMediaEnabled() {
+		t.Fatalf("protected-media preference ignored server capability: %+v", snapshot.Preferences)
+	}
+}
+
 func TestDashboardOverallStatusRequiresEveryCoreService(t *testing.T) {
 	tests := []struct {
 		name         string

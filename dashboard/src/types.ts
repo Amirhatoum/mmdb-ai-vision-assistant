@@ -49,6 +49,12 @@ export type LiveSession = {
   aiProcessingMs: number
   pipelineLatencyMs: number
   liveViewConsent: boolean
+  preferences: {
+    memoryEnabled: boolean
+    semanticMemoryConsent: boolean
+    protectedMediaConsent: boolean
+    locationMemoryConsent: boolean
+  }
   objects: Detection[]
   groundSegmentation?: GroundSegmentation
 }

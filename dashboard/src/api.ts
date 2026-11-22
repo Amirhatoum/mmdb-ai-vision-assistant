@@ -100,6 +100,12 @@ export class DashboardApi {
     })
   }
 
+  clearMemories() {
+    return this.request<{ deleted: number }>('/memories?confirm=true', {
+      method: 'DELETE',
+    })
+  }
+
   deleteMemoryLocation(id: string) {
     return this.request<{ deleted: boolean }>(
       `/memories/${encodeURIComponent(id)}/location`,

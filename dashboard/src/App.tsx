@@ -284,6 +284,18 @@ function LiveVision({ api }: { api: DashboardApi }) {
               {' '}This is not a crossing-safety assessment.
             </p>
           )}
+          {session?.preferences && (
+            <div className="session-preferences" aria-label="Active mobile assistant preferences">
+              <h4>Mobile-controlled privacy</h4>
+              <dl className="settings-list">
+                <div><dt>Observation memory</dt><dd>{session.preferences.memoryEnabled ? 'On' : 'Off'}</dd></div>
+                <div><dt>Semantic memory</dt><dd>{session.preferences.semanticMemoryConsent ? 'Consented' : 'Off'}</dd></div>
+                <div><dt>Protected snapshots</dt><dd>{session.preferences.protectedMediaConsent ? 'Consented' : 'Off'}</dd></div>
+                <div><dt>Location tagging</dt><dd>{session.preferences.locationMemoryConsent ? 'Consented' : 'Off'}</dd></div>
+              </dl>
+              <p className="privacy-caption">These privacy choices are controlled on the phone. The console can inspect them but cannot grant consent remotely.</p>
+            </div>
+          )}
           {!session?.objects?.length ? <EmptyState text="No current detections for this session." /> : (
             <ul className="detection-list">
               {session.objects.map((item, index) => (
@@ -500,6 +512,8 @@ function SettingsPage({ api }: { api: DashboardApi }) {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [error, setError] = useState('')
   const [exporting, setExporting] = useState(false)
+  const [deleting, setDeleting] = useState<'memories' | 'conversations' | ''>('')
+  const [notice, setNotice] = useState('')
   useEffect(() => { void api.settings().then(setSettings).catch((requestError) => setError(errorMessage(requestError))) }, [api])
 
   async function exportData() {
@@ -516,14 +530,46 @@ function SettingsPage({ api }: { api: DashboardApi }) {
     finally { setExporting(false) }
   }
 
+  async function clearMemories() {
+    if (!window.confirm('Permanently delete every visual memory, protected image, and saved location for this user?')) return
+    setDeleting('memories')
+    setError('')
+    setNotice('')
+    try {
+      const result = await api.clearMemories()
+      setNotice(`Deleted ${result.deleted} visual ${result.deleted === 1 ? 'memory' : 'memories'} and associated private data.`)
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setDeleting('') }
+  }
+
+  async function clearConversations() {
+    if (!window.confirm('Permanently delete all conversation history for this user?')) return
+    setDeleting('conversations')
+    setError('')
+    setNotice('')
+    try {
+      const result = await api.clearConversations()
+      setNotice(`Deleted ${result.deleted} conversation ${result.deleted === 1 ? 'turn' : 'turns'}.`)
+    } catch (requestError) { setError(errorMessage(requestError)) }
+    finally { setDeleting('') }
+  }
+
   return (
     <section aria-labelledby="settings-title">
       <div className="page-heading"><div><p className="eyebrow">Runtime policy</p><h2 id="settings-title">System settings</h2></div></div>
       {error && <p className="error-banner" role="alert">{error}</p>}
+      {notice && <p className="success-banner" role="status">{notice}</p>}
       <div className="settings-grid">
         <article className="panel"><h3>Memory and reasoning</h3><dl className="settings-list"><div><dt>Retention</dt><dd>{settings ? `${settings.memoryRetentionDays} days` : 'Loading'}</dd></div><div><dt>Semantic embeddings</dt><dd>{settings?.embeddingsEnabled ? `Enabled (${settings.embeddingProvider})` : 'Disabled'}</dd></div><div><dt>Cloud image questions</dt><dd>{settings?.cloudQuestionsEnabled ? 'Enabled' : 'Disabled'}</dd></div><div><dt>Structured scene analysis</dt><dd>{settings?.sceneAnalysisEnabled ? 'Enabled' : 'Disabled'}</dd></div><div><dt>Natural cloud voice</dt><dd>{settings?.naturalVoiceEnabled ? 'Configured' : 'Disabled'}</dd></div></dl></article>
         <article className="panel"><h3>Privacy contract</h3><p>Live frames require explicit consent from the connected mobile session. The dashboard does not persist fetched frames.</p><dl className="settings-list"><div><dt>Mobile consent required</dt><dd>{settings?.liveViewRequiresMobileConsent ? 'Yes' : 'No'}</dd></div><div><dt>Protected image storage</dt><dd>{settings?.protectedImagesEnabled ? 'Available with consent' : 'Disabled'}</dd></div><div><dt>Raw frames persisted</dt><dd>{settings?.rawCameraImagesPersisted ? 'Yes' : 'No'}</dd></div></dl></article>
         <article className="panel export-panel"><div><h3>Portable data export</h3><p>Download authorized memory metadata and conversation history as JSON. Camera frames and embedding vectors are excluded.</p></div><button className="primary-button" disabled={exporting} onClick={() => void exportData()}>{exporting ? 'Preparing…' : 'Download export'}</button></article>
+        <article className="panel data-control-panel">
+          <div><h3>Owner data controls</h3><p>Deletion is scoped to the authenticated user. Visual-memory deletion also removes protected images and saved locations. These actions cannot be undone.</p></div>
+          <div className="data-control-actions">
+            <button className="danger-button" disabled={deleting !== ''} onClick={() => void clearMemories()}>{deleting === 'memories' ? 'Deleting memories…' : 'Delete all visual memories'}</button>
+            <button className="danger-button" disabled={deleting !== ''} onClick={() => void clearConversations()}>{deleting === 'conversations' ? 'Deleting conversations…' : 'Delete conversation history'}</button>
+          </div>
+        </article>
       </div>
     </section>
   )

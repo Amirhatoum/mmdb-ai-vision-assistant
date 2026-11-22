@@ -103,6 +103,77 @@ func TestDashboardLocationIsOwnerScopedAndIndependentlyDeletable(t *testing.T) {
 	}
 }
 
+func TestDashboardProtectedMediaIsOwnerScopedAndIndependentlyDeletable(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("MMDB_PROTECTED_MEDIA_DIR", filepath.Join(root, "protected"))
+	store, err := newLocalMemoryStore(filepath.Join(root, "memories.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := store.Save(context.Background(), MemoryObservation{
+		OwnerID: memoryOwnerOne, Summary: "Protected laptop image.", Source: "test",
+		ProtectedMedia: protectedTestJPEG(t), MediaContentType: "image/jpeg",
+		FaceRedactedAt: time.Now().UTC(), RedactionVersion: "test-redaction-v1",
+	}); err != nil || !saved {
+		t.Fatalf("protected fixture failed: saved=%v err=%v", saved, err)
+	}
+	items, err := store.List(context.Background(), memoryOwnerOne, 10, 0)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("protected fixture listing failed: items=%#v err=%v", items, err)
+	}
+	memoryID := items[0].ID
+	previous := activeMemoryStore
+	activeMemoryStore = store
+	t.Cleanup(func() { activeMemoryStore = previous })
+
+	ownerRead := httptest.NewRecorder()
+	dashboardAPIHandler(ownerRead, dashboardRequest(
+		http.MethodGet, "/api/v1/memories/"+memoryID+"/media", memoryOwnerOne,
+	))
+	if ownerRead.Code != http.StatusOK || ownerRead.Header().Get("Content-Type") != "image/jpeg" ||
+		ownerRead.Header().Get("X-MMDB-Privacy-Version") != "test-redaction-v1" {
+		t.Fatalf("owner media read failed: status=%d headers=%v", ownerRead.Code, ownerRead.Header())
+	}
+	thumbnail := httptest.NewRecorder()
+	dashboardAPIHandler(thumbnail, dashboardRequest(
+		http.MethodGet, "/api/v1/memories/"+memoryID+"/media?variant=thumbnail", memoryOwnerOne,
+	))
+	thumbnailBytes := thumbnail.Body.Bytes()
+	if thumbnail.Code != http.StatusOK ||
+		thumbnail.Header().Get("X-MMDB-Media-Variant") != "thumbnail" ||
+		len(thumbnailBytes) < 4 || thumbnailBytes[0] != 0xff || thumbnailBytes[1] != 0xd8 {
+		t.Fatalf("owner thumbnail failed: status=%d headers=%v bytes=%d",
+			thumbnail.Code, thumbnail.Header(), len(thumbnailBytes))
+	}
+
+	foreignDelete := httptest.NewRecorder()
+	dashboardAPIHandler(foreignDelete, dashboardRequest(
+		http.MethodDelete, "/api/v1/memories/"+memoryID+"/media", memoryOwnerTwo,
+	))
+	if foreignDelete.Code != http.StatusNotFound {
+		t.Fatalf("another owner received status %d deleting media", foreignDelete.Code)
+	}
+
+	ownerDelete := httptest.NewRecorder()
+	dashboardAPIHandler(ownerDelete, dashboardRequest(
+		http.MethodDelete, "/api/v1/memories/"+memoryID+"/media", memoryOwnerOne,
+	))
+	if ownerDelete.Code != http.StatusOK {
+		t.Fatalf("owner media deletion failed: %d %s", ownerDelete.Code, ownerDelete.Body.String())
+	}
+	item, found, err := store.Get(context.Background(), memoryOwnerOne, memoryID)
+	if err != nil || !found || item.Summary != "Protected laptop image." || item.MediaStorageKey != "" {
+		t.Fatalf("media deletion did not preserve memory: item=%#v found=%v err=%v", item, found, err)
+	}
+	afterDelete := httptest.NewRecorder()
+	dashboardAPIHandler(afterDelete, dashboardRequest(
+		http.MethodGet, "/api/v1/memories/"+memoryID+"/media", memoryOwnerOne,
+	))
+	if afterDelete.Code != http.StatusNotFound {
+		t.Fatalf("deleted media remained readable: status=%d", afterDelete.Code)
+	}
+}
+
 func TestDashboardLiveFrameRequiresExplicitCurrentConsent(t *testing.T) {
 	session := newVisionSession(memoryOwnerOne)
 	t.Cleanup(session.close)

@@ -5,6 +5,7 @@ enum VoiceCommandAction {
   forgetMemory,
   confirmMemoryDeletion,
   cancelMemoryDeletion,
+  showMemories,
   searchMemory,
   readText,
   getLocation,
@@ -90,11 +91,29 @@ class VoiceCommandProcessor {
     }
 
     if (_containsAny(normalized, const [
+      'show my memories',
+      'open my memories',
+      'show saved pictures',
+      'open saved pictures',
+      '\u0627\u0639\u0631\u0636 \u0630\u0643\u0631\u064a\u0627\u062a\u064a',
+      '\u0627\u0641\u062a\u062d \u0630\u0643\u0631\u064a\u0627\u062a\u064a',
+      '\u0627\u0639\u0631\u0636 \u0627\u0644\u0635\u0648\u0631 \u0627\u0644\u0645\u062d\u0641\u0648\u0638\u0629',
+      '\u0641\u0631\u062c\u064a\u0646\u064a \u0627\u0644\u0635\u0648\u0631 \u0627\u0644\u0645\u062d\u0641\u0648\u0638\u0629',
+    ])) {
+      return const VoiceCommandResult(VoiceCommandAction.showMemories);
+    }
+
+    if (_containsAny(normalized, const [
       'what did i see',
       'what did we see',
       'where did i last see',
       'what was there earlier',
       'earlier observation',
+      'describe my last saved picture',
+      'find my',
+      'saved picture',
+      '\u0635\u0641 \u0627\u062e\u0631 \u0635\u0648\u0631\u0629 \u0645\u062d\u0641\u0648\u0638\u0629',
+      '\u0627\u0628\u062d\u062b \u0639\u0646 \u0635\u0648\u0631\u0629',
       'ماذا رأيت',
       'أين رأيت',
       'وين شفت',

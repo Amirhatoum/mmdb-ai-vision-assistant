@@ -56,6 +56,9 @@ void main() {
     for (final question in [
       'What did I see earlier?',
       'Where did I last see my backpack?',
+      'Describe my last saved picture',
+      'Find my laptop picture',
+      '\u0635\u0641 \u0627\u062e\u0631 \u0635\u0648\u0631\u0629 \u0645\u062d\u0641\u0648\u0638\u0629',
       'أين رأيت حقيبتي آخر مرة؟',
     ]) {
       final result = VoiceCommandProcessor.process(
@@ -78,6 +81,24 @@ void main() {
         language: command.contains('Ø') ? 'ar' : 'en',
       );
       expect(result.action, VoiceCommandAction.rememberObservation);
+    }
+  });
+
+  test('opens the persistent gallery in English and Arabic', () {
+    for (final command in [
+      'Show my memories',
+      'Open saved pictures',
+      '\u0627\u0639\u0631\u0636 \u0630\u0643\u0631\u064a\u0627\u062a\u064a',
+      '\u0641\u0631\u062c\u064a\u0646\u064a \u0627\u0644\u0635\u0648\u0631 \u0627\u0644\u0645\u062d\u0641\u0648\u0638\u0629',
+    ]) {
+      expect(
+        VoiceCommandProcessor.process(
+          question: command,
+          language: RegExp(r'[\u0600-\u06ff]').hasMatch(command) ? 'ar' : 'en',
+        ).action,
+        VoiceCommandAction.showMemories,
+        reason: command,
+      );
     }
   });
 

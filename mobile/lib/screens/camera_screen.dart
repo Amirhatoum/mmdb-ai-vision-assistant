@@ -9,6 +9,7 @@ import '../services/connection_recovery_guidance.dart';
 import '../services/connection_recovery_policy.dart';
 import '../services/keyword_activation_service.dart';
 import '../services/location_service.dart';
+import '../services/memory_gallery_service.dart';
 import '../services/ocr_language.dart';
 import '../services/operation_failure_guidance.dart';
 import '../services/resource_cleanup_guidance.dart';
@@ -19,6 +20,7 @@ import '../services/voice_command_processor.dart';
 import '../services/voice_language_policy.dart';
 import '../services/voice_turn_recovery.dart';
 import '../services/webrtc_service.dart';
+import 'memory_gallery_view.dart';
 
 enum MMDBDestination { assistant, memories, settings }
 
@@ -42,6 +44,7 @@ class _CameraScreenState extends State<CameraScreen>
 
   final WebRTCService webRTCService = WebRTCService();
   final LocationService locationService = LocationService();
+  final MemoryGalleryService memoryGalleryService = MemoryGalleryService();
   final SpeechService speechService = SpeechService();
   final KeywordActivationService keywordActivationService =
       KeywordActivationService();
@@ -834,6 +837,18 @@ class _CameraScreenState extends State<CameraScreen>
 
       case VoiceCommandAction.cancelMemoryDeletion:
         await _cancelVoiceMemoryDeletion(language, session, turn);
+        return;
+
+      case VoiceCommandAction.showMemories:
+        setState(() => _destination = MMDBDestination.memories);
+        await _speakVoiceAnswer(
+          language == 'ar'
+              ? '\u0633\u0623\u0639\u0631\u0636 \u0630\u0643\u0631\u064a\u0627\u062a\u0643 \u0648\u0635\u0648\u0631\u0643 \u0627\u0644\u0645\u062d\u0645\u064a\u0629.'
+              : 'Opening My Memories and your protected pictures.',
+          language,
+          session,
+          turn,
+        );
         return;
 
       case VoiceCommandAction.searchMemory:
@@ -2367,6 +2382,7 @@ class _CameraScreenState extends State<CameraScreen>
     _handsFreeTimer?.cancel();
     _connectionRecoveryTimer?.cancel();
     _typedQuestionController.dispose();
+    memoryGalleryService.dispose();
 
     ++_sessionId;
     ++_voiceTurnId;
@@ -3271,6 +3287,16 @@ class _CameraScreenState extends State<CameraScreen>
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 104),
             sliver: SliverList.list(
               children: [
+                MemoryGalleryView(
+                  service: memoryGalleryService,
+                  onSpeakDescription: _speechMuted
+                      ? null
+                      : (description) => _speakText(
+                          description,
+                          language: _effectiveInterfaceLanguage,
+                        ),
+                ),
+                const SizedBox(height: 12),
                 _buildMemoryOverview(),
                 const SizedBox(height: 12),
                 _buildSettingsCard(

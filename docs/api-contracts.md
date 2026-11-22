@@ -72,6 +72,25 @@ events never carry protected image bytes. Location acquisition must be no more
 than 30 seconds old, is never polled in the background, and is available only
 through authenticated owner-scoped paths.
 
+## Authenticated visual memory gallery
+
+Flutter and React use the same JWT-protected REST records; gallery access is not
+coupled to an active WebRTC session.
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/v1/memories?limit=&offset=&q=` | List recent owner records or run the configured semantic/text search. Results include capture/expiry time, descriptions, labels, optional OCR, privacy version, protected-media availability, and verified location metadata. |
+| `GET /api/v1/memories/{id}/media` | Return the owner-authorized full privacy-processed JPEG with private no-store caching. |
+| `GET /api/v1/memories/{id}/media?variant=thumbnail` | Return a bounded, server-generated JPEG thumbnail derived only from the already protected image. |
+| `DELETE /api/v1/memories/{id}/media` | Delete only the protected image and its privacy metadata while retaining the observation. |
+| `DELETE /api/v1/memories/{id}/location` | Delete only saved coordinates while retaining the observation and image. |
+| `DELETE /api/v1/memories/{id}` | Delete the complete memory and associated private data. |
+
+Every path uses the JWT subject and store/RLS owner boundary. Missing and
+foreign records both return not-found behavior. Protected bytes are capped at
+5 MiB, must remain valid JPEG, are never placed on the WebRTC data channel, and
+are not exposed by an unauthenticated route.
+
 Each detection object includes `name`, `confidence`, `source`, `kind`,
 `spatialPosition`, `relativeProximity`, `visualPriority` and a normalized
 `box`. Supported `kind` values are `object`, `hazard` and `traffic-sign`.

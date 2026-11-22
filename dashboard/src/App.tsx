@@ -283,6 +283,8 @@ function Memories({ api }: { api: DashboardApi }) {
   const [items, setItems] = useState<MemoryItem[]>([])
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState('recent')
+  const [layout, setLayout] = useState<'grid' | 'list'>('grid')
+  const [filter, setFilter] = useState<'all' | 'images' | 'locations'>('all')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -334,6 +336,27 @@ function Memories({ api }: { api: DashboardApi }) {
     }
   }
 
+  async function removeMedia(id: string) {
+    if (!window.confirm('Delete the protected image but keep this memory?')) return
+    try {
+      await api.deleteMemoryMedia(id)
+      setItems((current) => current.map((item) => item.id === id ? {
+        ...item,
+        mediaAvailable: false,
+        mediaPath: undefined,
+        redactionVersion: undefined,
+      } : item))
+    } catch (requestError) {
+      setError(errorMessage(requestError))
+    }
+  }
+
+  const visibleItems = items.filter((item) => {
+    if (filter === 'images') return item.mediaAvailable
+    if (filter === 'locations') return item.locationStatus === 'available'
+    return true
+  })
+
   return (
     <section aria-labelledby="memories-title">
       <div className="page-heading"><div><p className="eyebrow">User-isolated retrieval</p><h2 id="memories-title">Visual memories</h2></div><span className="mode-chip">{mode}</span></div>
@@ -343,16 +366,27 @@ function Memories({ api }: { api: DashboardApi }) {
         <button className="primary-button" disabled={busy}>{busy ? 'Searching…' : 'Search'}</button>
         {query && <button type="button" className="ghost-button" onClick={() => { setQuery(''); void load() }}>Clear</button>}
       </form>
+      <div className="gallery-toolbar" role="group" aria-label="Memory gallery controls">
+        <label htmlFor="memory-filter">Filter</label>
+        <select id="memory-filter" value={filter} onChange={(event) => setFilter(event.target.value as typeof filter)}>
+          <option value="all">All memories</option>
+          <option value="images">With protected images</option>
+          <option value="locations">With saved locations</option>
+        </select>
+        <button type="button" className="ghost-button" aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')}>Grid</button>
+        <button type="button" className="ghost-button" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}>List</button>
+      </div>
       {error && <p className="error-banner" role="alert">{error}</p>}
-      {items.length === 0 && !busy ? <EmptyState text="No matching memories were retrieved." /> : (
-        <div className="card-list">
-          {items.map((item) => (
+      {visibleItems.length === 0 && !busy ? <EmptyState text="No memories match the current search and filter." /> : (
+        <div className={`card-list ${layout === 'grid' ? 'memory-grid' : ''}`}>
+          {visibleItems.map((item) => (
             <article className="memory-card" key={item.id}>
               {item.mediaAvailable ? <ProtectedMemoryImage api={api} item={item} /> : <div className="memory-icon" aria-hidden="true">◇</div>}
               <div className="memory-body">
-                <div className="memory-meta"><span>{formatTime(item.createdAt)}</span><span>{item.source}</span>{item.score !== undefined && <span>{Math.round(item.score * 100)}% match</span>}</div>
+                <div className="memory-meta"><span>Captured {formatTime(item.createdAt)}</span><span>Expires {formatTime(item.expiresAt)}</span><span>{item.source}</span>{item.score !== undefined && <span>{Math.round(item.score * 100)}% match</span>}</div>
                 <h3>{item.summary}</h3>
                 {item.extractedText && <p className="quoted-text">“{item.extractedText}”</p>}
+                {item.redactionVersion && <p className="memory-privacy">Privacy processing: {item.redactionVersion}</p>}
                 {item.locationStatus === 'available' && item.latitude !== undefined && item.longitude !== undefined ? (
                   <p className="memory-location">
                     Saved location: {item.latitude.toFixed(5)}, {item.longitude.toFixed(5)}
@@ -363,6 +397,7 @@ function Memories({ api }: { api: DashboardApi }) {
                 <div className="tag-row">{item.objectLabels?.map((label) => <span key={label}>{label}</span>)}</div>
               </div>
               <div className="memory-actions">
+                {item.mediaAvailable && <button className="ghost-button" onClick={() => void removeMedia(item.id)} aria-label={`Delete protected image for memory: ${item.summary}`}>Delete image</button>}
                 {(item.locationStatus === 'available' || item.locationStatus === 'legacy_unverified') && <button className="ghost-button" onClick={() => void removeLocation(item.id)} aria-label={`Delete saved location for memory: ${item.summary}`}>Delete location</button>}
                 <button className="danger-button" onClick={() => void remove(item.id)} aria-label={`Delete memory: ${item.summary}`}>Delete memory</button>
               </div>
@@ -376,6 +411,7 @@ function Memories({ api }: { api: DashboardApi }) {
 
 function ProtectedMemoryImage({ api, item }: { api: DashboardApi; item: MemoryItem }) {
   const [url, setUrl] = useState('')
+  const [viewerOpen, setViewerOpen] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
     let objectUrl = ''
@@ -389,7 +425,22 @@ function ProtectedMemoryImage({ api, item }: { api: DashboardApi; item: MemoryIt
     }
   }, [api, item.id])
   if (!url) return <div className="memory-icon" aria-label="Protected image unavailable">◇</div>
-  return <img className="memory-thumbnail" src={url} alt={`Privacy-protected memory: ${item.summary}`} />
+  const description = `Privacy-protected memory: ${item.summary}`
+  return <div className="memory-image">
+    <button className="memory-image-button" type="button" onClick={() => setViewerOpen(true)} aria-label={`Open protected image: ${item.summary}`}>
+      <img className="memory-thumbnail" src={url} alt={description} />
+    </button>
+    {viewerOpen && <div className="memory-viewer-backdrop" role="presentation" onClick={() => setViewerOpen(false)}>
+      <section className="memory-viewer" role="dialog" aria-modal="true" aria-label={description} onClick={(event) => event.stopPropagation()}>
+        <img src={url} alt={description} />
+        <p>{item.summary}</p>
+        <div className="memory-viewer-actions">
+          <a className="primary-button" href={url} download={`mmdb-memory-${item.id}.jpg`}>Download protected image</a>
+          <button className="ghost-button" type="button" onClick={() => setViewerOpen(false)}>Close</button>
+        </div>
+      </section>
+    </div>}
+  </div>
 }
 
 function Conversations({ api }: { api: DashboardApi }) {

@@ -67,6 +67,7 @@ type MemoryStore interface {
 	Get(context.Context, string, string) (MemoryObservation, bool, error)
 	Search(context.Context, string, string, []float64, string, int) (MemorySearchResult, error)
 	Delete(context.Context, string, string) (bool, error)
+	DeleteMedia(context.Context, string, string) (bool, error)
 	DeleteLocation(context.Context, string, string) (bool, error)
 	DeleteAll(context.Context, string) (int64, error)
 	Status() string
@@ -692,6 +693,40 @@ func (s *localMemoryStore) DeleteLocation(
 	return false, nil
 }
 
+func (s *localMemoryStore) DeleteMedia(
+	_ context.Context,
+	ownerID string,
+	memoryID string,
+) (bool, error) {
+	if !validUUID(ownerID) || !validUUID(memoryID) {
+		return false, errors.New("invalid memory owner or ID")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for index := range s.observations {
+		item := &s.observations[index]
+		if item.OwnerID != ownerID || item.ID != memoryID {
+			continue
+		}
+		if item.MediaStorageKey == "" {
+			return false, nil
+		}
+		original := *item
+		mediaKey := item.MediaStorageKey
+		item.MediaStorageKey = ""
+		item.MediaContentType = ""
+		item.FaceRedactedAt = time.Time{}
+		item.RedactionVersion = ""
+		if err := s.persistLocked(); err != nil {
+			*item = original
+			return false, err
+		}
+		removeProtectedMedia(mediaKey)
+		return true, nil
+	}
+	return false, nil
+}
+
 func (s *localMemoryStore) DeleteAll(
 	_ context.Context,
 	ownerID string,
@@ -1135,6 +1170,45 @@ func (s *postgresMemoryStore) DeleteLocation(
 		}
 		return err
 	})
+	return deleted, err
+}
+
+func (s *postgresMemoryStore) DeleteMedia(
+	ctx context.Context,
+	ownerID string,
+	memoryID string,
+) (bool, error) {
+	if !validUUID(memoryID) {
+		return false, errors.New("invalid memory ID")
+	}
+	deleted := false
+	mediaKey := ""
+	err := withUserTransaction(ctx, ownerID, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			SELECT COALESCE(media_storage_key, '')
+			FROM visual_memories
+			WHERE owner_id = $1 AND id = $2
+			  AND COALESCE(media_storage_key, '') <> ''
+			FOR UPDATE`, ownerID, memoryID).Scan(&mediaKey)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		command, err := tx.Exec(ctx, `
+			UPDATE visual_memories
+			SET media_storage_key = NULL, media_content_type = NULL,
+			    face_redacted_at = NULL, redaction_version = NULL
+			WHERE owner_id = $1 AND id = $2`, ownerID, memoryID)
+		if err == nil {
+			deleted = command.RowsAffected() == 1
+		}
+		return err
+	})
+	if err == nil && deleted {
+		removeProtectedMedia(mediaKey)
+	}
 	return deleted, err
 }
 

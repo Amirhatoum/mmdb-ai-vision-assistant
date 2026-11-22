@@ -476,22 +476,49 @@ than represented by mocks or configuration alone.
   `43A31E3C0EE77C1C6E3FB632F2CF76A588268707F95EBB61C9DD1550976BBED9`.
   Physical phone permission/GPS behavior remains an explicit acceptance item,
   not a computer-side claim.
+- [x] Complete Priority 6 shared protected-image galleries. My Memories now
+  loads persistent owner records without requiring an active WebRTC session,
+  runs backend semantic/text search, renders protected thumbnails, opens the
+  full image on demand, speaks accessible descriptions, and exposes capture,
+  expiry, privacy, label, OCR and optional-location details. Confirmed actions
+  delete only the image, only the location, or the complete memory. English and
+  Arabic voice commands open the gallery or search for a saved picture.
+- [x] Upgrade the React gallery with real grid/list layouts, image/location
+  filters, larger viewing, authorized blob download, retention/privacy/location
+  metadata and the same independent deletion controls. A bounded authenticated
+  thumbnail variant is
+  derived only from the already protected JPEG; no original frame is exposed.
+  Local store/API tests and a fresh PostgreSQL 17 + pgvector 0.8.7 integration
+  prove image-only deletion retains the observation, removes protected bytes
+  and enforces owner isolation. The temporary database container was removed;
+  protected container IDs remained healthy and unchanged.
+- [x] Pass the Priority 6 full regression gate: Flutter analysis, all 122
+  mobile tests and a real arm64 debug APK; Go tests/vet/build; all 51 Python
+  tests, Ruff, source bytecode compilation and dependency checks; dashboard
+  TypeScript checking, all 9 tests, production build and zero production npm
+  vulnerabilities; Compose rendering, host-only readiness, and the isolated
+  authenticated fallback/preflight audit. The APK is 154,920,097 bytes with
+  SHA-256
+  `B61E595DB854941D1F1598477330CE2DE30F2BCB1BEA1B56AF52DD26431D64D2`.
+  Physical TalkBack, image-viewer and cross-interface phone acceptance remain
+  open and are not inferred from host evidence.
 
 ## Mandatory Beast Mode reconciliation
 
-- Priorities 1 through 5 have complete computer-side paths for camera/WebRTC
+- Priorities 1 through 6 have complete computer-side paths for camera/WebRTC
   perception, bounded bilingual voice interaction, accessible navigation,
   explicit observation creation, genuine multilingual pgvector retrieval and
-  fail-closed protected-image persistence, and fresh opt-in location metadata.
-  Physical Arabic/acoustic/GPS acceptance and later product priorities still
+  fail-closed protected-image persistence, fresh opt-in location metadata, and
+  shared authenticated mobile/dashboard galleries. Physical
+  Arabic/acoustic/GPS/TalkBack acceptance and later product priorities still
   require implementation and end-to-end evidence.
 - Evidence-driven architecture decisions remain intentional: Pion/FFmpeg are
   retained, YOLO26 is selectable while the locally stronger YOLO11 remains the
   default, and unsupported hazard labels remain silent rather than being
   inferred from unrelated classes.
 - Multiple mandatory features remain unblocked and computer-verifiable,
-  including mobile protected-media retrieval, shared galleries, convenient
-  dashboard authentication and the unified `mmdb.ps1` entry point. Work is
+  including convenient dashboard authentication and the unified `mmdb.ps1`
+  entry point. Work is
   continuing in the specified priority order. This is not an end-to-end
   completion declaration.
 
@@ -513,6 +540,10 @@ than represented by mocks or configuration alone.
 - [x] Complete Priority 5 fresh opt-in location tagging, persistence,
   location-aware recall and deletion without continuous tracking. Physical
   Android/iOS permission and GPS acceptance remains explicitly open.
+- [x] Complete Priority 6 shared mobile/React galleries, protected thumbnail
+  and full-image access, semantic/text search, spoken descriptions, authorized
+  dashboard download and independent image/location/memory deletion. Physical
+  TalkBack and phone image-viewer acceptance remains open.
 
 ## Current external blockers
 
@@ -557,8 +588,8 @@ than represented by mocks or configuration alone.
 2. Execute the Priority 5 permission/GPS checklist on an unlocked physical
    phone; do not convert simulated coordinates or host database evidence into
    a device claim.
-3. Continue Priority 6 now that location retention/deletion is proven: build
-   shared authenticated protected-image galleries in Flutter and React.
+3. Continue Priority 7: finish the companion-dashboard authentication and
+   management workflow without weakening JWT identity or transport security.
 4. Expand localized sign and hazard evaluation only with licensed, labeled
    day/night/weather data; keep failed and unsupported classes explicit.
 5. Replace research-only model assets before any commercial deployment.

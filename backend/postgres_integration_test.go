@@ -268,12 +268,24 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if deleted, deleteErr := memoryStore.DeleteMedia(ctx, ownerTwo, protected.ID); deleteErr != nil || deleted {
+		t.Fatalf("RLS allowed another owner to delete media: deleted=%v err=%v", deleted, deleteErr)
+	}
+	mediaDeleted, err := memoryStore.DeleteMedia(ctx, ownerOne, protected.ID)
+	if err != nil || !mediaDeleted {
+		t.Fatalf("PostgreSQL image-only deletion failed: deleted=%v err=%v", mediaDeleted, err)
+	}
+	withoutMedia, found, err := memoryStore.Get(ctx, ownerOne, protected.ID)
+	if err != nil || !found || withoutMedia.MediaStorageKey != "" ||
+		withoutMedia.Summary != protected.Summary || withoutMedia.LocationStatus != "deleted" {
+		t.Fatalf("image-only deletion damaged the memory: item=%#v found=%v err=%v", withoutMedia, found, err)
+	}
+	if _, err := os.Stat(mediaPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("protected JPEG survived image-only deletion: %v", err)
+	}
 	deleted, err := memoryStore.Delete(ctx, ownerOne, protected.ID)
 	if err != nil || !deleted {
 		t.Fatalf("PostgreSQL memory deletion failed: deleted=%v err=%v", deleted, err)
-	}
-	if _, err := os.Stat(mediaPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("protected JPEG survived database deletion: %v", err)
 	}
 }
 

@@ -101,6 +101,13 @@ export class DashboardApi {
     return response.blob()
   }
 
+  deleteMemoryMedia(id: string) {
+    return this.request<{ deleted: boolean }>(
+      `/memories/${encodeURIComponent(id)}/media`,
+      { method: 'DELETE' },
+    )
+  }
+
   async conversations() {
     const payload = await this.request<{ items: ConversationTurn[] }>('/conversations?limit=100')
     return payload.items

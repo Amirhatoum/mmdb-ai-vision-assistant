@@ -302,6 +302,28 @@ only that point, or delete the complete memory and associated private data.
 Every database operation uses the JWT owner and forced PostgreSQL RLS; no
 unauthenticated endpoint exposes location.
 
+## Shared protected memory galleries
+
+The phone's My Memories destination and the React companion console read the
+same owner-scoped `GET /api/v1/memories` records. Both support recent listing
+and real backend search, capture/expiry times, labels, recognized text,
+privacy-processing metadata, optional saved location, and independent deletion
+of the protected image, location, or complete memory. Changes made in either
+interface are visible to the other on refresh; no demonstration records are
+substituted for unavailable data.
+
+Protected thumbnails and full images are fetched only through authenticated
+routes. `variant=thumbnail` returns a bounded server-generated JPEG for gallery
+cards; the phone requests the full protected JPEG only when the user opens the
+viewer. The dashboard viewer uses an authenticated blob URL for authorized
+download and revokes it when closed or removed. Neither interface receives an
+original pre-anonymization frame.
+
+Mobile controls remain TalkBack-labelled and include spoken descriptions,
+loading/empty/error states, search, zoomable image viewing and confirmation for
+every destructive operation. Voice commands can open My Memories or search for
+a saved picture in English and Arabic.
+
 ## Optional ElevenLabs natural voice
 
 Natural voice is paid and doubly opt-in. The API key and voice IDs remain only

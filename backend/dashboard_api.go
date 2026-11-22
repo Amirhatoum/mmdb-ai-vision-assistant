@@ -453,11 +453,24 @@ func handleDashboardMemoryLocation(w http.ResponseWriter, r *http.Request, owner
 }
 
 func handleDashboardMemoryMedia(w http.ResponseWriter, r *http.Request, ownerID, memoryID string) {
-	if !methodAllowed(w, r, http.MethodGet) {
+	if !methodAllowed(w, r, http.MethodGet, http.MethodDelete) {
 		return
 	}
 	if activeMemoryStore == nil || !validUUID(memoryID) {
 		writeJSONError(w, http.StatusNotFound, "protected memory image not found")
+		return
+	}
+	if r.Method == http.MethodDelete {
+		deleted, err := activeMemoryStore.DeleteMedia(r.Context(), ownerID, memoryID)
+		if err != nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "protected memory image deletion failed")
+			return
+		}
+		if !deleted {
+			writeJSONError(w, http.StatusNotFound, "protected memory image not found")
+			return
+		}
+		writeDashboardJSON(w, http.StatusOK, map[string]any{"deleted": true})
 		return
 	}
 	item, found, err := activeMemoryStore.Get(r.Context(), ownerID, memoryID)
@@ -475,7 +488,23 @@ func handleDashboardMemoryMedia(w http.ResponseWriter, r *http.Request, ownerID,
 		writeJSONError(w, http.StatusServiceUnavailable, "protected memory image is unavailable")
 		return
 	}
+	variant := strings.TrimSpace(r.URL.Query().Get("variant"))
+	if variant != "" && variant != "thumbnail" {
+		writeJSONError(w, http.StatusBadRequest, "unsupported protected image variant")
+		return
+	}
+	if variant == "thumbnail" {
+		data, err = protectedMediaThumbnail(data)
+		if err != nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "protected memory thumbnail is unavailable")
+			return
+		}
+		w.Header().Set("X-MMDB-Media-Variant", "thumbnail")
+	} else {
+		w.Header().Set("X-MMDB-Media-Variant", "full")
+	}
 	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.Header().Set("X-MMDB-Privacy-Version", item.RedactionVersion)
 	w.WriteHeader(http.StatusOK)

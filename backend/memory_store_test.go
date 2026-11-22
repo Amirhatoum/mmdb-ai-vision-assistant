@@ -261,6 +261,49 @@ func TestProtectedMediaIsPersistedAndDeletedWithMemory(t *testing.T) {
 	}
 }
 
+func TestProtectedMediaCanBeDeletedWithoutDeletingMemory(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("MMDB_PROTECTED_MEDIA_DIR", filepath.Join(root, "protected"))
+	store, err := newLocalMemoryStore(filepath.Join(root, "memory.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := store.Save(context.Background(), MemoryObservation{
+		OwnerID: memoryOwnerOne, Summary: "Keep this observation.", Source: "test",
+		ProtectedMedia: protectedTestJPEG(t), MediaContentType: "image/jpeg",
+		FaceRedactedAt: time.Now().UTC(), RedactionVersion: "test-redaction-v1",
+	}); err != nil || !saved {
+		t.Fatalf("protected save failed: saved=%v err=%v", saved, err)
+	}
+	items, err := store.List(context.Background(), memoryOwnerOne, 10, 0)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("protected fixture failed: items=%#v err=%v", items, err)
+	}
+	mediaPath, err := protectedMediaPath(items[0].MediaStorageKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := store.DeleteMedia(
+		context.Background(), memoryOwnerTwo, items[0].ID,
+	); err != nil || deleted {
+		t.Fatalf("another owner deleted protected media: deleted=%v err=%v", deleted, err)
+	}
+	if deleted, err := store.DeleteMedia(
+		context.Background(), memoryOwnerOne, items[0].ID,
+	); err != nil || !deleted {
+		t.Fatalf("protected media deletion failed: deleted=%v err=%v", deleted, err)
+	}
+	item, found, err := store.Get(context.Background(), memoryOwnerOne, items[0].ID)
+	if err != nil || !found || item.Summary != "Keep this observation." ||
+		item.MediaStorageKey != "" || item.MediaContentType != "" ||
+		!item.FaceRedactedAt.IsZero() || item.RedactionVersion != "" {
+		t.Fatalf("media deletion damaged or retained metadata: item=%#v found=%v err=%v", item, found, err)
+	}
+	if _, err := os.Stat(mediaPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("protected media bytes survived image-only deletion: %v", err)
+	}
+}
+
 func TestMemoryRejectsUnverifiedImageBytes(t *testing.T) {
 	_, err := prepareMemory(MemoryObservation{
 		OwnerID: memoryOwnerOne, Summary: "Unsafe image.", Source: "test",

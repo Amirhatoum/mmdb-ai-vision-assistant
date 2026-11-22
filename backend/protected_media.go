@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"image"
 	"image/jpeg"
 	"os"
 	"path/filepath"
@@ -121,4 +122,40 @@ func readProtectedMedia(key string) ([]byte, error) {
 		return nil, errors.New("protected media is corrupt")
 	}
 	return data, nil
+}
+
+func protectedMediaThumbnail(data []byte) ([]byte, error) {
+	source, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, errors.New("protected media is corrupt")
+	}
+	bounds := source.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	if width < 1 || height < 1 {
+		return nil, errors.New("protected media dimensions are invalid")
+	}
+	const maximumWidth = 320
+	const maximumHeight = 240
+	scale := 1.0
+	if width > maximumWidth {
+		scale = float64(maximumWidth) / float64(width)
+	}
+	if candidate := float64(maximumHeight) / float64(height); candidate < scale {
+		scale = candidate
+	}
+	targetWidth := max(1, int(float64(width)*scale))
+	targetHeight := max(1, int(float64(height)*scale))
+	thumbnail := image.NewRGBA(image.Rect(0, 0, targetWidth, targetHeight))
+	for y := range targetHeight {
+		sourceY := bounds.Min.Y + y*height/targetHeight
+		for x := range targetWidth {
+			sourceX := bounds.Min.X + x*width/targetWidth
+			thumbnail.Set(x, y, source.At(sourceX, sourceY))
+		}
+	}
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, thumbnail, &jpeg.Options{Quality: 78}); err != nil {
+		return nil, errors.New("protected media thumbnail encoding failed")
+	}
+	return encoded.Bytes(), nil
 }

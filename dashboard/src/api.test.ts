@@ -48,4 +48,24 @@ describe('DashboardApi', () => {
       }),
     )
   })
+
+  it('deletes only the selected protected image through the authenticated route', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(
+      JSON.stringify({ deleted: true }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ))
+
+    const result = await new DashboardApi('signed-token').deleteMemoryMedia(
+      '11111111-1111-4111-8111-111111111111',
+    )
+
+    expect(result.deleted).toBe(true)
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/memories/11111111-1111-4111-8111-111111111111/media',
+      expect.objectContaining({
+        method: 'DELETE',
+        headers: expect.objectContaining({ Authorization: 'Bearer signed-token' }),
+      }),
+    )
+  })
 })

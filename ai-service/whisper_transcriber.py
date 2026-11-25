@@ -107,16 +107,38 @@ class WhisperCppTranscriber:
         language = str(payload.get("result", {}).get("language", "")).strip()
         return text, language
 
-    @staticmethod
-    def wake_prompt(language: str) -> str:
-        if language == "ar":
-            return "ابدأ المساعد. شغّل المساعد. بلّش المساعد. افتح المساعد."
-        if language == "en":
-            return "Start Assistant. Start the assistant. Activate assistant."
-        return (
-            "Start Assistant. Activate assistant. "
-            "ابدأ المساعد. شغّل المساعد. بلّش المساعد. افتح المساعد."
-        )
+    def build_command(
+        self,
+        input_path: Path,
+        output_base: Path,
+        language: str,
+        speech_context: str,
+    ) -> list[str]:
+        # Wake and question turns deliberately decode identically. A
+        # 2026-11-25 probe with the pinned Small Q8_0 model showed that an
+        # initial prompt listing activation phrases makes whisper.cpp emit
+        # those phrases for white noise, hum, clicks and tones (for example
+        # "شغّل المساعد" from noise), which would start the camera without
+        # speech. On Windows the non-ASCII prompt was also mangled to "?".
+        # The context is accepted for routing/telemetry only.
+        del speech_context
+        return [
+            str(self.binary),
+            "-m",
+            str(self.model),
+            "-f",
+            str(input_path),
+            "-l",
+            language,
+            "-t",
+            str(self.threads),
+            "-ng",
+            "-np",
+            "-nt",
+            "-oj",
+            "-of",
+            str(output_base),
+        ]
 
     def transcribe(
         self,
@@ -139,25 +161,9 @@ class WhisperCppTranscriber:
             input_path = temporary_path / "speech.wav"
             output_base = temporary_path / "transcript"
             input_path.write_bytes(audio)
-            command = [
-                str(self.binary),
-                "-m",
-                str(self.model),
-                "-f",
-                str(input_path),
-                "-l",
-                requested_language,
-                "-t",
-                str(self.threads),
-                "-ng",
-                "-np",
-                "-nt",
-                "-oj",
-                "-of",
-                str(output_base),
-            ]
-            if requested_context == "wake":
-                command.extend(["--prompt", self.wake_prompt(requested_language)])
+            command = self.build_command(
+                input_path, output_base, requested_language, requested_context
+            )
             started = time.perf_counter()
             options: dict = {
                 "cwd": str(self.binary.parent),

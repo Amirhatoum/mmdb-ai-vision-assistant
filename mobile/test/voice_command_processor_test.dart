@@ -17,6 +17,33 @@ void main() {
     }
   });
 
+  test('real Whisper noise transcripts never start the assistant', () {
+    // Outputs recorded from the pinned Small Q8_0 model on 2026-11-25 for
+    // white noise, hum, clicks and tones with no speech present.
+    for (final language in ['ar', 'en', 'auto']) {
+      for (final noise in [
+        'و نقوم بعمل',
+        'ونقوم بعمل مجموعة',
+        'سنقوم بعمل',
+        'ლლლლლლლ',
+        '(sizzling)',
+        '(hands clapping)',
+        '(electronic beeping)',
+        'أسيسطان',
+      ]) {
+        final result = VoiceCommandProcessor.process(
+          question: noise,
+          language: language,
+        );
+        expect(
+          result.action,
+          isNot(VoiceCommandAction.startAssistant),
+          reason: '$language: $noise',
+        );
+      }
+    }
+  });
+
   test('routes open-ended visual questions to the unified assistant', () {
     for (final question in [
       'What can you see?',

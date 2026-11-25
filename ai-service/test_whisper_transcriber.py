@@ -46,10 +46,20 @@ class WhisperCppTranscriberTests(unittest.TestCase):
                 ("مرحبا بكم", "ar"),
             )
 
-    def test_wake_prompt_is_language_specific_and_question_safe(self):
-        self.assertIn("ابدأ المساعد", WhisperCppTranscriber.wake_prompt("ar"))
-        self.assertNotIn("Start Assistant", WhisperCppTranscriber.wake_prompt("ar"))
-        self.assertIn("Start Assistant", WhisperCppTranscriber.wake_prompt("en"))
+    def test_wake_context_never_biases_decoding_with_activation_phrases(self):
+        from pathlib import Path
+
+        transcriber = WhisperCppTranscriber(binary="whisper-cli", model="model.bin")
+        for language in ("ar", "en", "auto"):
+            wake = transcriber.build_command(
+                Path("in.wav"), Path("out"), language, "wake"
+            )
+            question = transcriber.build_command(
+                Path("in.wav"), Path("out"), language, "question"
+            )
+            self.assertEqual(wake, question)
+            self.assertNotIn("--prompt", wake)
+            self.assertFalse(any("المساعد" in part for part in wake))
 
     def test_rejects_unknown_speech_context_before_inference(self):
         transcriber = WhisperCppTranscriber(binary="missing", model="missing")

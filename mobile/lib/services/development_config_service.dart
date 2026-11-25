@@ -3,6 +3,15 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+/// Enables the debug-only development token bridge and loopback HTTP.
+///
+/// True in debug builds, and in profile builds compiled for local device
+/// testing with `--dart-define=MMDB_LOCAL_DEVICE_TESTING=true` (AOT code with
+/// release-class frame timing). Always false in release builds.
+const bool localDevelopmentBuild =
+    kDebugMode ||
+    (kProfileMode && bool.fromEnvironment('MMDB_LOCAL_DEVICE_TESTING'));
+
 class DevelopmentConfig {
   final String accessToken;
   final String signalingUrl;
@@ -26,7 +35,8 @@ class DevelopmentConfigService {
   Future<DevelopmentConfig> load() => _cached ??= _load();
 
   Future<DevelopmentConfig> _load() async {
-    if (!kDebugMode || defaultTargetPlatform != TargetPlatform.android) {
+    if (!localDevelopmentBuild ||
+        defaultTargetPlatform != TargetPlatform.android) {
       throw StateError(
         'Runtime development authentication is available only in Android debug builds.',
       );

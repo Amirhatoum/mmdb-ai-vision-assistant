@@ -777,7 +777,8 @@ class WebRTCService {
 
   Future<String> _resolveSignalingUrl() async {
     if (signalingUrl.isNotEmpty) return signalingUrl;
-    if (kDebugMode && defaultTargetPlatform == TargetPlatform.android) {
+    if (localDevelopmentBuild &&
+        defaultTargetPlatform == TargetPlatform.android) {
       final development = await _developmentConfigService.load();
       return development.signalingUrl;
     }
@@ -876,7 +877,9 @@ class WebRTCService {
         throw StateError('Invalid signaling URL');
       }
 
-      if (uri.scheme == 'http' && !kDebugMode && !allowInsecureHttp) {
+      if (uri.scheme == 'http' &&
+          !localDevelopmentBuild &&
+          !allowInsecureHttp) {
         throw StateError('Release builds require HTTPS signaling');
       }
 

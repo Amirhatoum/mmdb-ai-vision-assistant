@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'auth_service.dart';
@@ -103,7 +102,9 @@ class ElevenLabsSpeechOutputProvider implements SpeechOutputProvider {
         (endpoint.scheme != 'https' && endpoint.scheme != 'http')) {
       throw StateError('The natural speech endpoint is invalid.');
     }
-    if (endpoint.scheme == 'http' && !kDebugMode && !_allowInsecureHttp) {
+    if (endpoint.scheme == 'http' &&
+        !localDevelopmentBuild &&
+        !_allowInsecureHttp) {
       throw StateError('Release builds require HTTPS natural speech.');
     }
   }

@@ -37,6 +37,14 @@ android {
             // Production release signing must be supplied by the deployment
             // environment. Never ship an artifact signed with a debug key.
         }
+        // Local device testing: AOT-compiled Flutter (release-class frame
+        // timing) that keeps the debug-only development token bridge and
+        // loopback cleartext. Debug-key signed; never a release artifact.
+        // The JIT debug variant measured 22 FPS with 215 ms p95 frame gaps.
+        maybeCreate("profile").apply {
+            isDebuggable = true
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
 }
 

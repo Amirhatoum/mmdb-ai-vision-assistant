@@ -12,6 +12,12 @@ param(
 
     [switch]$SkipBuildInstall,
 
+    # profile: AOT-compiled local device-testing build (smooth camera preview;
+    # measured 28-29 FPS on the TECNO KF8 versus 22 FPS with long stalls in
+    # debug). debug: JIT build for hot-reload development only.
+    [ValidateSet("profile", "debug")]
+    [string]$BuildMode = "profile",
+
     [ValidateRange(0, 100)]
     [int]$MaximumRenewals = 0
 )
@@ -600,10 +606,19 @@ function Install-MMDBDebugApp {
         if ($LASTEXITCODE -ne 0) {
             throw "Flutter package resolution failed."
         }
-        Write-Host "Building the arm64 Flutter debug app..."
-        & $flutter build apk --debug --target-platform android-arm64 --no-pub
+        Write-Host "Building the arm64 Flutter $BuildMode app..."
+        $buildArguments = @(
+            "build", "apk", "--$BuildMode",
+            "--target-platform", "android-arm64", "--no-pub"
+        )
+        if ($BuildMode -eq "profile") {
+            # Enables the debug-only token bridge and loopback HTTP in this
+            # local testing variant; release builds can never enable them.
+            $buildArguments += "--dart-define=MMDB_LOCAL_DEVICE_TESTING=true"
+        }
+        & $flutter @buildArguments
         if ($LASTEXITCODE -ne 0) {
-            throw "Flutter debug APK build failed."
+            throw "Flutter $BuildMode APK build failed."
         }
     }
     finally {
@@ -611,14 +626,14 @@ function Install-MMDBDebugApp {
     }
 
     $apkPath = Join-Path $mobilePath (
-        "build\app\outputs\flutter-apk\app-debug.apk"
+        "build\app\outputs\flutter-apk\app-$BuildMode.apk"
     )
     if (-not (Test-Path -LiteralPath $apkPath -PathType Leaf)) {
-        throw "Flutter did not produce the expected debug APK."
+        throw "Flutter did not produce the expected $BuildMode APK."
     }
     & $adb -s $SelectedDeviceId install -r -d $apkPath
     if ($LASTEXITCODE -ne 0) {
-        throw "ADB could not install the Flutter debug APK."
+        throw "ADB could not install the Flutter $BuildMode APK."
     }
 }
 

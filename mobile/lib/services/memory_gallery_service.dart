@@ -261,7 +261,8 @@ class MemoryGalleryService {
     if (_configuredSignalingUrl.trim().isNotEmpty) {
       return endpointFromSignaling(Uri.parse(_configuredSignalingUrl));
     }
-    if (kDebugMode && defaultTargetPlatform == TargetPlatform.android) {
+    if (localDevelopmentBuild &&
+        defaultTargetPlatform == TargetPlatform.android) {
       final development = await _developmentConfigService.load();
       return endpointFromSignaling(Uri.parse(development.signalingUrl));
     }
@@ -273,7 +274,9 @@ class MemoryGalleryService {
   static Uri endpointFromSignaling(Uri signaling) {
     if (!signaling.hasAuthority ||
         (signaling.scheme != 'http' && signaling.scheme != 'https') ||
-        (signaling.scheme == 'http' && !kDebugMode && !_allowInsecureHttp)) {
+        (signaling.scheme == 'http' &&
+            !localDevelopmentBuild &&
+            !_allowInsecureHttp)) {
       throw const MemoryGalleryException(
         'The memory gallery backend address is invalid.',
       );
@@ -284,7 +287,9 @@ class MemoryGalleryService {
   static Uri _validatedApiRoot(Uri root) {
     if (!root.hasAuthority ||
         (root.scheme != 'http' && root.scheme != 'https') ||
-        (root.scheme == 'http' && !kDebugMode && !_allowInsecureHttp)) {
+        (root.scheme == 'http' &&
+            !localDevelopmentBuild &&
+            !_allowInsecureHttp)) {
       throw const MemoryGalleryException(
         'The memory gallery backend address is invalid.',
       );

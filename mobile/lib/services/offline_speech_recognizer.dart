@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
@@ -91,7 +90,9 @@ class OfflineSpeechRecognizer {
         (endpoint.scheme != 'https' && endpoint.scheme != 'http')) {
       throw StateError('The offline transcription endpoint is invalid.');
     }
-    if (endpoint.scheme == 'http' && !kDebugMode && !_allowInsecureHttp) {
+    if (endpoint.scheme == 'http' &&
+        !localDevelopmentBuild &&
+        !_allowInsecureHttp) {
       throw StateError('Release builds require HTTPS transcription.');
     }
   }

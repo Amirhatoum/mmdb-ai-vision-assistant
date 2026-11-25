@@ -17,6 +17,7 @@ import '../services/resource_cleanup_guidance.dart';
 import '../services/speech_service.dart';
 import '../services/startup_failure_guidance.dart';
 import '../services/voice_input_failure_guidance.dart';
+import '../services/ui_strings.dart';
 import '../services/voice_command_processor.dart';
 import '../services/voice_language_policy.dart';
 import '../services/voice_retry_budget.dart';
@@ -90,6 +91,10 @@ class _CameraScreenState extends State<CameraScreen>
   // accessibility live region does not flip between idle and listening.
   bool _wakeArmed = false;
   final VoiceRetryBudget _voiceRetryBudget = VoiceRetryBudget();
+  // Languages for which the installed phone recognizer reported no language
+  // pack. Idle wake then stays on Whisper alone instead of retrying a backup
+  // that cannot work (observed on the TECNO KF8 for Arabic).
+  final Set<String> _phoneWakeFallbackUnavailable = <String>{};
   bool _offlineWakeReady = false;
   bool _offlineWakeUnavailable = false;
   bool _naturalVoiceEnabled = false;
@@ -144,6 +149,8 @@ class _CameraScreenState extends State<CameraScreen>
       _voiceState == VoiceInteractionState.understanding;
 
   bool get _voiceSpeaking => _voiceState == VoiceInteractionState.speaking;
+
+  UiStrings get _ui => UiStrings.forLanguage(_effectiveInterfaceLanguage);
 
   String get _effectiveInterfaceLanguage =>
       _speechLanguage == 'auto' ? _lastInteractionLanguage : _speechLanguage;
@@ -446,7 +453,14 @@ class _CameraScreenState extends State<CameraScreen>
               _liveTranscript = '';
             });
             await _startAssistant();
-          } else if (!phoneOnly) {
+          } else if (!phoneOnly &&
+              !_phoneWakeFallbackUnavailable.contains(
+                VoiceLanguagePolicy.responseLanguage(
+                  preference: _speechLanguage,
+                  utterance: question,
+                  fallback: _lastInteractionLanguage,
+                ),
+              )) {
             final detectedLanguage = VoiceLanguagePolicy.responseLanguage(
               preference: _speechLanguage,
               utterance: question,
@@ -471,8 +485,14 @@ class _CameraScreenState extends State<CameraScreen>
             message,
             language: _effectiveInterfaceLanguage,
           );
+          if (phoneOnly &&
+              guidance.kind == VoiceInputFailureKind.languageUnavailable) {
+            _phoneWakeFallbackUnavailable.add(language);
+          }
+          // The phone recognizer is only a second opinion for idle wake; its
+          // failures must not end Whisper wake listening.
           final retry = _voiceRetryBudget.allowRetry(
-            retryable: guidance.retryable,
+            retryable: guidance.retryable || phoneOnly,
           );
           if (!retry) terminalFailure = true;
           setState(() {
@@ -3596,18 +3616,22 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Widget _buildStatusOverlay() {
-    final cameraStatus = _assistantActive ? 'Camera on' : 'Camera off';
-    final microphoneStatus = microphoneStatusLabel(
-      assistantActive: _assistantActive,
-      voiceListening: _voiceListening,
-      wakeArmed: _wakeArmed,
-      handsFreeEnabled: _handsFreeEnabled,
-      appInForeground: _appInForeground,
-      speechMuted: _speechMuted,
+    final ui = _ui;
+    final cameraStatus = _assistantActive ? ui.cameraOn : ui.cameraOff;
+    final microphoneStatus = ui.microphone(
+      microphoneStatusLabel(
+        assistantActive: _assistantActive,
+        voiceListening: _voiceListening,
+        wakeArmed: _wakeArmed,
+        handsFreeEnabled: _handsFreeEnabled,
+        appInForeground: _appInForeground,
+        speechMuted: _speechMuted,
+      ),
     );
+    final status = ui.status(_status);
     return Semantics(
       liveRegion: true,
-      label: '$_status. $cameraStatus. $microphoneStatus.',
+      label: '$status. $cameraStatus. $microphoneStatus.',
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
@@ -3629,7 +3653,7 @@ class _CameraScreenState extends State<CameraScreen>
             ),
             const SizedBox(height: 3),
             Text(
-              _status,
+              status,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(color: Color(0xFFBFDBFE), fontSize: 13),
@@ -3656,11 +3680,11 @@ class _CameraScreenState extends State<CameraScreen>
                       ? Icons.cloud_done_outlined
                       : Icons.cloud_off_outlined,
                   text: _connectionReady
-                      ? 'Connected'
+                      ? ui.connected
                       : _connectionRecovering ||
                             _connectionRecoveryTimer != null
-                      ? 'Reconnecting'
-                      : 'Disconnected',
+                      ? ui.reconnecting
+                      : ui.disconnected,
                   active: _connectionReady,
                 ),
               ],
@@ -3672,6 +3696,7 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Widget _buildPrimaryControls(bool busy) {
+    final ui = _ui;
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -3686,9 +3711,7 @@ class _CameraScreenState extends State<CameraScreen>
             width: double.infinity,
             child: Semantics(
               button: true,
-              label: _assistantActive
-                  ? 'Stop Assistant and release camera resources'
-                  : 'Start Assistant and camera',
+              label: _assistantActive ? ui.stopSemantics : ui.startSemantics,
               child: ElevatedButton.icon(
                 onPressed: busy || !_rendererReady
                     ? null
@@ -3702,15 +3725,15 @@ class _CameraScreenState extends State<CameraScreen>
                 ),
                 label: Text(
                   _isStarting
-                      ? 'Connecting...'
+                      ? ui.connecting
                       : _isStopping
-                      ? 'Stopping...'
+                      ? ui.stopping
                       : _connectionRecovering ||
                             _connectionRecoveryTimer != null
-                      ? 'Stop reconnecting'
+                      ? ui.stopReconnecting
                       : _assistantActive
-                      ? 'Stop Assistant'
-                      : 'Start Assistant',
+                      ? ui.stopAssistant
+                      : ui.startAssistant,
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _assistantActive
@@ -3743,7 +3766,7 @@ class _CameraScreenState extends State<CameraScreen>
                       ? _cancelVoiceInput
                       : _startVoiceInput,
                   icon: Icon(_voiceListening ? Icons.mic_off : Icons.mic),
-                  label: Text(_voiceListening ? 'Cancel' : 'Ask'),
+                  label: Text(_voiceListening ? ui.cancel : ui.ask),
                 ),
               ),
               const SizedBox(width: 8),
@@ -3754,7 +3777,7 @@ class _CameraScreenState extends State<CameraScreen>
                       ? _readText
                       : null,
                   icon: const Icon(Icons.document_scanner_outlined),
-                  label: Text(_ocrPending ? 'Reading' : 'Read'),
+                  label: Text(_ocrPending ? ui.reading : ui.read),
                 ),
               ),
               const SizedBox(width: 8),
@@ -3762,7 +3785,7 @@ class _CameraScreenState extends State<CameraScreen>
                 child: OutlinedButton.icon(
                   onPressed: _showAssistantControls,
                   icon: const Icon(Icons.tune),
-                  label: const Text('More'),
+                  label: Text(ui.more),
                 ),
               ),
             ],
@@ -3776,10 +3799,11 @@ class _CameraScreenState extends State<CameraScreen>
     final answer = _lastVoiceAnswer;
     final ocr = _ocrText;
     if (answer == null && ocr == null) return const SizedBox.shrink();
-    final text = answer ?? (ocr!.isEmpty ? 'No readable text found.' : ocr);
+    final ui = _ui;
+    final text = answer ?? (ocr!.isEmpty ? ui.noReadableText : ocr);
     final label = answer == null
-        ? 'Recognized text: $text'
-        : 'Assistant answer: $text';
+        ? ui.recognizedText(text)
+        : ui.assistantAnswer(text);
     return Semantics(
       liveRegion: true,
       label: label,
@@ -3818,9 +3842,9 @@ class _CameraScreenState extends State<CameraScreen>
                   _renderer,
                   objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
                 )
-              : const Center(
+              : Center(
                   child: Text(
-                    'Camera is off',
+                    _ui.cameraIsOff,
                     style: TextStyle(color: Colors.white70, fontSize: 18),
                   ),
                 ),
@@ -3859,10 +3883,10 @@ class _CameraScreenState extends State<CameraScreen>
                   const Spacer(),
                   _buildPrimaryControls(busy),
                   const SizedBox(height: 5),
-                  const Text(
-                    'Assistive AI can be wrong. Continue using your usual mobility aids.',
+                  Text(
+                    _ui.disclaimer,
                     textAlign: TextAlign.center,
-                    style: TextStyle(
+                    style: const TextStyle(
                       color: Colors.white,
                       backgroundColor: Color(0xB3000000),
                       fontSize: 11,
@@ -3880,46 +3904,59 @@ class _CameraScreenState extends State<CameraScreen>
   @override
   Widget build(BuildContext context) {
     final busy = _isStarting || _isStopping || _resourceCleanupFailed;
+    final ui = _ui;
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF0F172A),
-      extendBody: true,
-      body: IndexedStack(
-        index: _destination.index,
-        children: [
-          _buildAssistantDestination(busy),
-          _buildMemoriesDestination(),
-          _buildSettingsDestination(),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        key: const Key('primary-navigation'),
-        selectedIndex: _destination.index,
-        backgroundColor: const Color(0xF20F172A),
-        indicatorColor: const Color(0xFF1D4ED8),
-        labelTextStyle: WidgetStateProperty.all(
-          const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+    return Directionality(
+      textDirection: ui.arabic ? TextDirection.rtl : TextDirection.ltr,
+      child: Scaffold(
+        backgroundColor: const Color(0xFF0F172A),
+        extendBody: true,
+        body: IndexedStack(
+          index: _destination.index,
+          children: [
+            _buildAssistantDestination(busy),
+            _buildMemoriesDestination(),
+            _buildSettingsDestination(),
+          ],
         ),
-        onDestinationSelected: (index) {
-          setState(() => _destination = MMDBDestination.values[index]);
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.visibility_outlined, color: Colors.white70),
-            selectedIcon: Icon(Icons.visibility, color: Colors.white),
-            label: 'Assistant',
+        bottomNavigationBar: NavigationBar(
+          key: const Key('primary-navigation'),
+          selectedIndex: _destination.index,
+          backgroundColor: const Color(0xF20F172A),
+          indicatorColor: const Color(0xFF1D4ED8),
+          labelTextStyle: WidgetStateProperty.all(
+            const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.photo_library_outlined, color: Colors.white70),
-            selectedIcon: Icon(Icons.photo_library, color: Colors.white),
-            label: 'My Memories',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined, color: Colors.white70),
-            selectedIcon: Icon(Icons.settings, color: Colors.white),
-            label: 'Settings',
-          ),
-        ],
+          onDestinationSelected: (index) {
+            setState(() => _destination = MMDBDestination.values[index]);
+          },
+          destinations: [
+            NavigationDestination(
+              icon: const Icon(
+                Icons.visibility_outlined,
+                color: Colors.white70,
+              ),
+              selectedIcon: const Icon(Icons.visibility, color: Colors.white),
+              label: ui.assistantTab,
+            ),
+            NavigationDestination(
+              icon: const Icon(
+                Icons.photo_library_outlined,
+                color: Colors.white70,
+              ),
+              selectedIcon: const Icon(
+                Icons.photo_library,
+                color: Colors.white,
+              ),
+              label: ui.memoriesTab,
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.settings_outlined, color: Colors.white70),
+              selectedIcon: const Icon(Icons.settings, color: Colors.white),
+              label: ui.settingsTab,
+            ),
+          ],
+        ),
       ),
     );
   }

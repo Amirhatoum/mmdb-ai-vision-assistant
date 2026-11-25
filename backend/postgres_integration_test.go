@@ -133,9 +133,10 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 		if embeddingErr != nil {
 			t.Fatalf("real document embedding failed: %v", embeddingErr)
 		}
+		// Production embeds the expanded query (see expandMemoryQuery).
 		queryEmbedding, embeddingErr := requestMemoryEmbedding(
 			ctx,
-			"أين حقيبة الظهر الحمراء؟",
+			expandMemoryQuery("أين حقيبة الظهر الحمراء؟"),
 			"query",
 		)
 		if embeddingErr != nil {
@@ -171,7 +172,7 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 			realResult.Items[0].Observation.Source != "integration:multilingual-e5" {
 			t.Fatalf("real multilingual pgvector retrieval failed: result=%#v err=%v", realResult, searchErr)
 		}
-		if realResult.Items[0].Score < 0.35 {
+		if realResult.Items[0].Score < semanticMemoryMinimumScore {
 			t.Fatalf("real multilingual semantic score is too low: %.4f", realResult.Items[0].Score)
 		}
 		t.Logf(

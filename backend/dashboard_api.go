@@ -377,7 +377,7 @@ func handleDashboardMemories(w http.ResponseWriter, r *http.Request, ownerID str
 		var vector []float64
 		model := ""
 		if memoryEmbeddingsEnabled() {
-			embedding, err := requestMemoryEmbedding(ctx, query, "query")
+			embedding, err := requestMemoryEmbedding(ctx, expandMemoryQuery(query), "query")
 			if err == nil {
 				vector, model = embedding.Values, embedding.Model
 			}

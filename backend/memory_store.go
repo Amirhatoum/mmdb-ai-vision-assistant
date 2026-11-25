@@ -520,9 +520,6 @@ func rankMemoryItems(
 				continue
 			}
 			score = cosineSimilarity(embedding, item.Embedding)
-			if score < 0.35 {
-				continue
-			}
 		} else {
 			score = lexicalMemoryScore(query, item)
 			if score <= 0 {
@@ -537,6 +534,9 @@ func rankMemoryItems(
 		}
 		return results[i].Score > results[j].Score
 	})
+	if mode == "semantic" {
+		results = relevantSemanticMatches(query, results, limit)
+	}
 	if len(results) > limit {
 		results = results[:limit]
 	}
@@ -1002,7 +1002,7 @@ func (s *postgresMemoryStore) Search(
 				WHERE owner_id = $1 AND expires_at > now()
 				  AND embedding IS NOT NULL AND embedding_model = $3
 				ORDER BY embedding <=> $2::vector
-				LIMIT $4`, ownerID, embeddingLiteral(embedding), embeddingModel, limit)
+				LIMIT $4`, ownerID, embeddingLiteral(embedding), embeddingModel, semanticCandidateLimit(limit))
 			if err != nil {
 				return err
 			}
@@ -1014,9 +1014,7 @@ func (s *postgresMemoryStore) Search(
 					return err
 				}
 				semanticAvailable = true
-				if score >= 0.35 {
-					matches = append(matches, MemoryMatch{Observation: item, Score: score})
-				}
+				matches = append(matches, MemoryMatch{Observation: item, Score: score})
 			}
 			return rows.Err()
 		})
@@ -1024,7 +1022,10 @@ func (s *postgresMemoryStore) Search(
 			return MemorySearchResult{}, err
 		}
 		if semanticAvailable {
-			return MemorySearchResult{Mode: "semantic", Items: matches}, nil
+			return MemorySearchResult{
+				Mode:  "semantic",
+				Items: relevantSemanticMatches(query, matches, limit),
+			}, nil
 		}
 	}
 	return rankMemoryItems(items, query, nil, "", limit), nil

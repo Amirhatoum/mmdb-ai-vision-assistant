@@ -566,7 +566,7 @@ func (s *VisionSession) runMemorySearch(
 	model := ""
 	_, sessionConsent, _, _ := s.memoryPreferences()
 	if semanticConsent && sessionConsent && memoryEmbeddingsEnabled() {
-		embedding, err := requestMemoryEmbedding(ctx, query, "query")
+		embedding, err := requestMemoryEmbedding(ctx, expandMemoryQuery(query), "query")
 		if err == nil {
 			vector = embedding.Values
 			model = embedding.Model

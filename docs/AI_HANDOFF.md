@@ -4,7 +4,34 @@ Authoritative hand-over between the AI engineers (OpenAI Codex and Claude
 Code). Read with [`FINAL_ACCEPTANCE_MATRIX.md`](FINAL_ACCEPTANCE_MATRIX.md).
 Git history, source and test evidence take precedence over chat summaries.
 
-## Current state — 2026-11-25 (Claude, release-stabilisation session)
+## Update — 2026-11-26 (owner's device findings, ElevenLabs, UX)
+
+| Commit | Change | Evidence |
+| --- | --- | --- |
+| `860e19c` | **Restart bug**: an alert or typed question stopped the question recogniser silently, leaving "listening" with no microphone owner, so re-arming was skipped until an unrelated reset (Settings). Re-arm when no recogniser runs + `HandsFreeWatchdog`; recorders no longer pause forever on audio focus; barge-in uses 2.5 s windows and finds stop words beside the echoed answer; "assistant stop" / "المساعد وقف" recognised; WebRTC keeps 540x960 | TECNO: 10 consecutive start/stop cycles (camera released, wake re-armed ~1 s each, traced), background/return re-arms; typed question re-arms; preview ~30 fps (p95 50 ms) with 540x960 at the server (was 270x480) |
+| `b2013d6` | Protected-media volume was root-owned: backend could not save protected images or the voice usage counter. Dockerfile fix; live empty volume re-owned | Usage file now written; volume had 0 files |
+| `e7796eb` | ElevenLabs via backend only: `/api/v1/voices`, `/api/v1/profile` (RLS `assistant_profiles`, migration `db/init/002_…` applied additively to the live DB), gender default pairing, manual override, speed/style, response cache; Flutter Settings voice panel; playback stop no longer hangs | Male → Matilda, Female → Brian on the TECNO, stored per account; sample played 3.4 s (mixer frame count); Arabic answer 0.88 s, cache hit 0.2 s |
+| `8ef8bd0` | Doors/walls/stairs via local YOLOE-26n on general and structure questions | TECNO: "I can see a chair in the center. There appears to be a door ahead." |
+
+**ElevenLabs key:** authenticates and synthesises, but lacks `voices_read`
+and `user_read`, so voices cannot be listed. Catalog voices are ElevenLabs
+premade voices verified by synthesis with this key (Whisper CER 0.00–0.07 on
+short MSA/Lebanese sentences): Matilda (female), Brian (male), River
+(neutral), Daniel (male). Config lives only in the Git-ignored `.env`
+(`ELEVENLABS_VOICE_CATALOG`, key copied from the live `.env`, never printed).
+Characters used in testing: about 450 (224 voice selection + backend tests).
+
+**YOLO measurement:** COCO128 YOLO11n mAP50 0.620 at 270 px vs 0.680 at
+540 px (imgsz 640); imgsz 768 did not help (0.604 / 0.662).
+
+**Still needs a person:** spoken barge-in ("stop" during an answer), voice
+"assistant stop" timing, Arabic hands-free questions, natural-voice
+listening quality, wall-only scenes.
+
+Running images: backend `981d4b9a…` (code `8ef8bd0`), ai-service unchanged
+`dd84ee69…`. Phone: profile APK from the working tree at `8ef8bd0`.
+
+## Earlier state — 2026-11-25 (Claude, release-stabilisation session)
 
 | Item | Value |
 | --- | --- |

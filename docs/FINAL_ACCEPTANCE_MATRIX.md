@@ -10,6 +10,26 @@ built from `de9eba7` (mobile code unchanged since). “Live stack” means the
 running Docker services listed in `AI_HANDOFF.md`. Room audio is ambient
 speech/noise near the phone, not a test person.
 
+## 2026-11-26 additions (device findings round)
+
+| Area | Item | Status | Evidence |
+| --- | --- | --- | --- |
+| Restart | Start → Stop → Start without navigation, 10 cycles | PASS (button) | TECNO traced: camera released, wake re-armed ~1 s every cycle |
+| Restart | Re-arm after backgrounding | PASS | TECNO: paused stop, wake mic back in 1 s |
+| Restart | Voice start/stop cycles | NOT TESTED | Needs a person speaking |
+| Hands-free | No stuck "listening" after alert/typed question | PASS | Device re-arm after typed questions; watchdog tests |
+| Interrupt | Stop during an answer | NOT TESTED (spoken) / PASS (logic) | 2.5 s barge-in windows observed; residual stop-word tests |
+| Voice | "assistant stop" / "المساعد وقف" | PASS (parser) | `barge_in_stop_test.dart` |
+| ElevenLabs | Key stays server-side | PASS | Voices/profile responses tested; no key in Flutter |
+| ElevenLabs | Male→female, female→male default, manual override | PASS | TECNO Settings + DB row; Go/Flutter tests |
+| ElevenLabs | Playback reaches phone | PASS | Sample 3.4 s rendered by the mixer |
+| ElevenLabs | Arabic naturalness by ear | NOT TESTED | Whisper CER proxy only |
+| ElevenLabs | Voice listing | BLOCKED | Key lacks `voices_read` |
+| Vision | Objects beyond people | PASS | TECNO: bottles, vase, chair answers |
+| Vision | Door / wall | PASS (door, device) / NOT TESTED (wall-only) | "There appears to be a door ahead." |
+| Camera | Preview smoothness with 540x960 analysis | PASS | ~30 fps, p95 50 ms |
+| Storage | Protected-media volume writable | PASS | Usage file written |
+
 ## Release acceptance scenario (owner's 14 steps)
 
 | # | Step | Status | Evidence / gap |

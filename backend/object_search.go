@@ -102,11 +102,14 @@ func parseObjectSearchTarget(question string) (objectSearchTarget, bool) {
 	return objectSearchTarget{}, false
 }
 
-func validateObjectSearchResult(result *ObjectSearchResult, expected string) error {
+func validateObjectSearchResult(result *ObjectSearchResult, expected ...string) error {
+	sameQuery := result != nil && len(result.Query) == len(expected)
+	for index := 0; sameQuery && index < len(expected); index++ {
+		sameQuery = result.Query[index] == expected[index]
+	}
 	if result == nil || result.Provider != "ultralytics-yoloe" ||
 		result.Model != "yoloe-26n-seg" || result.ProcessingMS < 0 ||
-		result.ProcessingMS > 120000 || len(result.Query) != 1 ||
-		result.Query[0] != expected || len(result.Matches) > 20 ||
+		result.ProcessingMS > 120000 || !sameQuery || len(result.Matches) > 20 ||
 		len(result.Limitations) > 500 {
 		return errors.New("invalid object-search response metadata")
 	}
@@ -130,12 +133,20 @@ func callObjectSearch(
 	target objectSearchTarget,
 	frame RawFrame,
 ) (ObjectSearchResult, error) {
+	return callObjectSearchTerms(ctx, []string{target.Prompt}, frame)
+}
+
+func callObjectSearchTerms(
+	ctx context.Context,
+	terms []string,
+	frame RawFrame,
+) (ObjectSearchResult, error) {
 	var result ObjectSearchResult
 	jpegData, err := encodeSelectedFrame(frame)
 	if err != nil {
 		return result, err
 	}
-	query, err := json.Marshal([]string{target.Prompt})
+	query, err := json.Marshal(terms)
 	if err != nil {
 		return result, err
 	}
@@ -195,7 +206,7 @@ func callObjectSearch(
 	if err := json.Unmarshal(data, &result); err != nil {
 		return result, err
 	}
-	if err := validateObjectSearchResult(&result, target.Prompt); err != nil {
+	if err := validateObjectSearchResult(&result, terms...); err != nil {
 		return ObjectSearchResult{}, err
 	}
 	return result, nil

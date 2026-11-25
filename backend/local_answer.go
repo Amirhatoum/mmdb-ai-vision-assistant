@@ -12,7 +12,7 @@ import (
 // relations ("on the table"), safety, or classes outside that list.
 
 const (
-	localAnswerMinimumConfidence  = 0.40
+	localAnswerMinimumConfidence  = 0.35
 	localAnswerUncertainBelow     = 0.55
 	localAnswerMaximumClassGroups = 6
 )

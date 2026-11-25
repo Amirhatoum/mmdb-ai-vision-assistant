@@ -358,6 +358,15 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 			fmt.Println("On-demand local object search unavailable; using continuous detector:", err)
 			notice = "On-demand local object search was unavailable; this answer uses the smaller continuous detector."
 		}
+	} else if !(query.AllowCloud && cloudQuestionsEnabled()) && shouldSearchStructures(query.Question) {
+		ctx, cancel := context.WithTimeout(s.ctx, 4*time.Second)
+		structures, err := searchStructures(ctx, snapshot.frame)
+		cancel()
+		if err == nil {
+			answer = mergeStructureAnswer(query.Question, answer, structures, query.Language == "ar")
+		} else if s.ctx.Err() == nil {
+			fmt.Println("Door/wall/stairs search unavailable; using continuous detector:", err)
+		}
 	} else if query.AllowCloud && cloudQuestionsEnabled() {
 		ctx, cancel := context.WithTimeout(s.ctx, 25*time.Second)
 		providerAnswer, err := callQuestionProvider(ctx, query, snapshot, now)

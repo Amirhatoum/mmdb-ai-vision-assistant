@@ -84,6 +84,10 @@ class _CameraScreenState extends State<CameraScreen>
   bool _dashboardLiveBusy = false;
   bool _handsFreeEnabled = true;
   bool _handsFreeArming = false;
+  // True while idle wake activation owns (or is between turns of) the
+  // microphone. It stays set across the short gaps between wake turns so the
+  // accessibility live region does not flip between idle and listening.
+  bool _wakeArmed = false;
   bool _offlineWakeReady = false;
   bool _offlineWakeUnavailable = false;
   bool _naturalVoiceEnabled = false;
@@ -378,6 +382,7 @@ class _CameraScreenState extends State<CameraScreen>
       if (mounted && session == _sessionId) {
         setState(() {
           _offlineWakeReady = true;
+          _wakeArmed = true;
           _voiceStatus = 'Say Start Assistant';
         });
       }
@@ -408,6 +413,7 @@ class _CameraScreenState extends State<CameraScreen>
     _handsFreeArming = true;
     final session = _sessionId;
     final language = recognitionLanguage ?? _speechLanguage;
+    var terminalFailure = false;
     try {
       await speechService.listen(
         language: language,
@@ -461,24 +467,36 @@ class _CameraScreenState extends State<CameraScreen>
             message,
             language: _effectiveInterfaceLanguage,
           );
+          if (!guidance.retryable) terminalFailure = true;
           setState(() {
             _voiceStatus = language == 'ar'
                 ? 'قل ابدأ المساعد أو استخدم زر البدء'
                 : 'Say Start Assistant or use the start button';
             _voiceError = guidance.displayMessage;
+            if (!guidance.retryable) _wakeArmed = false;
           });
           if (guidance.retryable) {
             _scheduleHandsFreeListening(const Duration(seconds: 2));
           }
         },
       );
+      if (mounted &&
+          session == _sessionId &&
+          !_assistantActive &&
+          !terminalFailure &&
+          !_wakeArmed) {
+        setState(() => _wakeArmed = true);
+      }
     } catch (error) {
       if (mounted && session == _sessionId) {
         final guidance = VoiceInputFailureGuidance.from(
           error,
           language: _effectiveInterfaceLanguage,
         );
-        setState(() => _voiceError = guidance.displayMessage);
+        setState(() {
+          _voiceError = guidance.displayMessage;
+          if (!guidance.retryable) _wakeArmed = false;
+        });
         if (guidance.retryable) {
           _scheduleHandsFreeListening(const Duration(seconds: 2));
         }
@@ -3566,9 +3584,14 @@ class _CameraScreenState extends State<CameraScreen>
 
   Widget _buildStatusOverlay() {
     final cameraStatus = _assistantActive ? 'Camera on' : 'Camera off';
-    final microphoneStatus = _voiceListening
-        ? 'Microphone listening'
-        : 'Microphone idle';
+    final microphoneStatus = microphoneStatusLabel(
+      assistantActive: _assistantActive,
+      voiceListening: _voiceListening,
+      wakeArmed: _wakeArmed,
+      handsFreeEnabled: _handsFreeEnabled,
+      appInForeground: _appInForeground,
+      speechMuted: _speechMuted,
+    );
     return Semantics(
       liveRegion: true,
       label: '$_status. $cameraStatus. $microphoneStatus.',
@@ -3912,4 +3935,27 @@ class _StatusIndicator extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Spoken/visible microphone state for the status live region.
+///
+/// Idle hands-free activation records audio to detect "Start Assistant", so
+/// it must never be announced as idle. The wake state is reported from the
+/// armed flag rather than the momentary recorder state, which briefly drops
+/// between wake turns and would otherwise make TalkBack repeat the region.
+String microphoneStatusLabel({
+  required bool assistantActive,
+  required bool voiceListening,
+  required bool wakeArmed,
+  required bool handsFreeEnabled,
+  required bool appInForeground,
+  required bool speechMuted,
+}) {
+  if (assistantActive) {
+    return voiceListening ? 'Microphone listening' : 'Microphone idle';
+  }
+  if (wakeArmed && handsFreeEnabled && appInForeground && !speechMuted) {
+    return 'Microphone listening for Start Assistant';
+  }
+  return 'Microphone idle';
 }

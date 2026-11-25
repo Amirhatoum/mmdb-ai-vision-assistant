@@ -1,0 +1,5 @@
+# Shell and SQL files run inside Linux containers; a CRLF checkout on
+# Windows broke db/init/000_roles.sh ("cannot execute: required file not
+# found") when initialising a fresh database.
+*.sh text eol=lf
+*.sql text eol=lf

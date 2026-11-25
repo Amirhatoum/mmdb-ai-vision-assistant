@@ -34,6 +34,7 @@ services:
       MMDB_WHISPER_CPP_BINARY: ${MMDB_WHISPER_CPP_BINARY:-/models/models/whisper.cpp/runtime-linux/whisper-cli}
       MMDB_WHISPER_MODEL_PATH: ${MMDB_WHISPER_MODEL_PATH:-/models/models/whisper.cpp/ggml-small-q8_0.bin}
       MMDB_WHISPER_THREADS: ${MMDB_WHISPER_THREADS:-4}
+      MMDB_WHISPER_FAST_DECODING: ${MMDB_WHISPER_FAST_DECODING:-true}
       PADDLEOCR_DETECTION_MODEL_DIR: ${PADDLEOCR_DETECTION_MODEL_DIR:-/models/models/paddleocr/PP-OCRv5_mobile_det_infer}
       PADDLEOCR_RECOGNITION_MODEL_DIR: ${PADDLEOCR_RECOGNITION_MODEL_DIR:-/models/models/paddleocr/arabic_PP-OCRv5_mobile_rec_infer}
       PADDLEOCR_ENGLISH_RECOGNITION_MODEL_DIR: ${PADDLEOCR_ENGLISH_RECOGNITION_MODEL_DIR:-/models/models/paddleocr/en_PP-OCRv5_mobile_rec_infer}

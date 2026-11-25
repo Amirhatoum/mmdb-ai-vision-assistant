@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import subprocess
 import sys
@@ -54,6 +55,22 @@ class WhisperCppTranscriber:
             max(int(os.getenv("MMDB_WHISPER_TIMEOUT_SECONDS", "45")), 5),
             90,
         )
+        # Fast decoding sizes the encoder window to the clip (whisper.cpp
+        # otherwise always encodes 30 s) and decodes greedily. On 24 FLEURS
+        # Arabic clips (5-8.5 s) in the 8-CPU AI container: median 6000 ->
+        # 2853 ms, max 9026 -> 3846 ms, CER 0.117 -> 0.132. Beam search with
+        # the reduced window produced a 19 s runaway decode, so the two are
+        # only offered together. Set MMDB_WHISPER_FAST_DECODING=false to
+        # restore full-window beam decoding.
+        self.fast_decoding = os.getenv(
+            "MMDB_WHISPER_FAST_DECODING", "true"
+        ).strip().lower() not in {"0", "false", "no", "off"}
+
+    @staticmethod
+    def audio_context(duration_seconds: float) -> int:
+        """Encoder frames for a clip: 50 per second plus a 128-frame margin."""
+        frames = int(math.ceil(max(duration_seconds, 0.0) * 50)) + 128
+        return min(max(frames, 256), 1500)
 
     def status(self) -> dict:
         binary_ready = self.binary.is_file()
@@ -113,6 +130,7 @@ class WhisperCppTranscriber:
         output_base: Path,
         language: str,
         speech_context: str,
+        duration_seconds: float | None = None,
     ) -> list[str]:
         # Wake and question turns deliberately decode identically. A
         # 2026-11-25 probe with the pinned Small Q8_0 model showed that an
@@ -122,6 +140,11 @@ class WhisperCppTranscriber:
         # speech. On Windows the non-ASCII prompt was also mangled to "?".
         # The context is accepted for routing/telemetry only.
         del speech_context
+        decoding: list[str] = []
+        if self.fast_decoding:
+            decoding = ["-bs", "1", "-bo", "1"]
+            if duration_seconds is not None:
+                decoding += ["-ac", str(self.audio_context(duration_seconds))]
         return [
             str(self.binary),
             "-m",
@@ -138,6 +161,7 @@ class WhisperCppTranscriber:
             "-oj",
             "-of",
             str(output_base),
+            *decoding,
         ]
 
     def transcribe(
@@ -162,7 +186,11 @@ class WhisperCppTranscriber:
             output_base = temporary_path / "transcript"
             input_path.write_bytes(audio)
             command = self.build_command(
-                input_path, output_base, requested_language, requested_context
+                input_path,
+                output_base,
+                requested_language,
+                requested_context,
+                duration_seconds=duration,
             )
             started = time.perf_counter()
             options: dict = {

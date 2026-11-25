@@ -66,6 +66,34 @@ class WhisperCppTranscriberTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "context"):
             transcriber.transcribe(make_wave(), "ar", "background")
 
+    def test_fast_decoding_sizes_encoder_window_and_decodes_greedily(self):
+        from pathlib import Path
+
+        transcriber = WhisperCppTranscriber(binary="whisper-cli", model="model.bin")
+        transcriber.fast_decoding = True
+        command = transcriber.build_command(
+            Path("in.wav"), Path("out"), "ar", "question", duration_seconds=3.0
+        )
+        self.assertEqual(command[command.index("-ac") + 1], "278")
+        self.assertEqual(command[command.index("-bs") + 1], "1")
+        self.assertEqual(command[command.index("-bo") + 1], "1")
+
+    def test_audio_context_is_bounded(self):
+        self.assertEqual(WhisperCppTranscriber.audio_context(0.2), 256)
+        self.assertEqual(WhisperCppTranscriber.audio_context(30.0), 1500)
+        self.assertEqual(WhisperCppTranscriber.audio_context(60.0), 1500)
+
+    def test_full_window_beam_decoding_can_be_restored(self):
+        from pathlib import Path
+
+        transcriber = WhisperCppTranscriber(binary="whisper-cli", model="model.bin")
+        transcriber.fast_decoding = False
+        command = transcriber.build_command(
+            Path("in.wav"), Path("out"), "ar", "question", duration_seconds=3.0
+        )
+        self.assertNotIn("-ac", command)
+        self.assertNotIn("-bs", command)
+
 
 if __name__ == "__main__":
     unittest.main()

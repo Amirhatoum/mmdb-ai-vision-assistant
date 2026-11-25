@@ -3851,9 +3851,11 @@ class _CameraScreenState extends State<CameraScreen>
         ColoredBox(
           color: Colors.black,
           child: _assistantActive && _rendererReady
-              ? RTCVideoView(
-                  _renderer,
-                  objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+              ? RepaintBoundary(
+                  child: RTCVideoView(
+                    _renderer,
+                    objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                  ),
                 )
               : Center(
                   child: Text(
@@ -3945,8 +3947,17 @@ class _CameraScreenState extends State<CameraScreen>
           index: _destination.index,
           children: [
             _buildAssistantDestination(busy),
-            _buildMemoriesDestination(),
-            _buildSettingsDestination(),
+            // Off-screen pages are not rebuilt on every detection or freshness
+            // tick (~3/s during a live session); that UI-thread work stalled
+            // the camera preview on the TECNO KF8.
+            if (_destination == MMDBDestination.memories)
+              _buildMemoriesDestination()
+            else
+              const SizedBox.shrink(),
+            if (_destination == MMDBDestination.settings)
+              _buildSettingsDestination()
+            else
+              const SizedBox.shrink(),
           ],
         ),
         bottomNavigationBar: NavigationBar(

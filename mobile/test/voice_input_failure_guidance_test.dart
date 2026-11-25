@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/services/offline_speech_recognizer.dart';
 import 'package:mobile/services/voice_input_failure_guidance.dart';
 
 void main() {
@@ -78,4 +79,36 @@ void main() {
     expect(guidance.spokenMessage, contains('حاول'));
     expect(guidance.spokenMessage, isNot(contains('timeout')));
   });
+
+  test('Arabic no-speech outcomes keep hands-free listening armed', () {
+    // Exact messages produced by the Whisper and phone recognizers. Before
+    // this fix they were classified unavailable/terminal, so one silent
+    // Arabic wake turn permanently stopped hands-free activation on device.
+    for (final message in [
+      OfflineSpeechRecognizer.noSpeechMessage('ar'),
+      'لم يتم التعرّف على كلام. تحقق من الميكروفون، ثم حاول مجدداً أو اكتب سؤالك.',
+      'لم يتم التعرّف على كلام. حاول في مكان أهدأ أو اكتب سؤالك.',
+    ]) {
+      for (final language in ['ar', 'en']) {
+        final guidance = VoiceInputFailureGuidance.from(
+          message,
+          language: language,
+        );
+        expect(guidance.kind, VoiceInputFailureKind.transient, reason: message);
+        expect(guidance.retryable, isTrue, reason: message);
+      }
+    }
+  });
+
+  test(
+    'missing Arabic recognizer language is reported as a language failure',
+    () {
+      final guidance = VoiceInputFailureGuidance.from(
+        'لغة عربية للتعرّف على الكلام غير مثبّتة على هذا الهاتف. ثبّت حزمة العربية أو استخدم السؤال المكتوب.',
+        language: 'ar',
+      );
+      expect(guidance.kind, VoiceInputFailureKind.languageUnavailable);
+      expect(guidance.retryable, isFalse);
+    },
+  );
 }

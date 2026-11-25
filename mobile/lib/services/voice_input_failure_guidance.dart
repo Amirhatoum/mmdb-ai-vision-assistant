@@ -23,7 +23,12 @@ class VoiceInputFailureGuidance {
     required String language,
   }) {
     final arabic = language.toLowerCase().startsWith('ar');
-    final normalized = error.toString().toLowerCase();
+    // Arabic recognizer messages carry optional diacritics (for example the
+    // shadda in "مثبّتة"); strip them so one marker matches every spelling.
+    final normalized = error.toString().toLowerCase().replaceAll(
+      RegExp('[\u064B-\u065F\u0670]'),
+      '',
+    );
 
     // Do not treat every message containing "microphone" as a permission
     // failure. Android recorders commonly report transient conditions such as
@@ -47,7 +52,8 @@ class VoiceInputFailureGuidance {
 
     if (normalized.contains('locale') ||
         normalized.contains('language pack') ||
-        normalized.contains('not installed')) {
+        normalized.contains('not installed') ||
+        normalized.contains('غير مثبتة')) {
       final message = arabic
           ? 'لغة التعرّف على الكلام غير مثبتة على الهاتف. ثبّت حزمة اللغة، أو استخدم السؤال المكتوب.'
           : 'The speech-recognition language is not installed. Install the language pack or use the typed question.';
@@ -72,6 +78,9 @@ class VoiceInputFailureGuidance {
       'interrupted',
       'failed to start recording',
       'recorder is already',
+      // Arabic no-speech outcomes from the Whisper and phone recognizers.
+      // Without these, one silent Arabic wake turn ended hands-free.
+      'لم يتم التعرف على كلام',
     };
     if (transientMarkers.any(normalized.contains)) {
       final message = arabic

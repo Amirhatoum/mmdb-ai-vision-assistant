@@ -1,6 +1,6 @@
 # MMDB Vision completion progress
 
-Last updated: 2026-11-22
+Last updated: 2026-11-25
 Branch: `beast-mode-upgrade`
 
 This file is the continuity ledger for the full-product implementation. A
@@ -574,6 +574,65 @@ than represented by mocks or configuration alone.
   closes the reproducible computer-side audit, not physical or production
   acceptance.
 
+## 2026-11-25 physical-device corrective pass
+
+- [x] Accept the corrected TECNO KF8 result that voice interruption is working.
+  English/Arabic interruption commands, answer-generation cancellation, TTS
+  cancellation, generation-scoped recovery and the existing barge-in tests were
+  preserved. No interruption implementation was rewritten in this pass.
+- [x] Reproduce and repair the hands-free no-speech stall. The offline recognizer
+  returns bounded messages containing `no speech` or `not recognized`, but the
+  mobile failure classifier did not mark either form transient, so an otherwise
+  enabled automatic listener ended in a terminal idle state. Both forms are now
+  retryable. On the installed TECNO build, six independent microphone sessions
+  started after successive no-speech outcomes without an Ask-button tap. The
+  five-consecutive-human-spoken-question protocol remains open; this evidence
+  proves automatic rearming, not acoustic recognition quality.
+- [x] Close the Detection-tab/question-answer freshness mismatch without changing
+  YOLO. Flutter deliberately displays the latest detections for ten seconds,
+  while Go previously discarded them from answers after five seconds; the
+  periodic frame selector can itself wait five seconds before inference. Go now
+  accepts reliable detections for the same ten-second window while continuing
+  to require a frame no older than five seconds for frame-dependent cloud or
+  search requests. A regression test proves a seven-second visible laptop still
+  grounds the local answer.
+- [x] Remove two avoidable live-pipeline bottlenecks. The phone capture request is
+  restored to a fluid 24 FPS ideal / 30 FPS maximum while FFmpeg keeps its
+  independent two-FPS decode bound. Continuous YOLO publications no longer
+  enqueue embeddings and PostgreSQL writes; persistent observations are created
+  only by explicit Remember/OCR actions. During the final installed-APK session,
+  Go received 29.53 VP8 FPS, FFmpeg decoded 1.99 FPS, and all 54 selected frames
+  produced 54 results with zero selected-frame queue drops. Capture-to-result
+  inference was 60 ms median, 69.6 ms average and 48-127 ms range. Database
+  count/latest timestamp stayed unchanged throughout the live camera session.
+- [x] Diagnose the current missing-photo report without weakening privacy. The
+  TECNO Settings screen reports `Protected snapshot storage is off`, recent
+  PostgreSQL observations have no `media_storage_key`, and no protected bytes
+  exist to retrieve. The authenticated mobile/dashboard thumbnail and full-image
+  paths remain covered by their existing tests. No preview was fabricated, no
+  original frame was exposed, and consent was not changed automatically. A new
+  physical save/view/delete run remains required after the user explicitly opts
+  into protected snapshots.
+- [x] Restore the configured local semantic runtime. The retained AI container
+  predated embedding support and lacked both Transformers and the read-only
+  model mount. Only `ai-service` was rebuilt/recreated; PostgreSQL, backend and
+  dashboard IDs remained unchanged. Health now reports local multilingual E5
+  available at 768 dimensions, and a real authenticated request returned 768
+  values in 162 ms. The rebuilt authenticated detector also returned the test
+  chair at 0.896 confidence in 273 ms warm. Existing phone records correctly
+  remain text-only because they were saved while embeddings returned 503; they
+  are not relabeled as semantic. The phone disconnected from wireless ADB
+  before a new explicit observation and fresh GPS round trip could be completed.
+- [x] Pass the final hardware-independent gate from the corrective source: Go
+  test/vet/build; Ruff, bytecode compilation and all 51 Python tests; Flutter
+  analysis and all 130 mobile tests; dashboard TypeScript checking, all 13
+  tests, production build and zero production vulnerabilities; Compose/host
+  validation; and the isolated authenticated fallback audit. The installed
+  157,536,816-byte APK has SHA-256
+  `B3B57FE8180C81174C7358D07A59B34E6B56012CC4DD611B68FD59959D86F65C`.
+  The live AI, backend, dashboard and database services are healthy. This is a
+  validated corrective checkpoint, not an end-to-end completion declaration.
+
 ## Mandatory Beast Mode reconciliation
 
 - Priorities 1 through 10 have complete computer-side implementation and
@@ -589,19 +648,20 @@ than represented by mocks or configuration alone.
   retained, YOLO26 is selectable while the locally stronger YOLO11 remains the
   default, and unsupported hazard labels remain silent rather than being
   inferred from unrelated classes.
-- The unified command implementation and isolated current-source validation are
-  complete. The deliberately preserved backend container is older than the
-  dashboard API and is now reported as incompatible. Updating it requires the
-  documented explicit application-only Compose migration; no end-to-end
-  completion is declared before that migration and physical acceptance.
+- The unified command implementation, current backend/dashboard deployment and
+  isolated current-source validation are complete. The local embedding runtime
+  is now current as well. No end-to-end completion is declared before the
+  remaining physical spoken-question, explicit protected-image, semantic/GPS,
+  TalkBack and production acceptance work.
 
 ## Active implementation work
 
-- [ ] Execute `docs/TECNO_KF8_ARABIC_VOICE_ACCEPTANCE.md` on the unlocked TECNO
-  KF8: real Arabic/English activation and stop, Arabic questions/answers/TTS,
-  follow-ups, environmental noise, speaker/headset barge-in latency,
-  audio-focus, camera continuity and failure recovery. Host tests do not close
-  this item.
+- [ ] Finish `docs/TECNO_KF8_ARABIC_VOICE_ACCEPTANCE.md` on the unlocked TECNO
+  KF8. Voice interruption is confirmed working and the corrective APK rearmed
+  six no-speech sessions automatically. Five consecutive human-spoken questions,
+  Arabic/English acoustic quality, follow-ups, environmental noise,
+  speaker/headset latency, audio focus and failure recovery remain. Host tests
+  do not close these items.
 - [x] Complete the Priority 2 accessible Assistant / My Memories / Settings
   navigation, camera-screen simplification and concise local answers.
 - [x] Complete Priority 3 semantic memory with a real local multilingual model,
@@ -650,24 +710,18 @@ than represented by mocks or configuration alone.
   Arabic checkpoint. Arabic foreground start therefore uses bounded private
   Whisper Small Q8_0 first and the installed phone recognizer as fallback.
   Real TECNO dialect/noise/latency acceptance is still required.
-- An Android device was reachable over ADB on 2026-11-19; automated APK
-  install/launch, manifest/permission checks and crash-log inspection passed,
-  but the secure lock screen prevented visual, spoken and audible acceptance.
-  It disconnected before the 2026-11-20 build could be installed. No iOS
-  device is connected.
+- The unlocked TECNO KF8 was reachable over wireless ADB on 2026-11-25. The
+  corrective APK installed without clearing app data; interruption remained
+  working, automatic no-speech rearming and live WebRTC/YOLO performance were
+  observed, and the device privacy settings were inspected. Wireless ADB then
+  disconnected before the post-embedding explicit semantic/GPS/protected-image
+  workflows could run. No iOS device is connected.
 - Production TLS/TURN, signing, deployment identity and secret-manager values
   are not available.
 - No trusted production dashboard identity issuer or account-login contract is
   available. Bearer validation remains production-safe; the new cookie issuer
   is deliberately absent unless explicitly enabled on a loopback development
   host.
-- The preserved Compose backend container is healthy but predates the
-  authenticated dashboard API: direct and dashboard-proxied system requests
-  both return HTTP 404. `mmdb.ps1 status` exposes this mismatch and `start`
-  exits nonzero. The documented `-RecreateApplication` migration would rebuild
-  only backend/dashboard and preserve AI, PostgreSQL and named volumes, but it
-  was not run because this continuation was required to retain full protected
-  container identities.
 - Flutter analysis/tests and arm64 sherpa APK packaging pass, but packaging
   reports that `flutter_tts`, `flutter_webrtc` and `record_android` must
   eventually migrate away from applying the Kotlin Gradle Plugin before a
@@ -683,20 +737,22 @@ than represented by mocks or configuration alone.
 
 ## Exact next actions
 
-1. Review and execute the explicit `mmdb.ps1 start -NoPhone
-   -RecreateApplication` migration when changing the protected backend ID is
-   authorized; then prove cookie login and real dashboard API/gallery access
-   through the live Compose proxy.
-2. Execute `docs/TECNO_KF8_BEAST_MODE_ACCEPTANCE.md` on an unlocked TECNO KF8,
-   including Arabic voice/interruption, TalkBack, fresh GPS, privacy toggles,
-   reconnect persistence and device performance. Do not convert host evidence
-   into a hardware claim.
-3. Provision the iOS and production deployment prerequisites (device/signing,
+1. Reconnect the unlocked TECNO KF8 and complete five consecutive spoken
+   questions without touching Ask, including a YOLO-grounded answer and an
+   interruption during TTS. Preserve the now-working interruption path.
+2. With each privacy switch enabled only by the user, explicitly save a new
+   semantic observation with a fresh GPS fix and a protected snapshot; recall
+   it in English and Arabic, view it in Flutter and React, delete location and
+   image independently, then delete the observation. Do not infer this result
+   from host integration evidence.
+3. Finish TalkBack, headset/noise, reconnect, CPU/RAM and battery acceptance in
+   `docs/TECNO_KF8_BEAST_MODE_ACCEPTANCE.md`.
+4. Provision the iOS and production deployment prerequisites (device/signing,
    trusted identity, TLS/TURN and managed secrets) and run their acceptance
    gates; do not invent local substitutes.
-4. Expand localized sign and hazard evaluation only with licensed, labeled
+5. Expand localized sign and hazard evaluation only with licensed, labeled
    day/night/weather data; keep failed and unsupported classes explicit.
-5. Replace research-only model assets before any commercial deployment.
+6. Replace research-only model assets before any commercial deployment.
 
 ## Acquired model ledger
 

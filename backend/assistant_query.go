@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	assistantFrameMaxAge = 5 * time.Second
-	assistantAnswerLimit = 1200
+	assistantFrameMaxAge     = 5 * time.Second
+	assistantDetectionMaxAge = 10 * time.Second
+	assistantAnswerLimit     = 1200
 )
 
 type AssistantContextTurn struct {
@@ -149,7 +150,7 @@ func arabicObjectName(name string) string {
 
 func freshDetections(snapshot assistantSnapshot, now time.Time) []Detection {
 	if snapshot.detectionsAt.IsZero() ||
-		now.Sub(snapshot.detectionsAt) > assistantFrameMaxAge ||
+		now.Sub(snapshot.detectionsAt) > assistantDetectionMaxAge ||
 		snapshot.detectionsAt.After(now.Add(2*time.Second)) {
 		return nil
 	}

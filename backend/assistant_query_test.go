@@ -61,6 +61,23 @@ func TestLocalAssistantAnswerIsGroundedAndDirectional(t *testing.T) {
 	}
 }
 
+func TestLocalAssistantAnswerUsesDetectionWhileFlutterStillShowsIt(t *testing.T) {
+	now := time.Now().UTC()
+	answer := localAssistantAnswer(
+		AssistantQuery{Question: "What can you see?", Language: "en"},
+		assistantSnapshot{
+			detectionsAt: now.Add(-7 * time.Second),
+			detections: DetectionResult{Objects: []Detection{{
+				Name: "laptop", Confidence: 0.92,
+			}}},
+		},
+		now,
+	)
+	if !strings.Contains(answer.Answer, "laptop") || answer.Source != "local:yolo" {
+		t.Fatalf("visible detection was not used by the answer: %#v", answer)
+	}
+}
+
 func TestLocalAssistantAnswerPreservesArabicLanguage(t *testing.T) {
 	now := time.Now().UTC()
 	answer := localAssistantAnswer(

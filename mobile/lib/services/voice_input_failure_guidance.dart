@@ -56,6 +56,8 @@ class VoiceInputFailureGuidance {
     const transientMarkers = {
       'no_match',
       'no match',
+      'no speech',
+      'not recognized',
       'speech_timeout',
       'timeout',
       'network',

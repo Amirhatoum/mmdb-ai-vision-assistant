@@ -740,6 +740,16 @@ class VisualMemoryRememberResult {
 }
 
 class WebRTCService {
+  @visibleForTesting
+  static Map<String, dynamic> cameraVideoConstraints() => {
+    'facingMode': 'environment',
+    'width': {'ideal': 1280},
+    'height': {'ideal': 720},
+    // Keep the local preview fluid. Go independently downsamples decoded
+    // video to 2 fps and retains only one pending inference frame.
+    'frameRate': {'ideal': 24, 'max': 30},
+  };
+
   final AuthService _authService;
   final DevelopmentConfigService _developmentConfigService;
   final SignalingPreflightService _signalingPreflightService;
@@ -1086,15 +1096,7 @@ class WebRTCService {
 
       final stream = await navigator.mediaDevices.getUserMedia({
         'audio': false,
-        'video': {
-          'facingMode': 'environment',
-          // Prefer enough source detail for printed text while allowing the
-          // device to fall back. Go still samples decoded video at 2 fps and
-          // keeps only one pending inference frame.
-          'width': {'ideal': 1280},
-          'height': {'ideal': 720},
-          'frameRate': {'ideal': 15, 'max': 20},
-        },
+        'video': cameraVideoConstraints(),
       });
       if (connectionGeneration != _connectionGeneration) {
         for (final track in stream.getTracks()) {

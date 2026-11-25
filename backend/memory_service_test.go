@@ -67,6 +67,32 @@ func TestCurrentMemoryObservationRejectsStaleOrEmptyEvidence(t *testing.T) {
 	}
 }
 
+func TestPublishingLiveDetectionsDoesNotPersistWithoutExplicitRemember(t *testing.T) {
+	store, err := newLocalMemoryStore(filepath.Join(t.TempDir(), "memory.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := activeMemoryStore
+	activeMemoryStore = store
+	t.Cleanup(func() { activeMemoryStore = previous })
+
+	session := &VisionSession{
+		ctx: context.Background(), userID: memoryOwnerOne, memoryEnabled: true,
+	}
+	now := time.Now().UTC()
+	session.publishDetections(DetectionResult{Objects: []Detection{{
+		Name: "laptop", Confidence: 0.94,
+	}}}, now, now)
+
+	items, err := store.List(context.Background(), memoryOwnerOne, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("continuous detections persisted private history: %#v", items)
+	}
+}
+
 func TestMemoryEmbeddingProviderDefaultsLocalAndAllowsGemini(t *testing.T) {
 	t.Setenv("MMDB_EMBEDDING_PROVIDER", "")
 	if provider := memoryEmbeddingProvider(); provider != "local" {

@@ -133,7 +133,9 @@ func (s *VisionSession) publishDetections(
 	s.latestDetectionAt = capturedAt
 	s.latestDetectionProcessedAt = processedAt
 	s.stateMu.Unlock()
-	s.maybeRememberDetections(result, capturedAt)
+	// Live detections are ephemeral. Persistent observations are created only
+	// by an explicit remember request (or an explicit OCR request), never by
+	// the continuous camera pipeline.
 	objects := result.Objects
 	if objects == nil {
 		objects = []Detection{}

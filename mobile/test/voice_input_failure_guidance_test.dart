@@ -34,6 +34,18 @@ void main() {
     expect(guidance.retryable, isTrue);
   });
 
+  test('offline no-speech results keep hands-free listening retryable', () {
+    for (final message in <String>[
+      'No speech was recognized. Try again or type your question.',
+      'Speech was not recognized by the local service.',
+    ]) {
+      final guidance = VoiceInputFailureGuidance.from(message, language: 'en');
+
+      expect(guidance.kind, VoiceInputFailureKind.transient);
+      expect(guidance.retryable, isTrue);
+    }
+  });
+
   test('unknown engine details are replaced with safe guidance', () {
     final guidance = VoiceInputFailureGuidance.from(
       'vendor engine crashed in /private/data/path',

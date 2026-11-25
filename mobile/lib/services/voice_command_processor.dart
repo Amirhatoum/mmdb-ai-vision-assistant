@@ -234,6 +234,9 @@ class VoiceCommandProcessor {
       .replaceAll('ى', 'ي')
       .replaceAll('ؤ', 'و')
       .replaceAll('ئ', 'ي')
+      // Arabic punctuation (، ؛ ؟ ٪ ۔) sits inside the Arabic block, so it
+      // must be removed explicitly or "شو مكتوب؟" never matches a command.
+      .replaceAll(RegExp(r'[\u060c\u061b\u061f\u066a-\u066d\u06d4]'), ' ')
       .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06ff]+'), ' ')
       .trim()
       .replaceAll(RegExp(r'\s+'), ' ');

@@ -5,6 +5,9 @@ class VoiceBargeInPolicy {
   static String _normalize(String value) => value
       .toLowerCase()
       .replaceAll(RegExp(r'[\u0640\u064b-\u065f\u0670]'), '')
+      // Arabic punctuation is inside the Arabic block; strip it so an echoed
+      // answer ending in "،" or "؟" is still recognised as the assistant's.
+      .replaceAll(RegExp(r'[\u060c\u061b\u061f\u066a-\u066d\u06d4]'), ' ')
       .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06ff]+'), ' ')
       .trim()
       .replaceAll(RegExp(r'\s+'), ' ');

@@ -53,4 +53,16 @@ void main() {
       isNull,
     );
   });
+
+  test('Arabic echo with Arabic punctuation does not interrupt', () {
+    const answer = 'أرى شخص على اليسار، وكرسي في الوسط، وطاولة على اليمين.';
+    expect(
+      VoiceBargeInPolicy.acceptedTranscript(
+        transcript: 'شخص على اليسار وكرسي في الوسط',
+        spokenAnswer: answer,
+        language: 'ar',
+      ),
+      isNull,
+    );
+  });
 }

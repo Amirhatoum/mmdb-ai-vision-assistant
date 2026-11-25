@@ -4,6 +4,7 @@ import unittest
 
 import numpy as np
 
+from depth_estimator import configured_input_size
 from perception_engine import (
     PerceptionEngine,
     serialize_ground_segmentation,
@@ -164,6 +165,19 @@ class PerceptionContractTests(unittest.TestCase):
         )
         self.assertTrue(all(region["confidence"] == 0.0 for region in result["regions"]))
         self.assertEqual(result["centerPathCoverage"], 1.0)
+
+
+class DepthInputSizeTests(unittest.TestCase):
+    def test_defaults_to_measured_phone_frame_size(self):
+        self.assertEqual(configured_input_size(""), 392)
+        self.assertEqual(configured_input_size("not-a-number"), 392)
+
+    def test_is_bounded_and_patch_aligned(self):
+        self.assertEqual(configured_input_size("10"), 224)
+        self.assertEqual(configured_input_size("9999"), 518)
+        self.assertEqual(configured_input_size("400"), 392)
+        for value in ("224", "300", "392", "518"):
+            self.assertEqual(configured_input_size(value) % 14, 0)
 
 
 if __name__ == "__main__":

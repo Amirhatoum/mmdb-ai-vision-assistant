@@ -20,6 +20,7 @@ services:
       MMDB_TRAFFIC_SIGN_MODEL_PATH: ${MMDB_TRAFFIC_SIGN_MODEL_PATH-/models/models/traffic-signs/streetsignsense-yolo12n.pt}
       MMDB_SEGMENTATION_MODEL_PATH: ${MMDB_SEGMENTATION_MODEL_PATH-/models/models/yolo26-semantic/yolo26n-sem.pt}
       MMDB_DEPTH_MODEL_PATH: ${MMDB_DEPTH_MODEL_PATH-/models/models/depth-anything-v2-small}
+      MMDB_DEPTH_INPUT_SIZE: ${MMDB_DEPTH_INPUT_SIZE:-392}
       MMDB_YOLOE_MODEL_PATH: ${MMDB_YOLOE_MODEL_PATH-/models/models/yoloe-26/yoloe-26n-seg.pt}
       MMDB_YOLOE_TEXT_ENCODER_PATH: ${MMDB_YOLOE_TEXT_ENCODER_PATH-/models/models/yoloe-26/mobileclip2_b.ts}
       MMDB_FACE_MODEL_PATH: /models/${MMDB_FACE_MODEL_FILE:-face_detection_yunet_2026may.onnx}
@@ -69,7 +70,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "4.0"
+          cpus: "${MMDB_AI_CPUS:-4.0}"
           memory: 6G
 
   backend:

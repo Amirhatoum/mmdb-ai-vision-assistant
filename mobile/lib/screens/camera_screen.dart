@@ -19,6 +19,7 @@ import '../services/startup_failure_guidance.dart';
 import '../services/voice_input_failure_guidance.dart';
 import '../services/voice_command_processor.dart';
 import '../services/voice_language_policy.dart';
+import '../services/voice_retry_budget.dart';
 import '../services/voice_turn_recovery.dart';
 import '../services/webrtc_service.dart';
 import 'memory_gallery_view.dart';
@@ -88,6 +89,7 @@ class _CameraScreenState extends State<CameraScreen>
   // microphone. It stays set across the short gaps between wake turns so the
   // accessibility live region does not flip between idle and listening.
   bool _wakeArmed = false;
+  final VoiceRetryBudget _voiceRetryBudget = VoiceRetryBudget();
   bool _offlineWakeReady = false;
   bool _offlineWakeUnavailable = false;
   bool _naturalVoiceEnabled = false;
@@ -357,6 +359,7 @@ class _CameraScreenState extends State<CameraScreen>
         onKeyword: (keyword) async {
           if (!mounted || session != _sessionId || _assistantActive) return;
           if (keyword == 'START ASSISTANT') {
+            _voiceRetryBudget.reset();
             setState(() {
               _voiceStatus = 'Start Assistant detected locally';
               _liveTranscript = '';
@@ -432,6 +435,7 @@ class _CameraScreenState extends State<CameraScreen>
         },
         onQuestion: (question) async {
           if (!mounted || session != _sessionId || _assistantActive) return;
+          _voiceRetryBudget.reset();
           final command = VoiceCommandProcessor.process(
             question: question,
             language: language,
@@ -467,15 +471,18 @@ class _CameraScreenState extends State<CameraScreen>
             message,
             language: _effectiveInterfaceLanguage,
           );
-          if (!guidance.retryable) terminalFailure = true;
+          final retry = _voiceRetryBudget.allowRetry(
+            retryable: guidance.retryable,
+          );
+          if (!retry) terminalFailure = true;
           setState(() {
             _voiceStatus = language == 'ar'
                 ? 'قل ابدأ المساعد أو استخدم زر البدء'
                 : 'Say Start Assistant or use the start button';
             _voiceError = guidance.displayMessage;
-            if (!guidance.retryable) _wakeArmed = false;
+            if (!retry) _wakeArmed = false;
           });
-          if (guidance.retryable) {
+          if (retry) {
             _scheduleHandsFreeListening(const Duration(seconds: 2));
           }
         },
@@ -493,11 +500,14 @@ class _CameraScreenState extends State<CameraScreen>
           error,
           language: _effectiveInterfaceLanguage,
         );
+        final retry = _voiceRetryBudget.allowRetry(
+          retryable: guidance.retryable,
+        );
         setState(() {
           _voiceError = guidance.displayMessage;
-          if (!guidance.retryable) _wakeArmed = false;
+          if (!retry) _wakeArmed = false;
         });
-        if (guidance.retryable) {
+        if (retry) {
           _scheduleHandsFreeListening(const Duration(seconds: 2));
         }
       }
@@ -761,6 +771,7 @@ class _CameraScreenState extends State<CameraScreen>
             ? _handleAutomaticVoiceError(message, session, turn)
             : _handleVoiceError(message, session, turn),
         onQuestion: (question) {
+          _voiceRetryBudget.reset();
           unawaited(() async {
             if (automatic) {
               if (!await _beginVoiceExplicitResponse(session, turn)) return;
@@ -788,7 +799,7 @@ class _CameraScreenState extends State<CameraScreen>
     _finishVoiceTurn(
       session,
       turn,
-      guidance.retryable
+      _voiceRetryBudget.allowRetry(retryable: guidance.retryable)
           ? VoiceTurnOutcome.retryableFailure
           : VoiceTurnOutcome.terminalInputFailure,
       rearmDelay: const Duration(seconds: 2),
@@ -811,7 +822,7 @@ class _CameraScreenState extends State<CameraScreen>
         guidance.spokenMessage,
         session,
         turn,
-        retryable: guidance.retryable,
+        retryable: _voiceRetryBudget.allowRetry(retryable: guidance.retryable),
       ),
     );
   }
@@ -2107,6 +2118,7 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Future<void> _startAssistant() async {
+    _voiceRetryBudget.reset();
     await _preferencesReady;
     if (!mounted) return;
     if (!_rendererReady ||
@@ -2403,6 +2415,7 @@ class _CameraScreenState extends State<CameraScreen>
   }) async {
     if (_isStopping) return;
 
+    _voiceRetryBudget.reset();
     _handsFreeTimer?.cancel();
     _cancelConnectionRecovery();
     final stopSession = ++_sessionId;

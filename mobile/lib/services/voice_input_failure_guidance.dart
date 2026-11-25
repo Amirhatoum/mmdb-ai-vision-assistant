@@ -38,7 +38,8 @@ class VoiceInputFailureGuidance {
         normalized.contains('permission_denied') ||
         normalized.contains('not allowed') ||
         normalized.contains('record_audio') ||
-        normalized.contains('denied')) {
+        normalized.contains('denied') ||
+        normalized.contains('رفض إذن')) {
       final message = arabic
           ? 'إذن الميكروفون مطلوب. فعّله من إعدادات الهاتف، أو استخدم السؤال المكتوب.'
           : 'Microphone permission is required. Enable it in phone settings or use the typed question.';
@@ -53,6 +54,7 @@ class VoiceInputFailureGuidance {
     if (normalized.contains('locale') ||
         normalized.contains('language pack') ||
         normalized.contains('not installed') ||
+        normalized.contains('error_language') ||
         normalized.contains('غير مثبتة')) {
       final message = arabic
           ? 'لغة التعرّف على الكلام غير مثبتة على الهاتف. ثبّت حزمة اللغة، أو استخدم السؤال المكتوب.'
@@ -81,6 +83,15 @@ class VoiceInputFailureGuidance {
       // Arabic no-speech outcomes from the Whisper and phone recognizers.
       // Without these, one silent Arabic wake turn ended hands-free.
       'لم يتم التعرف على كلام',
+      'مشغولة',
+      'اتصال بالشبكة',
+      // Android SpeechRecognizer codes that clear on their own, commonly seen
+      // when the phone recognizer starts right after another microphone
+      // owner is released. VoiceRetryBudget bounds repeated failures.
+      'error_client',
+      'error_audio',
+      'error_server',
+      'error_too_many_requests',
     };
     if (transientMarkers.any(normalized.contains)) {
       final message = arabic

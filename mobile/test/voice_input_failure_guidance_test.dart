@@ -111,4 +111,33 @@ void main() {
       expect(guidance.retryable, isFalse);
     },
   );
+
+  test('transient Android recognizer codes re-arm within the retry budget', () {
+    for (final code in [
+      'Speech recognition failed. You can type your question. Code: error_client',
+      'Speech recognition failed. You can type your question. Code: error_audio',
+      'Speech recognition failed. You can type your question. Code: error_server_disconnected',
+      'فشل التعرّف على الكلام. يمكنك كتابة سؤالك. الرمز: error_client',
+      'خدمة التعرّف على الكلام مشغولة. انتظر لحظة ثم حاول مجدداً.',
+      'تحتاج خدمة التعرّف على الكلام إلى اتصال بالشبكة أو حزمة لغة تعمل دون إنترنت.',
+    ]) {
+      final guidance = VoiceInputFailureGuidance.from(code, language: 'ar');
+      expect(guidance.retryable, isTrue, reason: code);
+    }
+  });
+
+  test('Arabic permission denial and unsupported language stay terminal', () {
+    final permission = VoiceInputFailureGuidance.from(
+      'تم رفض إذن الميكروفون. فعّله من إعدادات التطبيق، أو اكتب سؤالك.',
+      language: 'ar',
+    );
+    expect(permission.kind, VoiceInputFailureKind.microphonePermission);
+    expect(permission.retryable, isFalse);
+    final language = VoiceInputFailureGuidance.from(
+      'Speech recognition failed. Code: error_language_unavailable',
+      language: 'en',
+    );
+    expect(language.kind, VoiceInputFailureKind.languageUnavailable);
+    expect(language.retryable, isFalse);
+  });
 }

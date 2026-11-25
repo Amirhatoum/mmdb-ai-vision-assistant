@@ -72,6 +72,7 @@ class SpeechService {
     OfflineSpeechRecognizer? offlineSpeechRecognizer,
     OfflineSpeechRecognizer? bargeInSpeechRecognizer,
     this.phoneSpeechFallback,
+    this.phoneFallbackStartupTimeout = const Duration(seconds: 8),
   }) : _output = outputProvider ?? FlutterTtsSpeechOutputProvider(),
        _naturalOutput =
            naturalOutputProvider ?? ElevenLabsSpeechOutputProvider(),
@@ -84,6 +85,7 @@ class SpeechService {
   final OfflineSpeechRecognizer _offlineInput;
   final OfflineSpeechRecognizer _bargeInInput;
   final PhoneSpeechFallback? phoneSpeechFallback;
+  final Duration phoneFallbackStartupTimeout;
   final SpeechTranscriptAccumulator _transcript = SpeechTranscriptAccumulator();
 
   Timer? _recognitionFinalizationTimer;
@@ -132,6 +134,8 @@ class SpeechService {
 
   Future<void> listen({
     required String language,
+    String context = 'question',
+    bool phoneOnly = false,
     required void Function(String question) onQuestion,
     void Function(String transcript, bool isFinal)? onTranscript,
     void Function(String status)? onStatus,
@@ -141,9 +145,21 @@ class SpeechService {
     await stopSpeaking();
     if (isListening || _recognitionSessionActive) await stopListening();
 
+    if (phoneOnly) {
+      await _startPhoneFallbackSafely(
+        language: language,
+        onQuestion: onQuestion,
+        onTranscript: onTranscript,
+        onStatus: onStatus,
+        onError: onError,
+      );
+      return;
+    }
+
     try {
       await _offlineInput.listen(
         language: language,
+        context: context,
         onStatus: (status) => onStatus?.call(status),
         onResult: (transcript) {
           onTranscript?.call(transcript, true);
@@ -170,6 +186,35 @@ class SpeechService {
     }
   }
 
+  /// Starts one installed-phone recognition turn without first recording a
+  /// private Whisper utterance. Idle wake activation uses this after Whisper
+  /// heard speech but did not return a supported activation command.
+  Future<void> listenWithPhoneFallback({
+    required String language,
+    required void Function(String question) onQuestion,
+    void Function(String transcript, bool isFinal)? onTranscript,
+    void Function(String status)? onStatus,
+    void Function(String message)? onError,
+  }) async {
+    if (_closed) throw StateError('Speech service is closed.');
+    await stopSpeaking();
+    if (isListening || _recognitionSessionActive) {
+      try {
+        await stopListening();
+      } catch (_) {
+        // Every microphone owner was attempted. A remaining platform-busy
+        // result is surfaced through the bounded fallback error callback.
+      }
+    }
+    await _startPhoneFallbackSafely(
+      language: language,
+      onQuestion: onQuestion,
+      onTranscript: onTranscript,
+      onStatus: onStatus,
+      onError: onError,
+    );
+  }
+
   Future<void> _startPhoneFallbackSafely({
     required String language,
     required void Function(String question) onQuestion,
@@ -179,8 +224,9 @@ class SpeechService {
   }) async {
     try {
       final fallback = phoneSpeechFallback;
+      late final Future<void> startup;
       if (fallback != null) {
-        await fallback(
+        startup = fallback(
           language: language,
           onQuestion: onQuestion,
           onTranscript: onTranscript,
@@ -188,7 +234,7 @@ class SpeechService {
           onError: onError,
         );
       } else {
-        await _listenWithPhoneFallback(
+        startup = _listenWithPhoneFallback(
           language: language,
           onQuestion: onQuestion,
           onTranscript: onTranscript,
@@ -196,6 +242,7 @@ class SpeechService {
           onError: onError,
         );
       }
+      await startup.timeout(phoneFallbackStartupTimeout);
     } catch (error) {
       // Offline unavailability is often reported later by a recorder timer,
       // after listen() itself has returned. Never let a phone-fallback failure
@@ -235,7 +282,8 @@ class SpeechService {
 
     if (prefix == 'auto') {
       final systemLocale = await _speech.systemLocale();
-      if (systemLocale != null) {
+      if (systemLocale != null &&
+          isAutomaticLocaleCandidate(systemLocale.localeId)) {
         final systemID = _normalizeLocale(systemLocale.localeId);
         selected = locales.cast<stt.LocaleName?>().firstWhere(
           (locale) =>
@@ -317,6 +365,14 @@ class SpeechService {
 
   static String _normalizeLocale(String value) =>
       value.replaceAll('_', '-').toLowerCase();
+
+  static bool isAutomaticLocaleCandidate(String value) {
+    final locale = _normalizeLocale(value);
+    return locale == 'ar' ||
+        locale.startsWith('ar-') ||
+        locale == 'en' ||
+        locale.startsWith('en-');
+  }
 
   void _handleRecognitionResult(
     SpeechRecognitionResult result,

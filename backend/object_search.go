@@ -88,7 +88,7 @@ func parseObjectSearchTarget(question string) (objectSearchTarget, bool) {
 		}
 	}
 
-	for _, prefix := range []string{"ابحث عن ", "أين ", "اين ", "هل ترى ", "هل يوجد "} {
+	for _, prefix := range []string{"ابحث عن ", "أين ", "اين ", "\u0648\u064a\u0646 ", "هل ترى ", "هل يوجد "} {
 		if strings.HasPrefix(trimmed, prefix) {
 			value := strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
 			value = strings.TrimPrefix(value, "ال")

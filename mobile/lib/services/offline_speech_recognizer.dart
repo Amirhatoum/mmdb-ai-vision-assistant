@@ -46,6 +46,7 @@ class OfflineSpeechRecognizer {
     defaultValue: false,
   );
   static const _maximumBytes = 2 * 1024 * 1024;
+  static const maximumSpeechDuration = Duration(seconds: 12);
 
   final http.Client _client;
   final bool _ownsClient;
@@ -101,6 +102,9 @@ class OfflineSpeechRecognizer {
     return normalized.startsWith('ar') ? 'ar' : 'en';
   }
 
+  static String requestContext(String context) =>
+      context.trim().toLowerCase() == 'wake' ? 'wake' : 'question';
+
   static String noSpeechMessage(String language) =>
       requestLanguage(language) == 'ar'
       ? 'لم يتم التعرّف على كلام. حاول مجدداً أو اكتب سؤالك.'
@@ -108,6 +112,7 @@ class OfflineSpeechRecognizer {
 
   Future<void> listen({
     required String language,
+    String context = 'question',
     required void Function(String transcript) onResult,
     required void Function(String status) onStatus,
     required void Function(String message) onError,
@@ -156,6 +161,7 @@ class OfflineSpeechRecognizer {
           _checkEndpoint(
             generation: generation,
             language: language,
+            context: context,
             onResult: onResult,
             onStatus: onStatus,
             onError: onError,
@@ -173,6 +179,7 @@ class OfflineSpeechRecognizer {
   Future<void> _checkEndpoint({
     required int generation,
     required String language,
+    required String context,
     required void Function(String transcript) onResult,
     required void Function(String status) onStatus,
     required void Function(String message) onError,
@@ -199,6 +206,7 @@ class OfflineSpeechRecognizer {
         await _finish(
           generation: generation,
           language: language,
+          context: context,
           noSpeech: true,
           onResult: onResult,
           onStatus: onStatus,
@@ -206,11 +214,13 @@ class OfflineSpeechRecognizer {
           onUnavailable: onUnavailable,
         );
       } else if (hasSpeech &&
-          speechLength >= const Duration(milliseconds: 450) &&
-          trailingSilence >= const Duration(milliseconds: 1200)) {
+          (speechLength >= maximumSpeechDuration ||
+              (speechLength >= const Duration(milliseconds: 450) &&
+                  trailingSilence >= const Duration(milliseconds: 1200)))) {
         await _finish(
           generation: generation,
           language: language,
+          context: context,
           noSpeech: false,
           onResult: onResult,
           onStatus: onStatus,
@@ -221,6 +231,7 @@ class OfflineSpeechRecognizer {
         await _finish(
           generation: generation,
           language: language,
+          context: context,
           noSpeech: !hasSpeech,
           onResult: onResult,
           onStatus: onStatus,
@@ -236,6 +247,7 @@ class OfflineSpeechRecognizer {
   Future<void> _finish({
     required int generation,
     required String language,
+    required String context,
     required bool noSpeech,
     required void Function(String transcript) onResult,
     required void Function(String status) onStatus,
@@ -273,6 +285,7 @@ class OfflineSpeechRecognizer {
               'Content-Type': 'audio/wav',
               'Accept': 'application/json',
               'X-MMDB-Speech-Language': requestLanguage(language),
+              'X-MMDB-Speech-Context': requestContext(context),
             },
             body: await file.readAsBytes(),
           )

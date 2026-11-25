@@ -394,7 +394,10 @@ class _CameraScreenState extends State<CameraScreen>
     }
   }
 
-  Future<void> _listenForStartCommand() async {
+  Future<void> _listenForStartCommand({
+    bool phoneOnly = false,
+    String? recognitionLanguage,
+  }) async {
     if (!_handsFreeEnabled ||
         _assistantActive ||
         _isStarting ||
@@ -404,16 +407,19 @@ class _CameraScreenState extends State<CameraScreen>
     }
     _handsFreeArming = true;
     final session = _sessionId;
+    final language = recognitionLanguage ?? _speechLanguage;
     try {
       await speechService.listen(
-        language: _speechLanguage,
+        language: language,
+        context: 'wake',
+        phoneOnly: phoneOnly,
         onTranscript: (transcript, _) {
           if (!mounted || session != _sessionId || _assistantActive) return;
           setState(() {
             _liveTranscript = transcript;
-            _voiceStatus = _speechLanguage == 'ar'
+            _voiceStatus = language == 'ar'
                 ? 'أصغي لعبارة ابدأ المساعد...'
-                : _speechLanguage == 'auto'
+                : language == 'auto'
                 ? 'Listening for Start Assistant or ابدأ المساعد...'
                 : 'Listening for Start Assistant...';
           });
@@ -422,7 +428,7 @@ class _CameraScreenState extends State<CameraScreen>
           if (!mounted || session != _sessionId || _assistantActive) return;
           final command = VoiceCommandProcessor.process(
             question: question,
-            language: _speechLanguage,
+            language: language,
           );
           if (command.action == VoiceCommandAction.startAssistant) {
             setState(() {
@@ -430,6 +436,21 @@ class _CameraScreenState extends State<CameraScreen>
               _liveTranscript = '';
             });
             await _startAssistant();
+          } else if (!phoneOnly) {
+            final detectedLanguage = VoiceLanguagePolicy.responseLanguage(
+              preference: _speechLanguage,
+              utterance: question,
+              fallback: _lastInteractionLanguage,
+            );
+            setState(() {
+              _voiceStatus = detectedLanguage == 'ar'
+                  ? 'لم أتعرف على أمر البدء. أحاول بخدمة الهاتف...'
+                  : 'Start command not recognized; trying the phone recognizer...';
+            });
+            await _listenForStartCommand(
+              phoneOnly: true,
+              recognitionLanguage: detectedLanguage,
+            );
           } else {
             _scheduleHandsFreeListening(const Duration(milliseconds: 500));
           }
@@ -441,7 +462,7 @@ class _CameraScreenState extends State<CameraScreen>
             language: _effectiveInterfaceLanguage,
           );
           setState(() {
-            _voiceStatus = _speechLanguage == 'ar'
+            _voiceStatus = language == 'ar'
                 ? 'قل ابدأ المساعد أو استخدم زر البدء'
                 : 'Say Start Assistant or use the start button';
             _voiceError = guidance.displayMessage;

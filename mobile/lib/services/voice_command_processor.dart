@@ -121,6 +121,9 @@ class VoiceCommandProcessor {
       'آخر مرة',
       'مبارح',
       'في السابق',
+      '\u0634\u0648 \u0643\u0646\u062a \u0634\u0627\u064a\u0641',
+      '\u0642\u0628\u0644 \u0634\u0648\u064a',
+      '\u0642\u0628\u0644 \u0642\u0644\u064a\u0644',
     ])) {
       return const VoiceCommandResult(VoiceCommandAction.searchMemory);
     }
@@ -148,6 +151,10 @@ class VoiceCommandProcessor {
       'كرر',
       'قل ذلك مجدداً',
       'اشرح ذلك مرة أخرى',
+      '\u0641\u064a\u0643 \u062a\u0639\u064a\u062f',
+      '\u062a\u0639\u064a\u062f \u0627\u0644\u062c\u0648\u0627\u0628',
+      '\u0639\u064a\u062f \u0627\u0644\u062c\u0648\u0627\u0628',
+      '\u0627\u0639\u062f \u0627\u0644\u062c\u0648\u0627\u0628',
     ])) {
       return const VoiceCommandResult(VoiceCommandAction.repeatLastAnswer);
     }
@@ -161,6 +168,9 @@ class VoiceCommandProcessor {
       'النص',
       'هالنص',
       'اللافتة',
+      '\u0634\u0648 \u0645\u0643\u062a\u0648\u0628',
+      '\u0645\u0627\u0630\u0627 \u0645\u0643\u062a\u0648\u0628',
+      '\u0645\u0627 \u0627\u0644\u0645\u0643\u062a\u0648\u0628',
     ])) {
       return const VoiceCommandResult(VoiceCommandAction.readText);
     }

@@ -107,11 +107,30 @@ class WhisperCppTranscriber:
         language = str(payload.get("result", {}).get("language", "")).strip()
         return text, language
 
-    def transcribe(self, audio: bytes, language: str = "auto") -> dict:
+    @staticmethod
+    def wake_prompt(language: str) -> str:
+        if language == "ar":
+            return "ابدأ المساعد. شغّل المساعد. بلّش المساعد. افتح المساعد."
+        if language == "en":
+            return "Start Assistant. Start the assistant. Activate assistant."
+        return (
+            "Start Assistant. Activate assistant. "
+            "ابدأ المساعد. شغّل المساعد. بلّش المساعد. افتح المساعد."
+        )
+
+    def transcribe(
+        self,
+        audio: bytes,
+        language: str = "auto",
+        speech_context: str = "question",
+    ) -> dict:
         duration = self.validate_wave(audio)
         requested_language = language.lower().strip()
         if requested_language not in {"en", "ar", "auto"}:
             raise ValueError("Language must be en, ar, or auto")
+        requested_context = speech_context.lower().strip()
+        if requested_context not in {"question", "wake"}:
+            raise ValueError("Speech context must be question or wake")
         if not self.binary.is_file() or not self.model.is_file():
             raise WhisperUnavailableError("whisper.cpp runtime or model is unavailable")
 
@@ -137,6 +156,8 @@ class WhisperCppTranscriber:
                 "-of",
                 str(output_base),
             ]
+            if requested_context == "wake":
+                command.extend(["--prompt", self.wake_prompt(requested_language)])
             started = time.perf_counter()
             options: dict = {
                 "cwd": str(self.binary.parent),

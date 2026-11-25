@@ -54,6 +54,7 @@ class _FakeBargeInRecognizer extends OfflineSpeechRecognizer {
   @override
   Future<void> listen({
     required String language,
+    String context = 'question',
     required void Function(String transcript) onResult,
     required void Function(String status) onStatus,
     required void Function(String message) onError,
@@ -79,6 +80,7 @@ class _UnavailableOfflineRecognizer extends OfflineSpeechRecognizer {
   @override
   Future<void> listen({
     required String language,
+    String context = 'question',
     required void Function(String transcript) onResult,
     required void Function(String status) onStatus,
     required void Function(String message) onError,
@@ -111,6 +113,12 @@ class _StopTrackingRecognizer extends OfflineSpeechRecognizer {
 }
 
 void main() {
+  test('automatic phone fallback never selects an unrelated locale', () {
+    expect(SpeechService.isAutomaticLocaleCandidate('ar_LB'), isTrue);
+    expect(SpeechService.isAutomaticLocaleCandidate('en-US'), isTrue);
+    expect(SpeechService.isAutomaticLocaleCandidate('fr-FR'), isFalse);
+  });
+
   test('phone TTS prefers Lebanese Arabic and never English for Arabic', () {
     final candidates = FlutterTtsSpeechOutputProvider.languageCandidates(
       'ar-LB',
@@ -217,6 +225,61 @@ void main() {
 
     expect(errors, hasLength(1));
     expect(errors.single, contains('microphone busy'));
+  });
+
+  test('explicit phone fallback forwards a recognized wake command', () async {
+    final questions = <String>[];
+    final offline = _StopTrackingRecognizer();
+    final service = SpeechService(
+      outputProvider: _FakeOutputProvider(),
+      naturalOutputProvider: _FakeOutputProvider(),
+      offlineSpeechRecognizer: offline,
+      phoneSpeechFallback:
+          ({
+            required language,
+            required onQuestion,
+            onTranscript,
+            onStatus,
+            onError,
+          }) async {
+            expect(language, 'ar');
+            onTranscript?.call('ابدأ المساعد', true);
+            onQuestion('ابدأ المساعد');
+          },
+    );
+
+    await service.listenWithPhoneFallback(
+      language: 'ar',
+      onQuestion: questions.add,
+    );
+
+    expect(questions, ['ابدأ المساعد']);
+  });
+
+  test('phone fallback startup is bounded and reports timeout', () async {
+    final errors = <String>[];
+    final service = SpeechService(
+      outputProvider: _FakeOutputProvider(),
+      naturalOutputProvider: _FakeOutputProvider(),
+      offlineSpeechRecognizer: _StopTrackingRecognizer(),
+      phoneFallbackStartupTimeout: const Duration(milliseconds: 10),
+      phoneSpeechFallback: ({
+        required language,
+        required onQuestion,
+        onTranscript,
+        onStatus,
+        onError,
+      }) => Completer<void>().future,
+    );
+
+    await service.listenWithPhoneFallback(
+      language: 'ar',
+      onQuestion: (_) {},
+      onError: errors.add,
+    );
+
+    expect(errors, hasLength(1));
+    expect(errors.single.toLowerCase(), contains('timeout'));
   });
 
   test(

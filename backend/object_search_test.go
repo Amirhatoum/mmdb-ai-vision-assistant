@@ -30,6 +30,10 @@ func TestParseObjectSearchTargetIsExplicitAndBounded(t *testing.T) {
 	if !ok || arabic.Prompt != "chair" || arabic.Display != "كرسي" {
 		t.Fatalf("unexpected Arabic target: %#v, %t", arabic, ok)
 	}
+	lebanese, ok := parseObjectSearchTarget("\u0648\u064a\u0646 \u0627\u0644\u0643\u0631\u0633\u064a\u061f")
+	if !ok || lebanese.Prompt != "chair" || lebanese.Display != "\u0643\u0631\u0633\u064a" {
+		t.Fatalf("unexpected Lebanese target: %#v, %t", lebanese, ok)
+	}
 }
 
 func TestCallObjectSearchUsesAuthenticatedBoundedMultipart(t *testing.T) {

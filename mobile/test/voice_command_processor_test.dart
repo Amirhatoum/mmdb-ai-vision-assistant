@@ -192,4 +192,30 @@ void main() {
       VoiceCommandAction.readText,
     );
   });
+
+  test('routes all release-critical Lebanese phrases', () {
+    final expectations = <String, VoiceCommandAction>{
+      '\u0627\u0641\u062a\u062d \u0627\u0644\u0645\u0633\u0627\u0639\u062f':
+          VoiceCommandAction.startAssistant,
+      '\u0637\u0641\u064a \u0627\u0644\u0645\u0633\u0627\u0639\u062f':
+          VoiceCommandAction.stopAssistant,
+      '\u0634\u0648 \u0645\u0643\u062a\u0648\u0628 \u0647\u0648\u0646\u061f':
+          VoiceCommandAction.readText,
+      '\u0634\u0648 \u0643\u0646\u062a \u0634\u0627\u064a\u0641 \u0642\u0628\u0644 \u0634\u0648\u064a\u061f':
+          VoiceCommandAction.searchMemory,
+      '\u0641\u064a\u0643 \u062a\u0639\u064a\u062f \u0627\u0644\u062c\u0648\u0627\u0628\u061f':
+          VoiceCommandAction.repeatLastAnswer,
+    };
+
+    for (final entry in expectations.entries) {
+      expect(
+        VoiceCommandProcessor.process(
+          question: entry.key,
+          language: 'ar',
+        ).action,
+        entry.value,
+        reason: entry.key,
+      );
+    }
+  });
 }

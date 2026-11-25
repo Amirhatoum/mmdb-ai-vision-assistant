@@ -34,6 +34,7 @@ func requestSpeechTranscription(
 	ctx context.Context,
 	audio []byte,
 	language string,
+	speechContext string,
 ) (transcriptionResponse, error) {
 	var result transcriptionResponse
 	endpoint := strings.TrimSpace(os.Getenv("AI_SPEECH_URL"))
@@ -48,6 +49,7 @@ func requestSpeechTranscription(
 	req.Header.Set("Content-Type", "audio/wav")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-MMDB-Speech-Language", language)
+	req.Header.Set("X-MMDB-Speech-Context", speechContext)
 
 	response, err := transcriptionHTTPClient.Do(req)
 	if err != nil {
@@ -96,6 +98,14 @@ func handleSpeechTranscription(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "speech language must be en, ar, or auto")
 		return
 	}
+	speechContext := strings.ToLower(strings.TrimSpace(r.Header.Get("X-MMDB-Speech-Context")))
+	if speechContext == "" {
+		speechContext = "question"
+	}
+	if speechContext != "question" && speechContext != "wake" {
+		writeJSONError(w, http.StatusBadRequest, "speech context must be question or wake")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maximumTranscriptionBytes)
 	audio, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -109,7 +119,7 @@ func handleSpeechTranscription(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
 	defer cancel()
-	result, err := requestSpeechTranscription(ctx, audio, language)
+	result, err := requestSpeechTranscription(ctx, audio, language, speechContext)
 	if err != nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "offline speech recognition is unavailable")
 		return

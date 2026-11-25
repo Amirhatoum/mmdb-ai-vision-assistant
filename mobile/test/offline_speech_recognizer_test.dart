@@ -24,6 +24,15 @@ void main() {
     expect(OfflineSpeechRecognizer.requestLanguage('auto'), 'auto');
     expect(OfflineSpeechRecognizer.requestLanguage('ar-LB'), 'ar');
     expect(OfflineSpeechRecognizer.requestLanguage('en-US'), 'en');
+    expect(OfflineSpeechRecognizer.requestContext('wake'), 'wake');
+    expect(OfflineSpeechRecognizer.requestContext('anything else'), 'question');
     expect(OfflineSpeechRecognizer.noSpeechMessage('ar'), contains('كلام'));
+  });
+
+  test('spoken turns have a bounded endpoint under steady noise', () {
+    expect(
+      OfflineSpeechRecognizer.maximumSpeechDuration,
+      const Duration(seconds: 12),
+    );
   });
 }

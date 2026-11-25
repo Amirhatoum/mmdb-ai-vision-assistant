@@ -24,6 +24,7 @@ def whisper_runtime_status() -> dict:
 async def transcribe_speech(
     request: Request,
     language: str = Header(default="auto", alias="X-MMDB-Speech-Language"),
+    speech_context: str = Header(default="question", alias="X-MMDB-Speech-Context"),
 ):
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip()
     if content_type not in {"audio/wav", "audio/x-wav"}:
@@ -45,6 +46,7 @@ async def transcribe_speech(
                 _transcriber.transcribe,
                 b"".join(chunks),
                 language,
+                speech_context,
             )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

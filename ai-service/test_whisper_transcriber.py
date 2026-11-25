@@ -46,6 +46,16 @@ class WhisperCppTranscriberTests(unittest.TestCase):
                 ("مرحبا بكم", "ar"),
             )
 
+    def test_wake_prompt_is_language_specific_and_question_safe(self):
+        self.assertIn("ابدأ المساعد", WhisperCppTranscriber.wake_prompt("ar"))
+        self.assertNotIn("Start Assistant", WhisperCppTranscriber.wake_prompt("ar"))
+        self.assertIn("Start Assistant", WhisperCppTranscriber.wake_prompt("en"))
+
+    def test_rejects_unknown_speech_context_before_inference(self):
+        transcriber = WhisperCppTranscriber(binary="missing", model="missing")
+        with self.assertRaisesRegex(ValueError, "context"):
+            transcriber.transcribe(make_wave(), "ar", "background")
+
 
 if __name__ == "__main__":
     unittest.main()

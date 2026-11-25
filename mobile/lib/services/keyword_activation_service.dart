@@ -134,6 +134,10 @@ class KeywordActivationService {
           echoCancel: true,
           noiseSuppress: true,
           streamBufferSize: 3200,
+          // The default (pause) stops the stream for good when any player
+          // takes audio focus, while isListening stays true: wake words were
+          // then ignored until the app was reset.
+          audioInterruption: AudioInterruptionMode.none,
         ),
       );
       _audioSubscription = audio.listen(

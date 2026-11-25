@@ -27,6 +27,22 @@ class VoiceCommandProcessor {
   }) {
     final normalized = _normalize(question);
 
+    // A bare "stop" (or "وقف", "خلص", "بس") as the whole utterance stops the
+    // current answer; "assistant stop" in either word order ends the session.
+    if (const {
+      'stop',
+      'stop it',
+      'enough',
+      'وقف',
+      'توقف',
+      'خلص',
+      'بس',
+      'كفى',
+      'بيكفي',
+    }.contains(normalized)) {
+      return const VoiceCommandResult(VoiceCommandAction.stopSpeaking);
+    }
+
     if (_containsAny(normalized, const [
       'start assistant',
       'start the assistant',
@@ -189,6 +205,13 @@ class VoiceCommandProcessor {
     if (_containsAny(normalized, const [
       'stop assistant',
       'stop the assistant',
+      'assistant stop',
+      'assistant turn off',
+      'assistant shut down',
+      'المساعد وقف',
+      'المساعد اوقف',
+      'المساعد سكر',
+      'المساعد طفي',
       'shut down assistant',
       'shut down the assistant',
       'shutdown assistant',

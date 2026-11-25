@@ -28,6 +28,8 @@ class OfflineSpeechRecognizer {
     AuthService? authService,
     DevelopmentConfigService? developmentConfigService,
     this.endpoint,
+    this.maximumUtterance = maximumSpeechDuration,
+    this.endOfSpeechSilence = const Duration(milliseconds: 1200),
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null,
        _authService = authService ?? AuthService(),
@@ -53,6 +55,15 @@ class OfflineSpeechRecognizer {
   final DevelopmentConfigService _developmentConfigService;
   final Uri? endpoint;
 
+  /// Longest captured utterance before it is transcribed. Barge-in capture
+  /// uses short windows: while an answer plays the microphone hears that
+  /// answer continuously, so a 12 s window delayed any interruption until
+  /// after the answer had finished.
+  final Duration maximumUtterance;
+
+  /// Trailing silence that ends an utterance.
+  final Duration endOfSpeechSilence;
+
   AudioRecorder? _recorder;
   Timer? _endpointTimer;
   File? _temporaryAudio;
@@ -65,6 +76,9 @@ class OfflineSpeechRecognizer {
   int _generation = 0;
 
   bool get isListening => _listening;
+
+  /// Capturing, or transcribing an utterance that was already captured.
+  bool get isBusy => _listening || _finishing;
 
   static Uri endpointFromSignaling(Uri signaling) {
     if (!signaling.hasScheme || !signaling.hasAuthority) {
@@ -153,7 +167,10 @@ class OfflineSpeechRecognizer {
           autoGain: true,
           echoCancel: true,
           noiseSuppress: true,
-          audioInterruption: AudioInterruptionMode.pause,
+          // Never pause on audio-focus changes: a paused recorder emits no
+          // callback, so the turn would wait silently. Playback of answers
+          // and alerts is coordinated by the app itself.
+          audioInterruption: AudioInterruptionMode.none,
         ),
         path: file.path,
       );
@@ -215,9 +232,9 @@ class OfflineSpeechRecognizer {
           onUnavailable: onUnavailable,
         );
       } else if (hasSpeech &&
-          (speechLength >= maximumSpeechDuration ||
+          (speechLength >= maximumUtterance ||
               (speechLength >= const Duration(milliseconds: 450) &&
-                  trailingSilence >= const Duration(milliseconds: 1200)))) {
+                  trailingSilence >= endOfSpeechSilence))) {
         await _finish(
           generation: generation,
           language: language,

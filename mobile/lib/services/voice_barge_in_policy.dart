@@ -46,15 +46,36 @@ class VoiceBargeInPolicy {
     required String language,
   }) {
     final clean = SpeechTurnFilter.sanitize(transcript);
-    if (clean == null || _looksLikeEcho(clean, spokenAnswer)) return null;
-    final action = VoiceCommandProcessor.process(
+    if (clean == null) return null;
+    // The microphone usually hears the answer too. Look for a stop command in
+    // the words that are not part of the answer before rejecting the window
+    // as echo; otherwise "I can see a chair ... stop" never interrupted.
+    final echo = _looksLikeEcho(clean, spokenAnswer);
+    final fullAction = VoiceCommandProcessor.process(
       question: clean,
       language: language,
     ).action;
-    if (action == VoiceCommandAction.stopSpeaking ||
-        action == VoiceCommandAction.stopAssistant) {
+    if (!echo &&
+        (fullAction == VoiceCommandAction.stopSpeaking ||
+            fullAction == VoiceCommandAction.stopAssistant)) {
       return clean;
     }
+    final spokenTokens = _tokens(spokenAnswer);
+    final residual = _normalize(clean)
+        .split(' ')
+        .where((word) => word.isNotEmpty && !spokenTokens.contains(word))
+        .join(' ');
+    if (residual.isNotEmpty) {
+      final residualAction = VoiceCommandProcessor.process(
+        question: residual,
+        language: language,
+      ).action;
+      if (residualAction == VoiceCommandAction.stopSpeaking ||
+          residualAction == VoiceCommandAction.stopAssistant) {
+        return residual;
+      }
+    }
+    if (echo) return null;
     return _looksLikeReplacementQuestion(clean) ? clean : null;
   }
 }

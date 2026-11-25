@@ -740,6 +740,37 @@ class VisualMemoryRememberResult {
 }
 
 class WebRTCService {
+  /// The server analyses about two frames per second and needs spatial
+  /// detail: left to its defaults the TECNO KF8's VP8 encoder adapted down to
+  /// 270x480, too coarse for objects such as laptops, cups or bottles. Ask
+  /// for 540x960 and keep it (BALANCED fell back to 270x480). Frame rate is
+  /// not capped: WebRTC applies encoder frame-rate limits to the camera
+  /// source, which the local preview shares; a 10 fps cap measured 11 fps on
+  /// screen, while this setting measured ~30 fps with 540x960 delivered.
+  @visibleForTesting
+  static void applyAnalysisEncoding(RTCRtpParameters parameters) {
+    parameters.degradationPreference =
+        RTCDegradationPreference.MAINTAIN_RESOLUTION;
+    for (final encoding in parameters.encodings ?? const <RTCRtpEncoding>[]) {
+      encoding.maxBitrate = 1500000;
+      encoding.scaleResolutionDownBy = 4 / 3;
+    }
+  }
+
+  Future<void> _preferAnalysisDetail(RTCPeerConnection pc) async {
+    try {
+      for (final sender in await pc.getSenders()) {
+        if (sender.track?.kind != 'video') continue;
+        final parameters = sender.parameters;
+        applyAnalysisEncoding(parameters);
+        await sender.setParameters(parameters);
+      }
+    } catch (_) {
+      // Encoder hints are an optimisation; the stream works without them.
+      debugPrint('WebRTC: Sender encoding parameters were not applied.');
+    }
+  }
+
   @visibleForTesting
   static Map<String, dynamic> cameraVideoConstraints() => {
     'facingMode': 'environment',
@@ -1214,6 +1245,7 @@ class WebRTCService {
       _ensureCurrentConnection(connectionGeneration);
 
       debugPrint('WebRTC: Remote SDP answer applied');
+      await _preferAnalysisDetail(pc);
       final ready = _dataChannelReady;
       if (ready == null) {
         throw StateError('Vision data channel initialization failed');

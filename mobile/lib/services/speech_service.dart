@@ -77,7 +77,12 @@ class SpeechService {
        _naturalOutput =
            naturalOutputProvider ?? ElevenLabsSpeechOutputProvider(),
        _offlineInput = offlineSpeechRecognizer ?? OfflineSpeechRecognizer(),
-       _bargeInInput = bargeInSpeechRecognizer ?? OfflineSpeechRecognizer();
+       _bargeInInput =
+           bargeInSpeechRecognizer ??
+           OfflineSpeechRecognizer(
+             maximumUtterance: const Duration(milliseconds: 2500),
+             endOfSpeechSilence: const Duration(milliseconds: 600),
+           );
 
   final stt.SpeechToText _speech = stt.SpeechToText();
   final SpeechOutputProvider _output;
@@ -108,6 +113,11 @@ class SpeechService {
       _offlineInput.isListening ||
       _bargeInInput.isListening;
   bool get muted => _output.muted;
+
+  /// True while a question/wake recogniser owns the microphone or is still
+  /// transcribing a captured utterance (barge-in capture excluded).
+  bool get recognitionInProgress =>
+      _speech.isListening || _recognitionSessionActive || _offlineInput.isBusy;
 
   // Only use this method when microphone input is required.
   Future<void> initialize() async {

@@ -6,9 +6,11 @@ import io
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import wave
 from pathlib import Path
@@ -65,6 +67,49 @@ class WhisperCppTranscriber:
         self.fast_decoding = os.getenv(
             "MMDB_WHISPER_FAST_DECODING", "true"
         ).strip().lower() not in {"0", "false", "no", "off"}
+        # Every request starts a fresh whisper-cli process that re-reads the
+        # 264 MB model. Through the Docker Desktop bind mount that took
+        # 1.2-1.4 s per request versus 0.17 s from container-local disk, so
+        # the pinned model is copied once in the background. Requests use the
+        # original path until the verified copy exists.
+        default_cache = "" if sys.platform == "win32" else "/tmp/mmdb-whisper-model"
+        cache_root = os.getenv("MMDB_WHISPER_MODEL_CACHE_DIR", default_cache).strip()
+        self._cached_model: Path | None = None
+        self._cache_lock = threading.Lock()
+        self._cache_target = Path(cache_root) / self.model.name if cache_root else None
+        if self._cache_target is not None and self.model.is_file():
+            threading.Thread(
+                target=self._populate_model_cache, name="whisper-model-cache", daemon=True
+            ).start()
+
+    def _populate_model_cache(self) -> None:
+        target = self._cache_target
+        if target is None:
+            return
+        with self._cache_lock:
+            self._copy_model_to_cache(target)
+
+    def _copy_model_to_cache(self, target: Path) -> None:
+        try:
+            expected = self.model.stat().st_size
+            if not (target.is_file() and target.stat().st_size == expected):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                partial = target.with_suffix(target.suffix + ".partial")
+                shutil.copyfile(self.model, partial)
+                if partial.stat().st_size != expected:
+                    partial.unlink(missing_ok=True)
+                    return
+                os.replace(partial, target)
+            self._cached_model = target
+        except OSError:
+            # The mounted model remains authoritative and fully usable.
+            self._cached_model = None
+
+    def model_path_for_inference(self) -> Path:
+        cached = self._cached_model
+        if cached is not None and cached.is_file():
+            return cached
+        return self.model
 
     @staticmethod
     def audio_context(duration_seconds: float) -> int:
@@ -148,7 +193,7 @@ class WhisperCppTranscriber:
         return [
             str(self.binary),
             "-m",
-            str(self.model),
+            str(self.model_path_for_inference()),
             "-f",
             str(input_path),
             "-l",

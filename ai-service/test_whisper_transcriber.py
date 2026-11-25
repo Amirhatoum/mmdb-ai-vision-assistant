@@ -94,6 +94,27 @@ class WhisperCppTranscriberTests(unittest.TestCase):
         self.assertNotIn("-ac", command)
         self.assertNotIn("-bs", command)
 
+    def test_model_cache_copies_verified_model_and_falls_back(self):
+        import os
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "ggml-test.bin"
+            source.write_bytes(b"model" * 1000)
+            cache = Path(temporary) / "cache"
+            os.environ["MMDB_WHISPER_MODEL_CACHE_DIR"] = str(cache)
+            try:
+                transcriber = WhisperCppTranscriber(binary="whisper-cli", model=source)
+                transcriber._populate_model_cache()
+            finally:
+                os.environ.pop("MMDB_WHISPER_MODEL_CACHE_DIR", None)
+            cached = transcriber.model_path_for_inference()
+            self.assertEqual(cached, cache / "ggml-test.bin")
+            self.assertEqual(cached.read_bytes(), source.read_bytes())
+            cached.unlink()
+            self.assertEqual(transcriber.model_path_for_inference(), source)
+
 
 if __name__ == "__main__":
     unittest.main()

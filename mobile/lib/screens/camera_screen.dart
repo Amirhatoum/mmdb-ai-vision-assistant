@@ -8,6 +8,7 @@ import '../services/assistant_preferences_service.dart';
 import '../services/best_effort_cleanup.dart';
 import '../services/connection_recovery_guidance.dart';
 import '../services/connection_recovery_policy.dart';
+import '../services/hands_free_watchdog.dart';
 import '../services/keyword_activation_service.dart';
 import '../services/location_service.dart';
 import '../services/memory_gallery_service.dart';
@@ -23,6 +24,7 @@ import '../services/voice_language_policy.dart';
 import '../services/voice_retry_budget.dart';
 import '../services/voice_turn_recovery.dart';
 import '../services/webrtc_service.dart';
+import 'assistant_voice_settings.dart';
 import 'memory_gallery_view.dart';
 
 enum MMDBDestination { assistant, memories, settings }
@@ -98,6 +100,8 @@ class _CameraScreenState extends State<CameraScreen>
   bool _offlineWakeReady = false;
   bool _offlineWakeUnavailable = false;
   bool _naturalVoiceEnabled = false;
+  final HandsFreeWatchdog _handsFreeWatchdog = HandsFreeWatchdog();
+  Timer? _handsFreeWatchdogTimer;
   bool _resourceCleanupFailed = false;
   bool _appInForeground = true;
 
@@ -214,7 +218,11 @@ class _CameraScreenState extends State<CameraScreen>
     bool releaseExplicitResponse = true,
     Duration rearmDelay = const Duration(milliseconds: 400),
   }) {
-    if (!_isCurrentVoiceTurn(session, turn)) return;
+    if (!_isCurrentVoiceTurn(session, turn)) {
+      voiceTrace('stale turn finished turn=$turn outcome=${outcome.name}');
+      return;
+    }
+    voiceTrace('turn finished turn=$turn outcome=${outcome.name}');
     final directive = VoiceTurnRecoveryPolicy.forOutcome(outcome);
     setState(() {
       _voiceState = directive.state;
@@ -299,6 +307,47 @@ class _CameraScreenState extends State<CameraScreen>
       const Duration(seconds: 1),
       (_) => _checkDetectionFreshness(),
     );
+    _handsFreeWatchdogTimer = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => _checkHandsFreeHealth(),
+    );
+  }
+
+  /// Re-arms hands-free listening when no microphone owner is active although
+  /// the screen expects one (see [HandsFreeWatchdog]).
+  void _checkHandsFreeHealth() {
+    if (!mounted) return;
+    final repair = _handsFreeWatchdog.evaluate(
+      HandsFreeSnapshot(
+        handsFreeEnabled: _handsFreeEnabled,
+        foreground: _appInForeground,
+        muted: _speechMuted,
+        cleanupFailed: _resourceCleanupFailed,
+        starting: _isStarting,
+        stopping: _isStopping,
+        assistantActive: _assistantActive,
+        connectionReady: _connectionReady,
+        waitingForAnswer: _voiceUnderstanding,
+        speaking: _voiceSpeaking,
+        rearmPending: _handsFreeTimer?.isActive ?? false,
+        arming: _handsFreeArming,
+        microphoneBusy:
+            speechService.recognitionInProgress ||
+            keywordActivationService.isListening,
+      ),
+    );
+    if (repair == HandsFreeRepair.none) return;
+    voiceTrace('watchdog repair=${repair.name} state=${_voiceState.name}');
+    if (repair == HandsFreeRepair.restartQuestionListening) {
+      ++_voiceTurnId;
+      setState(() {
+        _voiceState = VoiceInteractionState.idle;
+        _liveTranscript = '';
+      });
+    } else {
+      setState(() => _wakeArmed = false);
+    }
+    _scheduleHandsFreeListening(const Duration(milliseconds: 100));
   }
 
   Future<void> _initializeRenderer() async {
@@ -326,6 +375,16 @@ class _CameraScreenState extends State<CameraScreen>
 
   Future<void> _speakAlertAndRearm(String text, String language) async {
     _handsFreeTimer?.cancel();
+    if (_voiceListening && mounted) {
+      // speak() stops the question recogniser without a callback; close the
+      // turn so the re-arm below is not skipped as "already listening".
+      voiceTrace('alert interrupted listening turn');
+      ++_voiceTurnId;
+      setState(() {
+        _voiceState = VoiceInteractionState.idle;
+        _liveTranscript = '';
+      });
+    }
     await speechService.speak(text, language: language);
     _scheduleHandsFreeListening(const Duration(milliseconds: 500));
   }
@@ -346,7 +405,13 @@ class _CameraScreenState extends State<CameraScreen>
       return;
     }
     _handsFreeTimer = Timer(delay, () {
-      if (!mounted || !_handsFreeEnabled || _handsFreeArming) return;
+      if (!mounted || !_handsFreeEnabled || _handsFreeArming) {
+        voiceTrace('rearm skipped arming=$_handsFreeArming');
+        return;
+      }
+      voiceTrace(
+        _assistantActive ? 'rearm question listening' : 'rearm wake listening',
+      );
       if (_assistantActive) {
         unawaited(_startVoiceInput(automatic: true));
       } else if (!_isStarting) {
@@ -402,6 +467,7 @@ class _CameraScreenState extends State<CameraScreen>
           _scheduleHandsFreeListening(const Duration(seconds: 1));
         },
       );
+      voiceTrace('keyword wake armed');
       if (mounted && session == _sessionId) {
         setState(() {
           _offlineWakeReady = true;
@@ -737,8 +803,12 @@ class _CameraScreenState extends State<CameraScreen>
   Future<void> _startVoiceInput({bool automatic = false}) async {
     if (!_assistantActive ||
         !_connectionReady ||
-        _voiceListening ||
+        (_voiceListening && speechService.recognitionInProgress) ||
         _voiceUnderstanding) {
+      voiceTrace(
+        'question listen skipped state=${_voiceState.name} '
+        'recognising=${speechService.recognitionInProgress}',
+      );
       return;
     }
 
@@ -915,6 +985,7 @@ class _CameraScreenState extends State<CameraScreen>
 
     final session = _sessionId;
     final turn = ++_voiceTurnId;
+    voiceTrace('typed question turn=$turn');
     FocusManager.instance.primaryFocus?.unfocus();
     _typedQuestionController.clear();
     await speechService.stopListening();
@@ -2106,6 +2177,25 @@ class _CameraScreenState extends State<CameraScreen>
     }
   }
 
+  Future<void> _playVoiceSample(String text, String language) async {
+    final explicitResponseLease = await alertCoordinator
+        .beginExplicitResponse();
+    // Treat the sample as a spoken turn: otherwise a hands-free re-arm starts
+    // listening, which stops speech output and cut the sample off on device.
+    _handsFreeTimer?.cancel();
+    final turn = ++_voiceTurnId;
+    setState(() => _voiceState = VoiceInteractionState.speaking);
+    try {
+      await _speakText(text, language: language);
+    } finally {
+      alertCoordinator.endExplicitResponse(explicitResponseLease);
+      if (mounted && turn == _voiceTurnId) {
+        setState(() => _voiceState = VoiceInteractionState.idle);
+      }
+      _scheduleHandsFreeListening();
+    }
+  }
+
   Future<void> _testSpeech() async {
     setState(() => _ocrError = null);
     final language = _effectiveInterfaceLanguage;
@@ -2176,6 +2266,7 @@ class _CameraScreenState extends State<CameraScreen>
     }
 
     final session = ++_sessionId;
+    voiceTrace('assistant starting session=$session');
 
     setState(() {
       _isStarting = true;
@@ -2452,6 +2543,7 @@ class _CameraScreenState extends State<CameraScreen>
     _handsFreeTimer?.cancel();
     _cancelConnectionRecovery();
     final stopSession = ++_sessionId;
+    voiceTrace('assistant stopping session=$stopSession');
     ++_voiceTurnId;
     _ocrTimeout?.cancel();
     await alertCoordinator.cancelSession();
@@ -2583,6 +2675,7 @@ class _CameraScreenState extends State<CameraScreen>
     _freshnessTimer?.cancel();
     _ocrTimeout?.cancel();
     _handsFreeTimer?.cancel();
+    _handsFreeWatchdogTimer?.cancel();
     _connectionRecoveryTimer?.cancel();
     _typedQuestionController.dispose();
     memoryGalleryService.dispose();
@@ -3304,18 +3397,12 @@ class _CameraScreenState extends State<CameraScreen>
             }
           },
         ),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text(
-            'Natural cloud voice',
-            style: TextStyle(color: Colors.white),
-          ),
-          subtitle: const Text(
-            'Off by default. Your choice is saved. Applies only to requested answers when ElevenLabs is configured; proximity alerts use immediate phone speech.',
-            style: TextStyle(color: Colors.white60),
-          ),
-          value: _naturalVoiceEnabled,
-          onChanged: (value) => unawaited(_setNaturalVoiceEnabled(value)),
+        AssistantVoiceSettings(
+          arabic: _ui.arabic,
+          naturalVoiceEnabled: _naturalVoiceEnabled,
+          onNaturalVoiceChanged: (value) =>
+              unawaited(_setNaturalVoiceEnabled(value)),
+          onPlaySample: _playVoiceSample,
         ),
         OutlinedButton.icon(
           onPressed: _testSpeech,
@@ -3779,7 +3866,9 @@ class _CameraScreenState extends State<CameraScreen>
                       ? _cancelVoiceInput
                       : _startVoiceInput,
                   icon: Icon(_voiceListening ? Icons.mic_off : Icons.mic),
-                  label: Text(_voiceListening ? ui.cancel : ui.ask),
+                  label: _singleLineLabel(
+                    Text(_voiceListening ? ui.cancel : ui.ask),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -3790,7 +3879,9 @@ class _CameraScreenState extends State<CameraScreen>
                       ? _readText
                       : null,
                   icon: const Icon(Icons.document_scanner_outlined),
-                  label: Text(_ocrPending ? ui.reading : ui.read),
+                  label: _singleLineLabel(
+                    Text(_ocrPending ? ui.reading : ui.read),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -3798,7 +3889,7 @@ class _CameraScreenState extends State<CameraScreen>
                 child: OutlinedButton.icon(
                   onPressed: _showAssistantControls,
                   icon: const Icon(Icons.tune),
-                  label: Text(ui.more),
+                  label: _singleLineLabel(Text(ui.more)),
                 ),
               ),
             ],
@@ -3807,6 +3898,13 @@ class _CameraScreenState extends State<CameraScreen>
       ),
     );
   }
+
+  /// Keeps short button labels on one line ("Cancel" wrapped as "Canc/el" on
+  /// the TECNO at large text scale); shrinks instead of breaking words.
+  Widget _singleLineLabel(Text text) => FittedBox(
+    fit: BoxFit.scaleDown,
+    child: Text(text.data ?? '', maxLines: 1, softWrap: false),
+  );
 
   Widget _buildLatestAnswerOverlay() {
     final answer = _lastVoiceAnswer;

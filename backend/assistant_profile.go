@@ -1,0 +1,313 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// AssistantProfile holds a user's optional assistant voice preferences. The
+// gender preference is self-declared in Settings; it is never inferred from
+// camera images or speech.
+type AssistantProfile struct {
+	PreferredLanguage string  `json:"preferredLanguage"`
+	GenderPreference  string  `json:"genderPreference"`
+	VoiceID           string  `json:"voiceId"`
+	VoiceStyle        string  `json:"voiceStyle"`
+	SpeechRate        float64 `json:"speechRate"`
+}
+
+func defaultAssistantProfile() AssistantProfile {
+	return AssistantProfile{
+		PreferredLanguage: "auto",
+		GenderPreference:  "unspecified",
+		VoiceStyle:        "natural",
+		SpeechRate:        1.0,
+	}
+}
+
+func validateAssistantProfile(profile AssistantProfile) (AssistantProfile, error) {
+	profile.PreferredLanguage = strings.ToLower(strings.TrimSpace(profile.PreferredLanguage))
+	profile.GenderPreference = strings.ToLower(strings.TrimSpace(profile.GenderPreference))
+	profile.VoiceStyle = strings.ToLower(strings.TrimSpace(profile.VoiceStyle))
+	profile.VoiceID = strings.TrimSpace(profile.VoiceID)
+	switch profile.PreferredLanguage {
+	case "auto", "en", "ar":
+	default:
+		return profile, errors.New("preferredLanguage must be auto, en or ar")
+	}
+	switch profile.GenderPreference {
+	case "female", "male", "unspecified":
+	default:
+		return profile, errors.New("genderPreference must be female, male or unspecified")
+	}
+	switch profile.VoiceStyle {
+	case "natural", "calm", "expressive":
+	default:
+		return profile, errors.New("voiceStyle must be natural, calm or expressive")
+	}
+	if math.IsNaN(profile.SpeechRate) || profile.SpeechRate < 0.7 || profile.SpeechRate > 1.2 {
+		return profile, errors.New("speechRate must be between 0.7 and 1.2")
+	}
+	profile.SpeechRate = math.Round(profile.SpeechRate*100) / 100
+	if profile.VoiceID != "" && !naturalVoiceInCatalog(profile.VoiceID) {
+		return profile, errors.New("voiceId is not an available assistant voice")
+	}
+	return profile, nil
+}
+
+type AssistantProfileStore interface {
+	Get(context.Context, string) (AssistantProfile, error)
+	Put(context.Context, string, AssistantProfile) error
+}
+
+var (
+	assistantProfilesOnce   sync.Once
+	activeAssistantProfiles AssistantProfileStore
+)
+
+func assistantProfileStore() AssistantProfileStore {
+	assistantProfilesOnce.Do(func() {
+		if databasePool != nil {
+			activeAssistantProfiles = postgresAssistantProfileStore{}
+		} else {
+			activeAssistantProfiles = &memoryAssistantProfileStore{profiles: map[string]AssistantProfile{}}
+		}
+	})
+	return activeAssistantProfiles
+}
+
+type postgresAssistantProfileStore struct{}
+
+func (postgresAssistantProfileStore) Get(ctx context.Context, ownerID string) (AssistantProfile, error) {
+	profile := defaultAssistantProfile()
+	err := withUserTransaction(ctx, ownerID, func(tx pgx.Tx) error {
+		var rate float32
+		err := tx.QueryRow(ctx, `SELECT preferred_language, gender_preference, voice_id, voice_style, speech_rate
+			FROM assistant_profiles WHERE owner_id = $1`, ownerID).Scan(
+			&profile.PreferredLanguage, &profile.GenderPreference, &profile.VoiceID,
+			&profile.VoiceStyle, &rate,
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		profile.SpeechRate = math.Round(float64(rate)*100) / 100
+		return err
+	})
+	return profile, err
+}
+
+func (postgresAssistantProfileStore) Put(ctx context.Context, ownerID string, profile AssistantProfile) error {
+	return withUserTransaction(ctx, ownerID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO assistant_profiles
+			(owner_id, preferred_language, gender_preference, voice_id, voice_style, speech_rate, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, now())
+			ON CONFLICT (owner_id) DO UPDATE SET
+				preferred_language = EXCLUDED.preferred_language,
+				gender_preference = EXCLUDED.gender_preference,
+				voice_id = EXCLUDED.voice_id,
+				voice_style = EXCLUDED.voice_style,
+				speech_rate = EXCLUDED.speech_rate,
+				updated_at = now()`,
+			ownerID, profile.PreferredLanguage, profile.GenderPreference, profile.VoiceID,
+			profile.VoiceStyle, profile.SpeechRate,
+		)
+		return err
+	})
+}
+
+// memoryAssistantProfileStore is used only when no database is configured
+// (local development without PostgreSQL).
+type memoryAssistantProfileStore struct {
+	sync.Mutex
+	profiles map[string]AssistantProfile
+}
+
+func (s *memoryAssistantProfileStore) Get(_ context.Context, ownerID string) (AssistantProfile, error) {
+	s.Lock()
+	defer s.Unlock()
+	if profile, ok := s.profiles[ownerID]; ok {
+		return profile, nil
+	}
+	return defaultAssistantProfile(), nil
+}
+
+func (s *memoryAssistantProfileStore) Put(_ context.Context, ownerID string, profile AssistantProfile) error {
+	s.Lock()
+	defer s.Unlock()
+	s.profiles[ownerID] = profile
+	return nil
+}
+
+// naturalVoice is one vetted ElevenLabs voice offered in Settings.
+type naturalVoice struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Gender string `json:"gender"`
+}
+
+func validVoiceID(value string) bool {
+	if value == "" || len(value) > 64 {
+		return false
+	}
+	for _, character := range value {
+		if (character < 'a' || character > 'z') &&
+			(character < 'A' || character > 'Z') &&
+			(character < '0' || character > '9') &&
+			character != '-' && character != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+// naturalVoiceCatalog parses ELEVENLABS_VOICE_CATALOG
+// ("voiceId:Name:female|male|neutral,..."). Only voices that were tested
+// against the configured account belong there; invalid entries are skipped.
+func naturalVoiceCatalog() []naturalVoice {
+	voices := []naturalVoice{}
+	seen := map[string]bool{}
+	for _, entry := range strings.Split(os.Getenv("ELEVENLABS_VOICE_CATALOG"), ",") {
+		parts := strings.Split(strings.TrimSpace(entry), ":")
+		if len(parts) != 3 {
+			continue
+		}
+		id := strings.TrimSpace(parts[0])
+		name := strings.TrimSpace(parts[1])
+		gender := strings.ToLower(strings.TrimSpace(parts[2]))
+		if !validVoiceID(id) || seen[id] || name == "" || len([]rune(name)) > 40 {
+			continue
+		}
+		if gender != "female" && gender != "male" && gender != "neutral" {
+			continue
+		}
+		seen[id] = true
+		voices = append(voices, naturalVoice{ID: id, Name: name, Gender: gender})
+	}
+	return voices
+}
+
+func naturalVoiceInCatalog(id string) bool {
+	for _, voice := range naturalVoiceCatalog() {
+		if voice.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func firstVoiceWithGender(voices []naturalVoice, gender string) string {
+	for _, voice := range voices {
+		if voice.Gender == gender {
+			return voice.ID
+		}
+	}
+	return ""
+}
+
+// defaultVoiceForProfile applies the owner's requested default: a male
+// profile hears a female assistant voice, a female profile a male voice, and
+// an unspecified profile a neutral voice.
+func defaultVoiceForProfile(profile AssistantProfile, language string) string {
+	voices := naturalVoiceCatalog()
+	wanted := "neutral"
+	switch profile.GenderPreference {
+	case "male":
+		wanted = "female"
+	case "female":
+		wanted = "male"
+	}
+	if id := firstVoiceWithGender(voices, wanted); id != "" {
+		return id
+	}
+	if id := elevenLabsVoiceID(language); id != "" {
+		return id
+	}
+	if len(voices) > 0 {
+		return voices[0].ID
+	}
+	return ""
+}
+
+// resolveNaturalVoice picks the voice for a synthesis request: an explicit
+// catalog voice, else the saved manual choice, else the profile default.
+func resolveNaturalVoice(profile AssistantProfile, requested, language string) string {
+	if requested != "" && naturalVoiceInCatalog(requested) {
+		return requested
+	}
+	if profile.VoiceID != "" && naturalVoiceInCatalog(profile.VoiceID) {
+		return profile.VoiceID
+	}
+	return defaultVoiceForProfile(profile, language)
+}
+
+func handleAssistantProfile(w http.ResponseWriter, r *http.Request, ownerID string) {
+	if !methodAllowed(w, r, http.MethodGet, http.MethodPut) {
+		return
+	}
+	store := assistantProfileStore()
+	if r.Method == http.MethodPut {
+		mediaType := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("Content-Type"), ";")[0]))
+		if mediaType != "application/json" {
+			writeJSONError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+			return
+		}
+		decoder := json.NewDecoder(io.LimitReader(r.Body, 4*1024))
+		decoder.DisallowUnknownFields()
+		var profile AssistantProfile
+		if err := decoder.Decode(&profile); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid assistant profile")
+			return
+		}
+		profile, err := validateAssistantProfile(profile)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := store.Put(r.Context(), ownerID, profile); err != nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "assistant profile could not be saved")
+			return
+		}
+	}
+	profile, err := store.Get(r.Context(), ownerID)
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "assistant profile is unavailable")
+		return
+	}
+	writeDashboardJSON(w, http.StatusOK, map[string]any{
+		"profile":        profile,
+		"effectiveVoice": defaultOrSavedVoice(profile),
+	})
+}
+
+func defaultOrSavedVoice(profile AssistantProfile) string {
+	language := profile.PreferredLanguage
+	if language == "auto" {
+		language = "ar"
+	}
+	return resolveNaturalVoice(profile, "", language)
+}
+
+func handleNaturalVoices(w http.ResponseWriter, r *http.Request) {
+	if !methodAllowed(w, r, http.MethodGet) {
+		return
+	}
+	voices := naturalVoiceCatalog()
+	writeDashboardJSON(w, http.StatusOK, map[string]any{
+		"enabled": elevenLabsEnabled(),
+		"voices":  voices,
+		"defaults": map[string]string{
+			"male":        firstVoiceWithGender(voices, "female"),
+			"female":      firstVoiceWithGender(voices, "male"),
+			"unspecified": defaultVoiceForProfile(defaultAssistantProfile(), "ar"),
+		},
+	})
+}

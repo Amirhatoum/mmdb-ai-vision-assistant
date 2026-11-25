@@ -20,20 +20,59 @@ class AudioPlayersSpeechAudioPlayer implements SpeechAudioPlayer {
     : _player = player ?? AudioPlayer();
 
   final AudioPlayer _player;
+  Completer<void>? _playback;
+  bool _configured = false;
+
+  /// Speech is played as assistant guidance that ducks other audio but does
+  /// not take exclusive focus, so wake-word and barge-in capture keep running.
+  static final AudioContext speechAudioContext = AudioContext(
+    android: const AudioContextAndroid(
+      contentType: AndroidContentType.speech,
+      usageType: AndroidUsageType.assistanceNavigationGuidance,
+      audioFocus: AndroidAudioFocus.gainTransientMayDuck,
+    ),
+    iOS: AudioContextIOS(
+      category: AVAudioSessionCategory.playAndRecord,
+      options: const {
+        AVAudioSessionOptions.defaultToSpeaker,
+        AVAudioSessionOptions.duckOthers,
+      },
+    ),
+  );
 
   @override
   Future<void> play(Uint8List audio) async {
-    await _player.stop();
-    final completed = _player.onPlayerComplete.first;
+    await stop();
+    if (!_configured) {
+      await _player.setAudioContext(speechAudioContext);
+      _configured = true;
+    }
+    final playback = Completer<void>();
+    _playback = playback;
+    final completion = _player.onPlayerComplete.first.then((_) {
+      if (!playback.isCompleted) playback.complete();
+    });
+    unawaited(completion.catchError((_) {}));
     await _player.play(BytesSource(audio), mode: PlayerMode.mediaPlayer);
-    await completed.timeout(const Duration(minutes: 2));
+    // stop() completes the playback early, so an interrupted answer never
+    // waits for a completion event that the player will not send.
+    await playback.future.timeout(const Duration(minutes: 2), onTimeout: () {});
+    if (identical(_playback, playback)) _playback = null;
   }
 
   @override
-  Future<void> stop() => _player.stop();
+  Future<void> stop() async {
+    final playback = _playback;
+    _playback = null;
+    if (playback != null && !playback.isCompleted) playback.complete();
+    await _player.stop();
+  }
 
   @override
-  Future<void> dispose() => _player.dispose();
+  Future<void> dispose() async {
+    await stop();
+    await _player.dispose();
+  }
 }
 
 /// Authenticated cloud playback for requested answers only. The caller keeps

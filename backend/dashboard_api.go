@@ -78,7 +78,11 @@ func dashboardAPIHandler(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/v1/settings":
 		handleDashboardSettings(w, r)
 	case path == "/api/v1/speech":
-		handleSpeechSynthesis(w, r)
+		handleSpeechSynthesis(w, r, ownerID)
+	case path == "/api/v1/voices":
+		handleNaturalVoices(w, r)
+	case path == "/api/v1/profile":
+		handleAssistantProfile(w, r, ownerID)
 	case path == "/api/v1/transcriptions":
 		handleSpeechTranscription(w, r)
 	default:

@@ -20,6 +20,13 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 mmdb
 
+# A new named volume copies this directory's owner; without it the
+# protected-media volume was root-owned and the backend could not save
+# protected images or the natural-voice usage counter.
+RUN mkdir -p /data/protected-media \
+    && chown mmdb:mmdb /data/protected-media \
+    && chmod 700 /data/protected-media
+
 COPY --from=builder /out/mmdb-backend /usr/local/bin/mmdb-backend
 
 ENV FFMPEG_PATH=/usr/bin/ffmpeg

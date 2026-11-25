@@ -632,6 +632,28 @@ than represented by mocks or configuration alone.
   `B3B57FE8180C81174C7358D07A59B34E6B56012CC4DD611B68FD59959D86F65C`.
   The live AI, backend, dashboard and database services are healthy. This is a
   validated corrective checkpoint, not an end-to-end completion declaration.
+- [x] Continue the interrupted voice investigation from checkpoint `690b7bd`
+  without recreating the protected stack. An asynchronously failing
+  Whisper-to-Android fallback could previously escape after `listen()` had
+  returned and leave the UI permanently listening. The fallback now reports
+  through the bounded recovery callback and attempts every microphone owner
+  during cleanup. Android `microphone busy`/record-start failures are transient
+  rather than being misclassified as terminal permission denials, while real
+  permission and language failures remain terminal. Idle wake capture is
+  released before camera startup, and Stop Assistant now also attempts keyword,
+  offline, barge-in and phone-recognizer cleanup before WebRTC disposal.
+- [x] Repair the remaining spoken-command boundary found in that pass. Natural
+  English shutdown forms such as `Stop the assistant`, `Shut the assistant
+  down` and `Turn the camera off` now route to the same generation-safe Stop
+  Assistant path during listening or answer interruption. Corrupted Arabic
+  Remember-command literals were replaced with genuine Arabic Unicode; Arabic
+  start/stop, automatic response-language selection, Arabic-only TTS locale
+  candidates and interruption behavior remain covered. Flutter analysis and
+  all 134 mobile tests pass. A fresh arm64 debug APK built successfully at
+  182,148,136 bytes with SHA-256
+  `0D0BFD588155FA80C3DAE57A376A9CBB435323322A425544E594CDE613287200`.
+  No TECNO device was visible through ADB or wireless mDNS, so this is a host
+  corrective candidate, not physical Arabic/acoustic acceptance.
 
 ## Mandatory Beast Mode reconciliation
 
@@ -657,11 +679,12 @@ than represented by mocks or configuration alone.
 ## Active implementation work
 
 - [ ] Finish `docs/TECNO_KF8_ARABIC_VOICE_ACCEPTANCE.md` on the unlocked TECNO
-  KF8. Voice interruption is confirmed working and the corrective APK rearmed
-  six no-speech sessions automatically. Five consecutive human-spoken questions,
-  Arabic/English acoustic quality, follow-ups, environmental noise,
-  speaker/headset latency, audio focus and failure recovery remain. Host tests
-  do not close these items.
+  KF8. Voice interruption was confirmed working and checkpoint `690b7bd`
+  rearmed six no-speech sessions automatically. Install and exercise the newer
+  host-validated microphone-handoff/shutdown APK before recording five
+  consecutive human-spoken questions. Arabic/English acoustic quality,
+  follow-ups, environmental noise, speaker/headset latency, audio focus and
+  failure recovery remain. Host tests do not close these items.
 - [x] Complete the Priority 2 accessible Assistant / My Memories / Settings
   navigation, camera-screen simplification and concise local answers.
 - [x] Complete Priority 3 semantic memory with a real local multilingual model,
@@ -715,7 +738,9 @@ than represented by mocks or configuration alone.
   working, automatic no-speech rearming and live WebRTC/YOLO performance were
   observed, and the device privacy settings were inspected. Wireless ADB then
   disconnected before the post-embedding explicit semantic/GPS/protected-image
-  workflows could run. No iOS device is connected.
+  workflows could run. It was still absent from `adb devices` and wireless mDNS
+  discovery for the later microphone-handoff/shutdown candidate, which is not
+  physically accepted. No iOS device is connected.
 - Production TLS/TURN, signing, deployment identity and secret-manager values
   are not available.
 - No trusted production dashboard identity issuer or account-login contract is

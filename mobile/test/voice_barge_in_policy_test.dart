@@ -6,6 +6,8 @@ void main() {
     for (final transcript in [
       'Stop speaking',
       'Quiet',
+      'Stop the assistant',
+      'Please shut down the assistant now',
       'وقف الحكي',
       'اسكت',
       'وقف المساعد',

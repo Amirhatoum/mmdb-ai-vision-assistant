@@ -75,6 +75,41 @@ class _FakeBargeInRecognizer extends OfflineSpeechRecognizer {
   Future<void> dispose() => stop();
 }
 
+class _UnavailableOfflineRecognizer extends OfflineSpeechRecognizer {
+  @override
+  Future<void> listen({
+    required String language,
+    required void Function(String transcript) onResult,
+    required void Function(String status) onStatus,
+    required void Function(String message) onError,
+    required Future<void> Function(Object error) onUnavailable,
+  }) async {
+    await onUnavailable(StateError('local transcription unavailable'));
+  }
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> dispose() async {}
+}
+
+class _StopTrackingRecognizer extends OfflineSpeechRecognizer {
+  _StopTrackingRecognizer({this.fail = false});
+
+  final bool fail;
+  int stops = 0;
+
+  @override
+  Future<void> stop() async {
+    stops++;
+    if (fail) throw StateError('stop failed');
+  }
+
+  @override
+  Future<void> dispose() async {}
+}
+
 void main() {
   test('phone TTS prefers Lebanese Arabic and never English for Arabic', () {
     final candidates = FlutterTtsSpeechOutputProvider.languageCandidates(
@@ -155,4 +190,51 @@ void main() {
     expect(local.stops, greaterThanOrEqualTo(1));
     expect(bargeIn.isListening, isFalse);
   });
+
+  test('asynchronous phone fallback failure reaches voice recovery', () async {
+    final errors = <String>[];
+    final service = SpeechService(
+      outputProvider: _FakeOutputProvider(),
+      naturalOutputProvider: _FakeOutputProvider(),
+      offlineSpeechRecognizer: _UnavailableOfflineRecognizer(),
+      phoneSpeechFallback:
+          ({
+            required language,
+            required onQuestion,
+            onTranscript,
+            onStatus,
+            onError,
+          }) async {
+            throw StateError('microphone busy');
+          },
+    );
+
+    await service.listen(
+      language: 'en',
+      onQuestion: (_) {},
+      onError: errors.add,
+    );
+
+    expect(errors, hasLength(1));
+    expect(errors.single, contains('microphone busy'));
+  });
+
+  test(
+    'stopListening attempts every microphone owner after an error',
+    () async {
+      final offline = _StopTrackingRecognizer(fail: true);
+      final bargeIn = _StopTrackingRecognizer();
+      final service = SpeechService(
+        outputProvider: _FakeOutputProvider(),
+        naturalOutputProvider: _FakeOutputProvider(),
+        offlineSpeechRecognizer: offline,
+        bargeInSpeechRecognizer: bargeIn,
+      );
+
+      await expectLater(service.stopListening(), throwsStateError);
+
+      expect(offline.stops, 1);
+      expect(bargeIn.stops, 1);
+    },
+  );
 }

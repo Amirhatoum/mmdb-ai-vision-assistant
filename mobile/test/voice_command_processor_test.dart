@@ -73,12 +73,12 @@ void main() {
     for (final command in [
       'Remember this',
       'Save this observation',
-      'ØªØ°ÙƒØ± Ù‡ÙŠØ¯Ø§',
-      'Ø§Ø­ÙØ¸ Ù‡Ø°Ù‡ Ø§Ù„Ù…Ù„Ø§Ø­Ø¸Ø©',
+      'تذكر هيدا',
+      'احفظ هذه الملاحظة',
     ]) {
       final result = VoiceCommandProcessor.process(
         question: command,
-        language: command.contains('Ø') ? 'ar' : 'en',
+        language: RegExp(r'[\u0600-\u06ff]').hasMatch(command) ? 'ar' : 'en',
       );
       expect(result.action, VoiceCommandAction.rememberObservation);
     }
@@ -154,6 +154,23 @@ void main() {
       final result = VoiceCommandProcessor.process(
         question: command,
         language: 'ar',
+      );
+      expect(result.action, VoiceCommandAction.stopAssistant, reason: command);
+    }
+  });
+
+  test('routes natural English shutdown phrases', () {
+    for (final command in [
+      'Stop the assistant',
+      'Please shut down the assistant now',
+      'Shut the assistant down',
+      'Turn the assistant off',
+      'Turn off the camera',
+      'Close assistant',
+    ]) {
+      final result = VoiceCommandProcessor.process(
+        question: command,
+        language: 'en',
       );
       expect(result.action, VoiceCommandAction.stopAssistant, reason: command);
     }

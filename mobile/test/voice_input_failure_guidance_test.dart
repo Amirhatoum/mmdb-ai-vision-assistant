@@ -46,6 +46,16 @@ void main() {
     }
   });
 
+  test('microphone busy is transient rather than a permission failure', () {
+    final guidance = VoiceInputFailureGuidance.from(
+      'PlatformException(record, Failed to start recording: microphone busy)',
+      language: 'en',
+    );
+
+    expect(guidance.kind, VoiceInputFailureKind.transient);
+    expect(guidance.retryable, isTrue);
+  });
+
   test('unknown engine details are replaced with safe guidance', () {
     final guidance = VoiceInputFailureGuidance.from(
       'vendor engine crashed in /private/data/path',

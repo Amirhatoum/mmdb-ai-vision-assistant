@@ -1,9 +1,10 @@
 # TECNO KF8 Arabic voice acceptance
 
-Status: **not executed for the final 2026-11-22 APK**
+Status: **not executed for the 2026-11-25 microphone-handoff/shutdown candidate**
 
-Target: unlocked TECNO KF8, Android 11, arm64 debug APK SHA-256
-`5FF13E5CDF3785FB92EFDAA53FAA2374FACC88DDD7C48F5E115C6EE7D51F339B`.
+Target: unlocked TECNO KF8, Android 11, 182,148,136-byte arm64 debug APK
+SHA-256
+`0D0BFD588155FA80C3DAE57A376A9CBB435323322A425544E594CDE613287200`.
 
 Use this voice protocol as section 2 of the complete
 [`TECNO_KF8_BEAST_MODE_ACCEPTANCE.md`](TECNO_KF8_BEAST_MODE_ACCEPTANCE.md)

@@ -25,8 +25,14 @@ class VoiceInputFailureGuidance {
     final arabic = language.toLowerCase().startsWith('ar');
     final normalized = error.toString().toLowerCase();
 
+    // Do not treat every message containing "microphone" as a permission
+    // failure. Android recorders commonly report transient conditions such as
+    // "microphone busy" or "failed to start microphone recording"; marking
+    // those terminal strands an otherwise enabled hands-free session.
     if (normalized.contains('permission') ||
-        normalized.contains('microphone') ||
+        normalized.contains('permission_denied') ||
+        normalized.contains('not allowed') ||
+        normalized.contains('record_audio') ||
         normalized.contains('denied')) {
       final message = arabic
           ? 'إذن الميكروفون مطلوب. فعّله من إعدادات الهاتف، أو استخدم السؤال المكتوب.'
@@ -63,6 +69,9 @@ class VoiceInputFailureGuidance {
       'network',
       'busy',
       'temporarily',
+      'interrupted',
+      'failed to start recording',
+      'recorder is already',
     };
     if (transientMarkers.any(normalized.contains)) {
       final message = arabic

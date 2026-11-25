@@ -2079,7 +2079,17 @@ class _CameraScreenState extends State<CameraScreen>
     }
 
     _cancelConnectionRecovery();
-    await keywordActivationService.stop();
+    try {
+      await runBestEffortCleanup([
+        () => keywordActivationService.stop(),
+        () => speechService.stopListening(),
+      ]);
+    } catch (_) {
+      // Both microphone owners were attempted. Session startup can continue;
+      // any subsequent recorder failure is surfaced through bounded voice
+      // guidance instead of silently stranding the hands-free state.
+      debugPrint('Idle microphone handoff reported an error.');
+    }
 
     final session = ++_sessionId;
 
@@ -2396,6 +2406,7 @@ class _CameraScreenState extends State<CameraScreen>
       _renderer.srcObject = null;
 
       await runBestEffortCleanup([
+        () => keywordActivationService.stop(),
         () => speechService.stopListening(),
         () => speechService.stopSpeaking(),
         () => webRTCService.dispose(),

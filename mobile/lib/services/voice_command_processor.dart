@@ -43,11 +43,11 @@ class VoiceCommandProcessor {
       'remember this',
       'save this observation',
       'save what i see',
-      'ØªØ°ÙƒØ± Ù‡Ø°Ø§',
-      'ØªØ°ÙƒØ± Ù‡ÙŠØ¯Ø§',
-      'Ø§Ø­ÙØ¸ Ù‡Ø°Ù‡ Ø§Ù„Ù…Ù„Ø§Ø­Ø¸Ø©',
-      'Ø§Ø­ÙØ¸ Ù‡ÙŠØ¯Ø§',
-      'Ø®Ø²Ù† Ù‡ÙŠØ¯Ø§',
+      'تذكر هذا',
+      'تذكر هيدا',
+      'احفظ هذه الملاحظة',
+      'احفظ هيدا',
+      'خزن هيدا',
     ])) {
       return const VoiceCommandResult(VoiceCommandAction.rememberObservation);
     }
@@ -178,12 +178,30 @@ class VoiceCommandProcessor {
 
     if (_containsAny(normalized, const [
       'stop assistant',
+      'stop the assistant',
+      'shut down assistant',
+      'shut down the assistant',
+      'shutdown assistant',
+      'shutdown the assistant',
+      'shut the assistant down',
+      'turn off assistant',
+      'turn off the assistant',
+      'turn the assistant off',
+      'close assistant',
+      'end assistant',
+      'end the session',
       'stop camera',
+      'stop the camera',
+      'turn off camera',
+      'turn off the camera',
+      'turn the camera off',
       'أوقف المساعد',
       'وقف المساعد',
       'سكر المساعد',
       'طفي المساعد',
       'أوقف الكاميرا',
+      'وقف الكاميرا',
+      'طفي الكاميرا',
     ])) {
       return const VoiceCommandResult(VoiceCommandAction.stopAssistant);
     }

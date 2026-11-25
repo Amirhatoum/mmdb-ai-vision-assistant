@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
+import 'best_effort_cleanup.dart';
 import 'natural_speech_output_provider.dart';
 import 'offline_speech_recognizer.dart';
 import 'speech_output_provider.dart';
@@ -18,6 +19,14 @@ enum VoiceInteractionState {
   speaking,
   error,
 }
+
+typedef PhoneSpeechFallback = Future<void> Function({
+  required String language,
+  required void Function(String question) onQuestion,
+  void Function(String transcript, bool isFinal)? onTranscript,
+  void Function(String status)? onStatus,
+  void Function(String message)? onError,
+});
 
 /// Keeps the most useful nonempty recognition hypothesis for Android engines
 /// that emit partial words and then stop without a final result.
@@ -62,6 +71,7 @@ class SpeechService {
     SpeechOutputProvider? naturalOutputProvider,
     OfflineSpeechRecognizer? offlineSpeechRecognizer,
     OfflineSpeechRecognizer? bargeInSpeechRecognizer,
+    this.phoneSpeechFallback,
   }) : _output = outputProvider ?? FlutterTtsSpeechOutputProvider(),
        _naturalOutput =
            naturalOutputProvider ?? ElevenLabsSpeechOutputProvider(),
@@ -73,6 +83,7 @@ class SpeechService {
   final SpeechOutputProvider _naturalOutput;
   final OfflineSpeechRecognizer _offlineInput;
   final OfflineSpeechRecognizer _bargeInInput;
+  final PhoneSpeechFallback? phoneSpeechFallback;
   final SpeechTranscriptAccumulator _transcript = SpeechTranscriptAccumulator();
 
   Timer? _recognitionFinalizationTimer;
@@ -140,7 +151,7 @@ class SpeechService {
           onQuestion(transcript);
         },
         onError: (message) => onError?.call(message),
-        onUnavailable: (_) => _listenWithPhoneFallback(
+        onUnavailable: (_) => _startPhoneFallbackSafely(
           language: language,
           onQuestion: onQuestion,
           onTranscript: onTranscript,
@@ -149,13 +160,54 @@ class SpeechService {
         ),
       );
     } catch (_) {
-      await _listenWithPhoneFallback(
+      await _startPhoneFallbackSafely(
         language: language,
         onQuestion: onQuestion,
         onTranscript: onTranscript,
         onStatus: onStatus,
         onError: onError,
       );
+    }
+  }
+
+  Future<void> _startPhoneFallbackSafely({
+    required String language,
+    required void Function(String question) onQuestion,
+    void Function(String transcript, bool isFinal)? onTranscript,
+    void Function(String status)? onStatus,
+    void Function(String message)? onError,
+  }) async {
+    try {
+      final fallback = phoneSpeechFallback;
+      if (fallback != null) {
+        await fallback(
+          language: language,
+          onQuestion: onQuestion,
+          onTranscript: onTranscript,
+          onStatus: onStatus,
+          onError: onError,
+        );
+      } else {
+        await _listenWithPhoneFallback(
+          language: language,
+          onQuestion: onQuestion,
+          onTranscript: onTranscript,
+          onStatus: onStatus,
+          onError: onError,
+        );
+      }
+    } catch (error) {
+      // Offline unavailability is often reported later by a recorder timer,
+      // after listen() itself has returned. Never let a phone-fallback failure
+      // escape that asynchronous callback and leave the UI permanently in its
+      // listening state.
+      try {
+        await stopListening();
+      } catch (_) {
+        // stopListening already attempts every microphone owner. The bounded
+        // input error below remains authoritative even if a plugin stop fails.
+      }
+      onError?.call(error.toString());
     }
   }
 
@@ -368,11 +420,15 @@ class SpeechService {
     _recognitionFinalizationTimer?.cancel();
     _recognitionSessionActive = false;
     _transcript.reset();
-    await _offlineInput.stop();
-    await _bargeInInput.stop();
-    if (_speech.isListening) {
-      await _speech.cancel();
-    }
+    // A failed recorder stop must not prevent the other microphone owner from
+    // being released. Cancel an initialized Android recognizer even when its
+    // Dart-side isListening flag has already fallen false; some engines keep
+    // audio focus briefly after their final callback.
+    await runBestEffortCleanup([
+      () => _offlineInput.stop(),
+      () => _bargeInInput.stop(),
+      if (_recognitionReady) () => _speech.cancel(),
+    ]);
   }
 
   String _friendlyRecognitionError(String code) {

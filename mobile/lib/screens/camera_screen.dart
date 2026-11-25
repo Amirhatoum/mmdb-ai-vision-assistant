@@ -152,6 +152,19 @@ class _CameraScreenState extends State<CameraScreen>
 
   UiStrings get _ui => UiStrings.forLanguage(_effectiveInterfaceLanguage);
 
+  /// Shown on the main screen only when hands-free listening has actually
+  /// stopped, so the reason is not hidden behind the More panel.
+  String? get _voiceStoppedMessage {
+    final error = _voiceError;
+    if (error == null || !_handsFreeEnabled || !_appInForeground) return null;
+    final listening = _assistantActive
+        ? _voiceListening || _voiceUnderstanding || _voiceSpeaking
+        : _wakeArmed;
+    if (listening || _isStarting || _isStopping) return null;
+    if (_handsFreeTimer?.isActive ?? false) return null;
+    return error;
+  }
+
   String get _effectiveInterfaceLanguage =>
       _speechLanguage == 'auto' ? _lastInteractionLanguage : _speechLanguage;
 
@@ -3871,6 +3884,23 @@ class _CameraScreenState extends State<CameraScreen>
                         ),
                         child: Text(
                           _errorMessage!,
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (_voiceStoppedMessage case final message?) ...[
+                    const SizedBox(height: 8),
+                    Semantics(
+                      liveRegion: true,
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xE6713F12),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          message,
                           style: const TextStyle(color: Colors.white),
                         ),
                       ),

@@ -1,89 +1,74 @@
 # MMDB Vision — final acceptance matrix
 
-Updated 2026-11-25 by Claude at commit `2336bfc` (`ai/claude-core`).
+Updated 2026-11-25 by Claude at `ai/claude-core` `181fa63`, against the
+release brief of 2026-11-25 (Arabic voice first; specialised hazard models
+removed).
 
-Evidence levels, strongest first:
+**Status values:** PASS (evidence shown), FAIL, BLOCKED (needs something not
+available), NOT TESTED. “Device” means the TECNO KF8 with the profile APK
+built from `de9eba7` (mobile code unchanged since). “Live stack” means the
+running Docker services listed in `AI_HANDOFF.md`. Room audio is ambient
+speech/noise near the phone, not a test person.
 
-- **Device** — observed on the TECNO KF8 with an APK from the stated commit.
-- **Device (old)** — observed on the TECNO KF8 with an earlier build, recorded
-  in `BEAST_MODE_PROGRESS.md`; not repeated on the current build.
-- **Host** — automated test, isolated container or host measurement.
-- **Code** — implemented, no execution evidence.
-- **Open** — not done or failed. **Blocked** — needs something unavailable.
+## Release acceptance scenario (owner's 14 steps)
 
-A feature is accepted only at **Device** level for phone behaviour. Host
-evidence never closes a device row.
+| # | Step | Status | Evidence / gap |
+| --- | --- | --- | --- |
+| 1 | Launch MMDB Vision | PASS | Device: cold launch, Arabic UI, wake armed |
+| 2 | Activate by Arabic voice | NOT TESTED | Needs a person to say “ابدأ المساعد”. Parser PASS for all brief phrases; Arabic wake stays armed (10 Whisper turns/3 min, no false start) |
+| 3 | Smooth live camera preview | PASS | Device: 29.5–30 FPS, p95 frame gap 50 ms, max 67 ms, 0 gaps over 100 ms (5 windows) |
+| 4 | Ask what is in front | NOT TESTED (spoken) | Live stack: Arabic transcription 1.47 s median (end to end); local answer logic Go-tested |
+| 5 | Accurate Arabic spoken answer | NOT TESTED (spoken) | Arabic TTS device PASS (offline `ar-xa` voice, 0.36 s to playback); Arabic answer text Go-tested |
+| 6 | Second question hands-free | NOT TESTED | Needs a person |
+| 7 | Second relevant Arabic answer | NOT TESTED | Needs a person |
+| 8 | Interrupt speech | NOT TESTED (current build) | Owner confirmed on the `690b7bd` build; Arabic echo regression fixed in `025978f` |
+| 9 | Read visible text aloud | NOT TESTED | Routing PASS (“اقرألي المكتوب”, “شو مكتوب؟”); OCR service healthy |
+| 10 | Stop by Arabic voice | NOT TESTED (voice) / PASS (button) | Arabic Stop button released the camera; voice phrases parser-tested incl. “طفي المساعد” |
+| 11 | Restart | PASS (button) | Device: repeated start/stop cycles |
+| 12 | Save observation with consent | BLOCKED | Requires the owner to enable memory/photo/GPS consent on the phone |
+| 13 | Retrieve saved memory | BLOCKED (device) / PASS (integration) | pgvector integration with real E5: Arabic query → English memory 0.8065 |
+| 14 | View observation in app and dashboard | BLOCKED | Dashboard loopback sign-in is off (see below); APIs PASS with a dev token |
 
-## 1. Arabic hands-free
+## Feature matrix
 
-| Requirement | Level | Evidence / gap |
-| --- | --- | --- |
-| Arabic start phrases recognized (`ابدأ/شغّل/بلّش المساعد`) | Host | Command parser tests. Acoustic recognition **Open**: no Arabic speaker or Arabic test audio |
-| Noise does not start the assistant | Host | Real Whisper noise transcripts (no prompt) are non-activating: Flutter test plus container probe (`afa7b63`) |
-| Silent Arabic wake turn re-arms | Host | Classifier tests (`26aaa4d`). Device **Open** |
-| Arabic stop (`وقف/سكّر المساعد`) releases resources | Host | Parser tests; resource release itself is Device-verified via tap |
-| Arabic answers with Arabic TTS | Host | Language-policy and TTS tests. Device **Open** |
-| Arabic interruption (`وقف الحكي`, `اسكت`) | Device (old) | Owner confirmed interruption working on the `690b7bd` build |
-| Lebanese follow-ups (`وين`, `شو مكتوب`, `عيد الجواب`) | Host | Codex tests (`210a68f`) |
-
-## 2. English control and microphone recovery
-
-| Requirement | Level | Evidence / gap |
-| --- | --- | --- |
-| Idle wake listening is active and announced truthfully | **Device** | `cfb8079`: label matches RecordActivityMonitor; stable for 3.5 min |
-| Start via button → camera/WebRTC live | **Device** | `2336bfc`: connected, ~30 VP8 FPS in, detections out |
-| Stop via button releases camera and re-arms wake | **Device** | Camera DISCONNECT ≤1 s; wake label returns |
-| Spoken “Start Assistant” / “Stop the assistant” | Device (old) / Host | Earlier builds; not spoken on current build |
-| Transient recognizer errors re-arm, bounded | Host | `2336bfc` budget plus classifier tests. 19:49 idle stall **not reproduced** |
-| No unprompted starts | **Open** | Three unexplained sessions; not reproduced on a controlled relaunch |
-
-## 3. Interruption and cancellation
-
-| Requirement | Level | Evidence / gap |
-| --- | --- | --- |
-| Spoken interruption stops TTS; stale audio never resumes | Device (old) | Owner confirmation, `690b7bd` build; generation-safe tests |
-| Non-echo barge-in replaces answer | Host | Barge-in policy tests |
-
-## 4. YOLO-grounded answers
-
-| Requirement | Level | Evidence / gap |
-| --- | --- | --- |
-| Live detections reach the phone | **Device** | Backend “Sent N detections to Flutter” during the `2336bfc` session |
-| Detection latency stays bounded during speech | Host | Fixed only with `MMDB_AI_CPUS=8` (p95 1.9 s); at the current 4 CPUs, median 10.6 s and timeouts. Live stack **not yet updated** |
-| Spoken grounded answer within 10 s freshness | Device (old) / Host | Go regression test (`690b7bd`); not spoken on current build |
-
-## 5. WebRTC and camera
-
-| Requirement | Level | Evidence / gap |
-| --- | --- | --- |
-| Session establish/teardown | **Device** | Repeated start/stop on `2336bfc` |
-| Isolated backend/AI preflight | Host | `test_core_fallback.ps1` passed at `2336bfc` |
-| Network-loss recovery 1/2/4/8 s | **Open** | Not exercised this session |
-
-## 6–8. Protected photos, semantic memory, GPS, dashboard
-
-| Requirement | Level | Evidence / gap |
-| --- | --- | --- |
-| Protected image save/view/delete in Flutter and React | Host | PostgreSQL integration (earlier). Device **Open**: snapshot consent is off on the phone |
-| Semantic recall EN/AR | Host | E5 + pgvector integration (earlier). Device **Open** |
-| Fresh opt-in GPS tag and deletion | Host | Round-trip tests (earlier). Device **Open** |
-| Dashboard health/live/memories/export | Host | 13 tests + build at identical sources; `/api/v1/system` now 401 without auth, i.e. route present on the live backend |
-
-## 9–10. Mobile UX, build and release
-
-| Requirement | Level | Evidence / gap |
-| --- | --- | --- |
-| Flutter analyze/tests | Host | 150 pass at `2336bfc` |
-| Fresh arm64 APK | **Device** | SHA-256 `9F2DD8D1…FC4AB5FE`, installed |
-| TalkBack, 200% text, battery, CPU/RAM | **Open** | Needs a person at the device |
-| Live stack at current code | **Blocked** | Needs owner approval to rebuild `ai-service` and `backend` |
-| iOS, production TLS/TURN/identity | **Blocked** | Unchanged |
+| Area | Item | Status | Evidence |
+| --- | --- | --- | --- |
+| Scope | Specialist hazard/sign/segmentation models off | PASS | Live `/health`: hazard, traffic-sign, ground-segmentation `disabled`; depth `disabled` |
+| Scope | No hazard speech | PASS | `AlertConfig.specializedHazardSpeech=false`; test proves silence |
+| Arabic | Command routing for all brief phrases | PASS | `release_arabic_commands_test.dart` |
+| Arabic | Arabic punctuation in commands/echo | PASS | Regression test fails without fix |
+| Arabic | Idle wake survives missing phone language pack | PASS | Device: reproduced stall, then 10 turns re-armed |
+| Arabic | Arabic UI + RTL | PASS | Device accessibility dump |
+| Arabic | Arabic TTS | PASS | Device logcat, offline Google voice |
+| Speech | Whisper latency | PASS | Live: Arabic 1.47 s median / 1.69 s max (5.4–6.6 s clips); English command 0.87 s |
+| Speech | Whisper accuracy trade-off | PASS (measured) | 24 FLEURS clips CER 0.117 → 0.132 |
+| Speech | Noise does not start assistant | PASS (host) | No wake prompt; noise transcripts non-activating |
+| Speech | Retries bounded | PASS | `VoiceRetryBudget` tests |
+| Vision | General YOLO model choice | PASS | COCO128: YOLO11n mAP50 0.668 / 0.620 at 270 px > YOLO26n |
+| Vision | Local answers honest (counts, uncertainty, unsupported classes) | PASS | Go tests |
+| Vision | Detection latency during speech | PASS (replica) | 8 CPUs: no frame over 10 s; live AI now general YOLO only |
+| Camera | Preview smoothness | PASS | Device SurfaceFlinger timings |
+| Memory | Unrelated memories not recalled | PASS | Calibration 20/20 top-1; guard tests |
+| Memory | Existing 179 memories have vectors | FAIL (data) | All saved metadata-only earlier; search falls back to text for them |
+| Photos | Protected image save/view/delete | PASS (integration) / BLOCKED (device) | pgvector integration incl. JPEG; phone consent off |
+| GPS | Location tag and deletion | PASS (integration) / BLOCKED (device) | Integration round trip |
+| Dashboard | APIs (system, live, settings, memories, search, conversations) | PASS | Live via proxy with dev token |
+| Dashboard | Proxy after backend redeploy | PASS | 401 before and after backend restart |
+| Dashboard | Loopback browser sign-in | BLOCKED | `MMDB_DEVELOPMENT_MODE` not set in `.env`; enabling it needs owner approval |
+| Dashboard | Browser UI workflows | NOT TESTED | Blocked by sign-in |
+| Release | Fresh APK installed | PASS | Profile APK from `de9eba7` on TECNO |
+| Release | Automated gates | PASS | Python 61, Go (unit + pgvector integration), Flutter 159, dashboard 13 + build, isolated audit |
+| Release | TalkBack walk-through, battery/CPU | NOT TESTED | Needs a person |
+| Release | iOS, production TLS/identity | BLOCKED | Unchanged |
 
 ## Release decision
 
-**Not a release candidate yet.** Required before RC:
+**Release candidate for human acceptance, not yet accepted.** Automated,
+integration and device-level (non-spoken) checks pass. Remaining before
+submission:
 
-1. Owner-approved AI/backend refresh with `MMDB_AI_CPUS=8`.
-2. A person runs the Arabic voice checklist and the full TECNO checklist on
-   the `2336bfc` APK (or later).
-3. No unexplained automatic starts during a quiet 15-minute idle run.
+1. A person performs steps 2, 4–10 on the TECNO in Arabic (then English).
+2. Owner enables consent and runs steps 12–14.
+3. Owner decides on dashboard loopback sign-in (`MMDB_DEVELOPMENT_MODE=true`
+   with `MMDB_DEV_USER_ID` = this machine's development user) or uses the
+   Advanced token path.

@@ -12,7 +12,7 @@ Git history, source and test evidence take precedence over chat summaries.
 | Release scope | Owner brief of 2026-11-25: Arabic voice first; specialised hazard models removed; general YOLO only |
 | Codex checkpoint incorporated | `210a68f` (`ai/codex-voice`), fast-forward |
 | Integration branch | `beast-mode-upgrade` **not touched**; its worktree has separate uncommitted changes |
-| Running Docker stack | See “Deployment” below — update this row whenever containers change |
+| Running Docker stack | ai-service `dd84ee69…` (code `de9eba7`), backend `3c7fde51…` (code `87bbfe7`), dashboard `09e0919b…` (`2f0ced3`), database unchanged since 2026-11-10; 179 memories intact |
 
 ## Release-scope changes (commits after `fd0d4ae`)
 
@@ -26,6 +26,10 @@ Git history, source and test evidence take precedence over chat summaries.
 | `025978f` | Arabic punctuation (؟ ، ؛) broke command matching (“شو مكتوب؟”, “فيك تعيد؟”) and barge-in echo detection | Regression tests fail without the fix |
 | `b2a10fa` | Arabic interface + RTL for the assistant journey; **Arabic idle-wake stall fixed** (phone-recogniser fallback without Arabic pack killed Whisper wake) | TECNO: reproduced, then 10 wake turns/3 min with re-arm |
 | `9963195` | Main screen shows why hands-free stopped | Flutter tests |
+| `de9eba7` | Hidden pages no longer rebuilt during a live session | TECNO: 29.5–30 FPS, max frame gap 67 ms, 0 gaps over 100 ms |
+| `2f0ced3` | Dashboard nginx re-resolves the backend (no 502 after redeploy) | 401 before/after backend restart |
+| `87bbfe7` | Semantic memory: query expansion, 0.80 cut-off, object guard | Calibration 20/20 top-1; pgvector integration 0.8065 |
+| `181fa63` | `.gitattributes`: LF for `*.sh`/`*.sql` (CRLF broke fresh DB init) | Throwaway DB initialised |
 
 Earlier this session (see git log `31cf7c8..fd0d4ae`): Whisper wake prompt
 removed (it invented start commands from noise), depth input 392, AI CPU knob,
@@ -48,6 +52,16 @@ microphone label.
   would restore the backup path but is not required.
 
 ## Deployment
+
+**Live transcription after deployment:** Arabic 5.4–6.6 s clips 1.47 s
+median / 1.69 s max end to end through `/api/v1/transcriptions`; English
+command 0.87 s; automatic language ~2.9 s.
+
+**Dashboard sign-in:** the browser's “Continue on this computer” is disabled
+because neither `.env` sets `MMDB_DEVELOPMENT_MODE=true`. Claude's attempt to
+enable it was blocked by the permission system as an authentication change;
+the owner must decide. All dashboard APIs were verified with a short-lived
+development token.
 
 Images are built from this worktree with the live project name so named
 volumes are reused:
@@ -81,6 +95,8 @@ copies; `ai-service/.venv` is a junction to `MMDB-Codex/ai-service/.venv`;
 
 ## Outstanding work and how to continue
 
+0. Existing 179 memories have no embeddings, photos or GPS (saved
+   metadata-only); semantic search uses text matching for them.
 1. **Human acoustic acceptance (blocker):** a person must speak the Arabic
    checklist on the TECNO. Nothing spoken by a human has been verified on the
    current build; room audio has only exercised wake re-arming.
@@ -88,8 +104,8 @@ copies; `ai-service/.venv` is a junction to `MMDB-Codex/ai-service/.venv`;
    Whisper latency, detection latency during speech.
 3. Photo, memory and GPS scenarios need the owner's explicit consent toggles
    on the phone; not exercised this session.
-4. Remaining Flutter preview stalls in profile mode: 0–3 gaps over 100 ms per
-   4 s window; not yet investigated.
+4. Semantic margin is thin (related min 0.800 vs threshold 0.80); collect
+   real saved observations and re-calibrate if recall misses appear.
 5. Developer guidance strings still mention `tools/start_mmdb_dev.ps1`.
 
 ## Safety record

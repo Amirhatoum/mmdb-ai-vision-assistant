@@ -91,7 +91,7 @@ func TestLocalAssistantAnswerPreservesArabicLanguage(t *testing.T) {
 		},
 		now,
 	)
-	if !strings.Contains(answer.Answer, "حاسوب في الوسط") {
+	if !strings.Contains(answer.Answer, "حاسوب محمول في الوسط") {
 		t.Fatalf("expected a grounded Arabic answer, got %q", answer.Answer)
 	}
 	if answer.Source != "local:yolo" {

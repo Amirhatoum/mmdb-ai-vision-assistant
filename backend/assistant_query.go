@@ -133,21 +133,6 @@ func directionForBox(box *BoundingBox, arabic bool) string {
 	return " in the center"
 }
 
-func arabicObjectName(name string) string {
-	translations := map[string]string{
-		"person": "شخص", "chair": "كرسي", "dog": "كلب",
-		"cat": "قطة", "car": "سيارة", "bus": "حافلة",
-		"truck": "شاحنة", "bicycle": "دراجة", "bottle": "زجاجة",
-		"cup": "كوب", "book": "كتاب", "cell phone": "هاتف",
-		"laptop": "حاسوب", "tv": "شاشة", "backpack": "حقيبة ظهر",
-		"traffic light": "إشارة مرور",
-	}
-	if translated, ok := translations[strings.ToLower(name)]; ok {
-		return translated
-	}
-	return name
-}
-
 func freshDetections(snapshot assistantSnapshot, now time.Time) []Detection {
 	if snapshot.detectionsAt.IsZero() ||
 		now.Sub(snapshot.detectionsAt) > assistantDetectionMaxAge ||
@@ -236,29 +221,10 @@ func localAssistantAnswer(
 		return AssistantProviderAnswer{Answer: answer, Source: "local:safety"}
 	}
 
-	detections := freshDetections(snapshot, now)
-	if len(detections) == 0 {
-		answer := "The object detector did not identify supported objects in the latest camera frame. This does not mean the area is clear or safe."
-		if arabic {
-			answer = "لم يحدد كاشف الأجسام عناصر مدعومة في أحدث إطار للكاميرا. هذا لا يعني أن المنطقة خالية أو آمنة."
-		}
-		return AssistantProviderAnswer{Answer: answer, Source: "local:yolo"}
+	return AssistantProviderAnswer{
+		Answer: localObjectAnswer(query, groupedFreshDetections(snapshot, now)),
+		Source: "local:yolo",
 	}
-
-	descriptions := make([]string, 0, len(detections))
-	for _, item := range detections {
-		name := item.Name
-		if arabic {
-			name = arabicObjectName(name)
-		}
-		descriptions = append(descriptions, name+directionForBox(item.Box, arabic))
-	}
-	joined := strings.Join(descriptions, ", ")
-	answer := "I can see " + joined + "."
-	if arabic {
-		answer = "أرى " + joined + "."
-	}
-	return AssistantProviderAnswer{Answer: answer, Source: "local:yolo"}
 }
 
 func callQuestionProvider(

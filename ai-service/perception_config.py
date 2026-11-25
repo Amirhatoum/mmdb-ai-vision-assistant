@@ -55,8 +55,31 @@ class ModelSpec:
         return self.path is not None
 
 
+def _environment_flag(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def specialized_perception_enabled() -> bool:
+    """Pothole, traffic-sign and road-segmentation models are research-only.
+
+    They are excluded from the release pipeline unless explicitly re-enabled,
+    even when their checkpoint paths are configured. Assets stay on disk.
+    """
+    return _environment_flag("MMDB_SPECIALIZED_PERCEPTION_ENABLED")
+
+
+def depth_enabled() -> bool:
+    """Relative depth is opt-in: it cost ~0.6-2.5 s per scheduled frame."""
+    return _environment_flag("MMDB_DEPTH_ENABLED")
+
+
 def configured_models() -> tuple[ModelSpec, ...]:
     """Return model roles without downloading or guessing any checkpoint."""
+    specialized = specialized_perception_enabled()
+
+    def optional(environment_name: str, default: str) -> Path | None:
+        return _local_path(environment_name, default) if specialized else None
+
     return (
         ModelSpec(
             role="general",
@@ -66,7 +89,7 @@ def configured_models() -> tuple[ModelSpec, ...]:
         ),
         ModelSpec(
             role="hazard",
-            path=_local_path(
+            path=optional(
                 "MMDB_HAZARD_MODEL_PATH",
                 "models/hazards/pothole-yolo11n.pt",
             ),
@@ -74,7 +97,7 @@ def configured_models() -> tuple[ModelSpec, ...]:
         ),
         ModelSpec(
             role="traffic-sign",
-            path=_local_path(
+            path=optional(
                 "MMDB_TRAFFIC_SIGN_MODEL_PATH",
                 "models/traffic-signs/streetsignsense-yolo12n.pt",
             ),
@@ -82,7 +105,7 @@ def configured_models() -> tuple[ModelSpec, ...]:
         ),
         ModelSpec(
             role="ground-segmentation",
-            path=_local_path(
+            path=optional(
                 "MMDB_SEGMENTATION_MODEL_PATH",
                 "models/yolo26-semantic/yolo26n-sem.pt",
             ),
@@ -92,6 +115,8 @@ def configured_models() -> tuple[ModelSpec, ...]:
 
 
 def configured_depth_path() -> Path | None:
+    if not depth_enabled():
+        return None
     return _local_path("MMDB_DEPTH_MODEL_PATH")
 
 

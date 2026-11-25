@@ -109,6 +109,7 @@ void main() {
     var now = origin;
     final spoken = <String>[];
     final coordinator = SceneAlertCoordinator(
+      config: const AlertConfig(specializedHazardSpeech: true),
       speaker: (text, _) async => spoken.add(text),
       cancelSpeech: () async {},
       now: () => now,
@@ -134,6 +135,7 @@ void main() {
       var cancellations = 0;
       final spoken = <String>[];
       final coordinator = SceneAlertCoordinator(
+        config: const AlertConfig(specializedHazardSpeech: true),
         speaker: (text, _) async => spoken.add(text),
         cancelSpeech: () async => cancellations++,
         now: () => now,
@@ -158,6 +160,7 @@ void main() {
     var now = origin;
     final spoken = <String>[];
     final coordinator = SceneAlertCoordinator(
+      config: const AlertConfig(specializedHazardSpeech: true),
       speaker: (text, _) async => spoken.add(text),
       cancelSpeech: () async {},
       now: () => now,
@@ -181,6 +184,7 @@ void main() {
       var now = origin;
       final spoken = <String>[];
       final coordinator = SceneAlertCoordinator(
+        config: const AlertConfig(specializedHazardSpeech: true),
         speaker: (text, _) async => spoken.add(text),
         cancelSpeech: () async {},
         now: () => now,
@@ -233,6 +237,7 @@ void main() {
       var now = origin;
       final spoken = <String>[];
       final coordinator = SceneAlertCoordinator(
+        config: const AlertConfig(specializedHazardSpeech: true),
         speaker: (text, _) async => spoken.add(text),
         cancelSpeech: () async {},
         now: () => now,
@@ -252,6 +257,7 @@ void main() {
     var now = origin;
     final spoken = <String>[];
     final coordinator = SceneAlertCoordinator(
+      config: const AlertConfig(specializedHazardSpeech: true),
       speaker: (text, _) async => spoken.add(text),
       cancelSpeech: () async {},
       now: () => now,
@@ -277,6 +283,7 @@ void main() {
     var now = origin;
     final spoken = <String>[];
     final coordinator = SceneAlertCoordinator(
+      config: const AlertConfig(specializedHazardSpeech: true),
       speaker: (text, _) async => spoken.add(text),
       cancelSpeech: () async {},
       now: () => now,
@@ -650,6 +657,27 @@ void main() {
       coordinator.processDetections(screenDog(now));
       await coordinator.idle;
 
+      expect(spoken, isEmpty);
+    },
+  );
+
+  test(
+    'release default never speaks specialist hazard or sign labels',
+    () async {
+      final spoken = <String>[];
+      var now = origin;
+      final coordinator = SceneAlertCoordinator(
+        speaker: (text, _) async => spoken.add(text),
+        cancelSpeech: () async {},
+        now: () => now,
+      )..startSession();
+      for (var index = 0; index < 3; index++) {
+        coordinator.processDetections(
+          obstacleResult(now, name: 'pothole', kind: 'hazard'),
+        );
+        now = now.add(const Duration(seconds: 1));
+      }
+      await coordinator.idle;
       expect(spoken, isEmpty);
     },
   );

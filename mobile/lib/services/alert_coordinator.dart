@@ -20,6 +20,10 @@ class AlertConfig {
   final double hazardConfidence;
   final double trafficSignConfidence;
 
+  /// Research-only pothole and traffic-sign speech. Off in the release:
+  /// those specialist models are not validated for users.
+  final bool specializedHazardSpeech;
+
   const AlertConfig({
     this.maximumAge = const Duration(seconds: 8),
     this.futureTolerance = const Duration(seconds: 10),
@@ -35,6 +39,7 @@ class AlertConfig {
     this.obstacleConfidence = 0.55,
     this.hazardConfidence = 0.45,
     this.trafficSignConfidence = 0.85,
+    this.specializedHazardSpeech = false,
   });
 }
 
@@ -192,6 +197,7 @@ class SceneAlertCoordinator {
   }
 
   void _processTrafficSign(VisionResult result) {
+    if (!config.specializedHazardSpeech) return;
     const supported = {
       'roadwork sign',
       'pedestrian crossing sign',
@@ -254,7 +260,8 @@ class SceneAlertCoordinator {
               item.visualPriority == 'high' || item.relativeProximity == 'near';
           if (!visuallyRelevant) return false;
           if (item.kind == 'hazard') {
-            return supportedHazardClasses.contains(name) &&
+            return config.specializedHazardSpeech &&
+                supportedHazardClasses.contains(name) &&
                 item.confidence >= config.hazardConfidence;
           }
           return item.kind == 'object' &&

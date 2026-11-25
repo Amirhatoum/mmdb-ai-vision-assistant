@@ -16,6 +16,10 @@ services:
       YOLO_MODEL_PATH: /models/${YOLO_MODEL_FILE:-yolo11n.pt}
       YOLO_DEVICE: ${YOLO_DEVICE:-cpu}
       MMDB_PERCEPTION_PROFILE: ${MMDB_PERCEPTION_PROFILE:-balanced}
+      # Research-only specialist models and relative depth stay off in the
+      # release pipeline; their paths are kept for explicit re-enablement.
+      MMDB_SPECIALIZED_PERCEPTION_ENABLED: ${MMDB_SPECIALIZED_PERCEPTION_ENABLED:-false}
+      MMDB_DEPTH_ENABLED: ${MMDB_DEPTH_ENABLED:-false}
       MMDB_HAZARD_MODEL_PATH: ${MMDB_HAZARD_MODEL_PATH-/models/models/hazards/pothole-yolo11n.pt}
       MMDB_TRAFFIC_SIGN_MODEL_PATH: ${MMDB_TRAFFIC_SIGN_MODEL_PATH-/models/models/traffic-signs/streetsignsense-yolo12n.pt}
       MMDB_SEGMENTATION_MODEL_PATH: ${MMDB_SEGMENTATION_MODEL_PATH-/models/models/yolo26-semantic/yolo26n-sem.pt}

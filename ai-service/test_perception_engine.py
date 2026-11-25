@@ -180,5 +180,57 @@ class DepthInputSizeTests(unittest.TestCase):
             self.assertEqual(configured_input_size(value) % 14, 0)
 
 
+class ReleasePerceptionScopeTests(unittest.TestCase):
+    def setUp(self):
+        import os
+
+        self._saved = {
+            name: os.environ.get(name)
+            for name in (
+                "MMDB_SPECIALIZED_PERCEPTION_ENABLED",
+                "MMDB_DEPTH_ENABLED",
+                "MMDB_HAZARD_MODEL_PATH",
+                "MMDB_DEPTH_MODEL_PATH",
+            )
+        }
+
+    def tearDown(self):
+        import os
+
+        for name, value in self._saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+    def test_specialized_models_and_depth_are_off_even_when_paths_exist(self):
+        import os
+
+        from perception_config import configured_depth_path, configured_models
+
+        os.environ.pop("MMDB_SPECIALIZED_PERCEPTION_ENABLED", None)
+        os.environ.pop("MMDB_DEPTH_ENABLED", None)
+        os.environ["MMDB_HAZARD_MODEL_PATH"] = "models/hazards/pothole-yolo11n.pt"
+        os.environ["MMDB_DEPTH_MODEL_PATH"] = "models/depth-anything-v2-small"
+        roles = {spec.role: spec for spec in configured_models()}
+        self.assertTrue(roles["general"].configured)
+        self.assertTrue(roles["general"].required)
+        for role in ("hazard", "traffic-sign", "ground-segmentation"):
+            self.assertFalse(roles[role].configured, role)
+        self.assertIsNone(configured_depth_path())
+
+    def test_explicit_flags_restore_research_models(self):
+        import os
+
+        from perception_config import configured_depth_path, configured_models
+
+        os.environ["MMDB_SPECIALIZED_PERCEPTION_ENABLED"] = "true"
+        os.environ["MMDB_DEPTH_ENABLED"] = "true"
+        os.environ["MMDB_DEPTH_MODEL_PATH"] = "models/depth-anything-v2-small"
+        roles = {spec.role: spec for spec in configured_models()}
+        self.assertTrue(roles["hazard"].configured)
+        self.assertIsNotNone(configured_depth_path())
+
+
 if __name__ == "__main__":
     unittest.main()

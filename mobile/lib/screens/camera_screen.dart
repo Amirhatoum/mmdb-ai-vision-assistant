@@ -3278,7 +3278,7 @@ class _CameraScreenState extends State<CameraScreen>
             style: TextStyle(color: Colors.white),
           ),
           subtitle: const Text(
-            'Off by default. Your choice is saved. Applies only to requested answers when ElevenLabs is configured; hazards use immediate phone speech.',
+            'Off by default. Your choice is saved. Applies only to requested answers when ElevenLabs is configured; proximity alerts use immediate phone speech.',
             style: TextStyle(color: Colors.white60),
           ),
           value: _naturalVoiceEnabled,

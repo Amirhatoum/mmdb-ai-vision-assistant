@@ -51,7 +51,13 @@ class CaregiverLiveService {
   }
 
   /// Forces a fresh look at link permissions (after the user changes them).
-  void linksChanged() => _linksCheckedAt = null;
+  void linksChanged() {
+    _linksCheckedAt = null;
+    _locationSentAt = null;
+  }
+
+  bool _anyLiveLocation = false;
+  DateTime? _locationSentAt;
 
   @visibleForTesting
   Future<void> tick() async {
@@ -72,9 +78,17 @@ class CaregiverLiveService {
         _anyLocationSharing = links.any(
           (link) => link.status == 'active' && link.shareLocation,
         );
+        _anyLiveLocation = links.any(
+          (link) => link.status == 'active' && link.liveLocation,
+        );
         _linksCheckedAt = now;
       }
-      if (_anyLocationSharing) {
+      // Live sharing updates every tick; last-known sharing every 10 min.
+      final due =
+          _anyLiveLocation ||
+          _locationSentAt == null ||
+          now.difference(_locationSentAt!) >= const Duration(minutes: 10);
+      if (_anyLocationSharing && due) {
         try {
           final position = await _location.getCurrentLocation();
           final stored = await _accounts.shareLocation(
@@ -82,6 +96,7 @@ class CaregiverLiveService {
             position.longitude,
             position.accuracyMeters,
           );
+          _locationSentAt = now;
           if (!stored) _anyLocationSharing = false;
         } catch (_) {
           // Location unavailable this round (permission, indoors); presence

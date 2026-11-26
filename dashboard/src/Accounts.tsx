@@ -9,6 +9,10 @@ import {
   type Call,
   type CaregiverLink,
   type LinkedUser,
+  type LinkPermissions,
+  noPermissions,
+  permissionsOf,
+  type SharedMemory,
   type Role,
   type SharedLocation,
   type SignInResult,
@@ -282,9 +286,9 @@ function CallControl({ user }: { user: LinkedUser }) {
     <div className="call-control">
       <audio ref={audio} autoPlay />
       {!active ? (
-        <button className="primary-button" type="button" disabled={!user.allowCalls || !user.online}
+        <button className="primary-button" type="button" disabled={!user.allowCalls || user.online === false}
           onClick={() => void start()}
-          title={!user.allowCalls ? 'The user has not allowed calls' : !user.online ? 'The phone is offline' : undefined}>
+          title={!user.allowCalls ? 'The user has not allowed calls' : user.online === false ? 'The phone is offline' : undefined}>
           Request voice call
         </button>
       ) : (
@@ -367,12 +371,18 @@ export function CaregiverPeople() {
             <article key={user.userId} className={`panel person-card ${openAlerts.some((a) => a.status === 'open') ? 'has-alert' : ''}`}>
               <header className="panel-title">
                 <h3>{user.name || 'Unnamed user'}</h3>
-                <div className="pill-row">
-                  <span className={`status-pill ${user.online ? 'good' : 'warn'}`}>{user.online ? 'Phone online' : 'Offline'}</span>
-                  <span className={`status-pill ${user.assistantActive ? 'good' : 'warn'}`}>{user.assistantActive ? 'Assistant active' : 'Assistant idle'}</span>
-                </div>
+                {user.online === undefined ? (
+                  <div className="pill-row"><span className="status-pill">Activity not shared</span></div>
+                ) : (
+                  <div className="pill-row">
+                    <span className={`status-pill ${user.online ? 'good' : 'warn'}`}>{user.online ? 'Phone online' : 'Offline'}</span>
+                    <span className={`status-pill ${user.assistantActive ? 'good' : 'warn'}`}>{user.assistantActive ? 'Assistant active' : 'Assistant idle'}</span>
+                  </div>
+                )}
               </header>
-              {!user.online && user.lastSeenAt && <p className="muted-line">Last seen {when(user.lastSeenAt)}</p>}
+              {user.email && <p className="muted-line">{user.email}</p>}
+              <p className="muted-line">Shared with you: {describePermissions(user.permissions)}</p>
+              {user.online === false && user.lastSeenAt && <p className="muted-line">Last seen {when(user.lastSeenAt)}</p>}
               {openAlerts.map((alert) => (
                 <div key={alert.id} className="sos-banner" role="alert">
                   <strong>{alert.kind === 'fall' ? 'Possible fall' : 'SOS'} — {alert.status === 'open' ? 'needs a response' : `acknowledged by ${alert.acknowledgedByName ?? 'a caregiver'}`}</strong>
@@ -387,7 +397,8 @@ export function CaregiverPeople() {
                 user.location ? (
                   <>
                     <p className={`location-age ${freshness}`}>
-                      {freshness === 'live' ? 'Live location' : freshness === 'recent' ? 'Recent location' : 'Stale location'} · updated {describeAge(user.locationAgeSeconds)}
+                      {user.permissions && !user.permissions.liveLocation ? 'Approximate last-known location (about 1 km)'
+                        : freshness === 'live' ? 'Live location' : freshness === 'recent' ? 'Recent location' : 'Stale location'} · updated {describeAge(user.locationAgeSeconds)}
                       {user.location.accuracyM ? ` · ±${Math.round(user.location.accuracyM)} m` : ''}
                     </p>
                     <LocationMap location={user.location} label={user.name || 'the user'} />
@@ -395,11 +406,60 @@ export function CaregiverPeople() {
                 ) : <p className="muted-line">Location sharing is allowed, but the phone has not sent a location yet.</p>
               ) : <p className="muted-line">This person has not shared their location with you.</p>}
               <CallControl user={user} />
+              {user.permissions?.shareMemories && <SharedMemories user={user} />}
             </article>
           )
         })}
       </div>
     </section>
+  )
+}
+
+export function describePermissions(permissions?: LinkPermissions) {
+  if (!permissions) return 'nothing yet'
+  const items = [
+    permissions.sosAlerts && 'emergency alerts',
+    permissions.liveLocation ? 'live location' : permissions.shareLocation && 'approximate location',
+    permissions.allowCalls && 'voice calls',
+    permissions.showActivity && 'activity',
+    permissions.shareMemories && 'saved memories',
+    permissions.sharePhotos && 'saved photos',
+  ].filter(Boolean)
+  return items.length === 0 ? 'nothing yet' : items.join(', ')
+}
+
+function SharedMemories({ user }: { user: LinkedUser }) {
+  const [items, setItems] = useState<SharedMemory[] | null>(null)
+  const [error, setError] = useState('')
+
+  async function load() {
+    try {
+      setItems((await accountApi.sharedMemories(user.userId)).items)
+      setError('')
+    } catch (requestError) {
+      setError(message(requestError))
+    }
+  }
+
+  return (
+    <details className="shared-memories" onToggle={(event) => { if ((event.target as HTMLDetailsElement).open && items === null) void load() }}>
+      <summary>Saved memories shared by {user.name || 'this person'}</summary>
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      {items !== null && items.length === 0 && <p className="muted-line">Nothing saved yet.</p>}
+      <ul className="memory-list">
+        {(items ?? []).map((item) => (
+          <li key={item.id}>
+            {item.mediaPath
+              ? <img src={item.mediaPath} alt={item.summary || 'Saved photo'} width={96} height={72} loading="lazy" />
+              : <span className="no-photo" aria-hidden="true">{item.mediaAvailable ? 'photo not shared' : 'no photo'}</span>}
+            <span>
+              <strong>{item.summary || item.sceneDescription || (item.objectLabels ?? []).join(', ') || 'Observation'}</strong>
+              <br /><small>{when(item.createdAt)}{item.latitude !== undefined ? ` · ${item.latitude.toFixed(4)}, ${item.longitude?.toFixed(4)}` : ''}</small>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }
 
@@ -437,9 +497,69 @@ export function LinkPerson() {
           <button className="primary-button" disabled={busy} type="submit">{busy ? 'Linking…' : 'Link'}</button>
         </form>
       </div>
+      <CaregiverCode />
     </section>
   )
 }
+
+// Reverse direction: the caregiver creates a code and the person enters it
+// in the app ("Link a caregiver"). The person still approves on the phone.
+function CaregiverCode() {
+  const [code, setCode] = useState<{ code: string; expiresAt: string } | null>(null)
+  const [activeUntil, setActiveUntil] = useState<string | undefined>()
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    accountApi.caregiverCode().then((status) => setActiveUntil(status.active ? status.expiresAt : undefined)).catch(() => undefined)
+  }, [])
+
+  async function create() {
+    try {
+      const created = await accountApi.createCaregiverCode()
+      setCode(created)
+      setActiveUntil(created.expiresAt)
+      setError('')
+    } catch (requestError) {
+      setError(message(requestError))
+    }
+  }
+
+  async function cancel() {
+    try {
+      await accountApi.cancelCaregiverCode()
+      setCode(null)
+      setActiveUntil(undefined)
+    } catch (requestError) {
+      setError(message(requestError))
+    }
+  }
+
+  return (
+    <div className="panel narrow-panel">
+      <h3>Or give the person your code</h3>
+      <p>Create a code and read it to the person. They enter it in the MMDB Vision app under “Link a caregiver” (ربط مرافق), then approve you and choose what you may see. The code works once and expires after 30 minutes.</p>
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      {code && (
+        <p role="status">Your code: <strong className="recovery-code inline" aria-label={code.code.replace('-', '').split('').join(' ')}>{code.code}</strong> (valid until {when(code.expiresAt)})</p>
+      )}
+      {!code && activeUntil && <p className="muted-line">A code you created earlier is valid until {when(activeUntil)}. Creating a new one replaces it.</p>}
+      <div className="sos-actions">
+        <button className="primary-button" type="button" onClick={() => void create()}>Create my code</button>
+        {(code || activeUntil) && <button className="ghost-button" type="button" onClick={() => void cancel()}>Cancel code</button>}
+      </div>
+    </div>
+  )
+}
+
+const permissionLabels: [keyof LinkPermissions, string][] = [
+  ['sosAlerts', 'Emergency alerts'],
+  ['shareLocation', 'Approximate location'],
+  ['liveLocation', 'Live location'],
+  ['allowCalls', 'Voice calls'],
+  ['showActivity', 'Activity'],
+  ['shareMemories', 'Saved memories'],
+  ['sharePhotos', 'Saved photos'],
+]
 
 // ---------------------------------------------------------- account page
 
@@ -554,13 +674,17 @@ export function AccountPage({ role }: { role: Role }) {
             {links.filter((link) => link.status !== 'invited').map((link) => (
               <li key={link.id} className="link-row">
                 <span><strong>{role === 'user' ? link.caregiverName || 'Caregiver' : link.userName || 'User'}</strong> · {link.status === 'pending' ? 'waiting for approval' : 'active'}
-                  {link.status === 'active' && ` · location ${link.shareLocation ? 'shared' : 'not shared'} · calls ${link.allowCalls ? 'allowed' : 'off'}`}</span>
+                  {(role === 'user' ? link.caregiverEmail : link.userEmail) && ` (${role === 'user' ? link.caregiverEmail : link.userEmail})`}
+                  {link.status === 'active' && ` · shares ${describePermissions(permissionsOf(link))}`}</span>
                 <span className="link-actions">
-                  {role === 'user' && (
+                  {role === 'user' && link.status === 'active' && permissionLabels.map(([key, label]) => (
+                    <label key={key}><input type="checkbox" checked={link[key]} disabled={key === 'sharePhotos' && !link.shareMemories}
+                      onChange={(event) => void run(() => accountApi.setPermissions(link.id, { ...permissionsOf(link), [key]: event.target.checked }), 'Permissions updated.')} /> {label}</label>
+                  ))}
+                  {role === 'user' && link.status === 'pending' && (
                     <>
-                      <label><input type="checkbox" checked={link.shareLocation} onChange={(event) => void run(() => accountApi.approveLink(link.id, event.target.checked, link.allowCalls), 'Permissions updated.')} /> Share location</label>
-                      <label><input type="checkbox" checked={link.allowCalls} onChange={(event) => void run(() => accountApi.approveLink(link.id, link.shareLocation, event.target.checked), 'Permissions updated.')} /> Allow calls</label>
-                      {link.status === 'pending' && <button className="primary-button small" type="button" onClick={() => void run(() => accountApi.approveLink(link.id, link.shareLocation, link.allowCalls), 'Caregiver approved.')}>Approve</button>}
+                      <button className="primary-button small" type="button" onClick={() => void run(() => accountApi.setPermissions(link.id, { ...noPermissions, sosAlerts: true }), 'Caregiver approved with emergency alerts only. Add more below if you want.')}>Approve (alerts only)</button>
+                      <button className="ghost-button small" type="button" onClick={() => void run(() => accountApi.rejectLink(link.id), 'Request rejected.')}>Reject</button>
                     </>
                   )}
                   <button className="danger-button small" type="button" onClick={() => void run(() => accountApi.revokeLink(link.id), 'Link removed.')}>Remove</button>

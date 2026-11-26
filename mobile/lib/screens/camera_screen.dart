@@ -33,6 +33,7 @@ import '../services/weather_question.dart';
 import '../services/webrtc_service.dart';
 import 'assistant_voice_settings.dart';
 import 'caregivers_screen.dart';
+import 'link_caregiver_screen.dart';
 import 'memory_gallery_view.dart';
 
 enum MMDBDestination { assistant, memories, settings }
@@ -4140,30 +4141,88 @@ class _CameraScreenState extends State<CameraScreen>
     }
   }
 
+  /// One listening turn for an invitation code (letters are dictated in
+  /// English). Returns null on silence or error.
+  Future<String?> _listenForInvitationCode() async {
+    _handsFreeTimer?.cancel();
+    final heard = Completer<String?>();
+    try {
+      await speechService.listen(
+        language: 'en',
+        phoneOnly: true,
+        onQuestion: (text) {
+          if (!heard.isCompleted) heard.complete(text);
+        },
+        onError: (_) {
+          if (!heard.isCompleted) heard.complete(null);
+        },
+      );
+      return await heard.future.timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => null,
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      try {
+        await speechService.stopListening();
+      } catch (_) {}
+    }
+  }
+
   Widget _buildCaregiversButton() {
     final arabic = _effectiveInterfaceLanguage == 'ar';
-    return SizedBox(
-      width: double.infinity,
-      height: 56,
-      child: OutlinedButton.icon(
-        style: OutlinedButton.styleFrom(
-          foregroundColor: Colors.white,
-          textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-        ),
-        onPressed: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => CaregiversScreen(
-              arabic: arabic,
-              speak: (message) => _sayNow(message, arabic ? 'ar' : 'en'),
-              onLinksChanged: _caregiverLive.linksChanged,
+    final style = OutlinedButton.styleFrom(
+      foregroundColor: Colors.white,
+      textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+    );
+    Future<String?> Function() listen = _listenForInvitationCode;
+    Future<void> speak(String message) =>
+        _sayNow(message, arabic ? 'ar' : 'en');
+    return Column(
+      children: [
+        SizedBox(
+          width: double.infinity,
+          height: 56,
+          child: FilledButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => LinkCaregiverScreen(
+                  arabic: arabic,
+                  speak: speak,
+                  onLinksChanged: _caregiverLive.linksChanged,
+                  listenForCode: listen,
+                ),
+              ),
+            ),
+            icon: const Icon(Icons.family_restroom),
+            label: Text(
+              arabic ? 'ربط مرافق' : 'Link a caregiver',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
             ),
           ),
         ),
-        icon: const Icon(Icons.family_restroom),
-        label: Text(
-          arabic ? 'الحساب والمسؤولين عني' : 'Account and caregivers',
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          height: 56,
+          child: OutlinedButton.icon(
+            style: style,
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => CaregiversScreen(
+                  arabic: arabic,
+                  speak: speak,
+                  onLinksChanged: _caregiverLive.linksChanged,
+                  listenForCode: listen,
+                ),
+              ),
+            ),
+            icon: const Icon(Icons.account_circle),
+            label: Text(arabic ? 'الحساب' : 'Account'),
+          ),
         ),
-      ),
+      ],
     );
   }
 

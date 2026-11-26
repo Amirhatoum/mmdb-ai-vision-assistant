@@ -22,15 +22,41 @@ export type AccountSession = {
   current: boolean
 }
 
-export type CaregiverLink = {
+// Chosen by the person on their phone; everything is off by default.
+export type LinkPermissions = {
+  shareLocation: boolean
+  liveLocation: boolean
+  sosAlerts: boolean
+  allowCalls: boolean
+  shareMemories: boolean
+  sharePhotos: boolean
+  showActivity: boolean
+}
+
+export const noPermissions: LinkPermissions = {
+  shareLocation: false, liveLocation: false, sosAlerts: false, allowCalls: false,
+  shareMemories: false, sharePhotos: false, showActivity: false,
+}
+
+export function permissionsOf(value: Partial<LinkPermissions>): LinkPermissions {
+  return {
+    shareLocation: value.shareLocation === true, liveLocation: value.liveLocation === true,
+    sosAlerts: value.sosAlerts === true, allowCalls: value.allowCalls === true,
+    shareMemories: value.shareMemories === true, sharePhotos: value.sharePhotos === true,
+    showActivity: value.showActivity === true,
+  }
+}
+
+export type CaregiverLink = LinkPermissions & {
   id: string
   userId: string
   userName: string
+  userEmail?: string
   caregiverId?: string
   caregiverName?: string
+  caregiverEmail?: string
   status: 'invited' | 'pending' | 'active'
-  shareLocation: boolean
-  allowCalls: boolean
+  initiatedBy?: 'user' | 'caregiver'
   createdAt: string
   approvedAt?: string
   inviteExpiresAt?: string
@@ -60,14 +86,30 @@ export type LinkedUser = {
   linkId: string
   userId: string
   name: string
-  online: boolean
-  assistantActive: boolean
+  email?: string
+  permissions?: LinkPermissions
+  // Present only when the person shares their activity.
+  online?: boolean
+  assistantActive?: boolean
   lastSeenAt?: string
   shareLocation: boolean
   allowCalls: boolean
   location?: SharedLocation
   locationAgeSeconds?: number
   openAlerts: SosAlert[]
+}
+
+export type SharedMemory = {
+  id: string
+  createdAt: string
+  summary: string
+  objectLabels?: string[]
+  extractedText?: string
+  sceneDescription?: string
+  mediaAvailable: boolean
+  mediaPath?: string
+  latitude?: number
+  longitude?: number
 }
 
 export type Call = {
@@ -130,8 +172,15 @@ export const accountApi = {
   links: () => send<{ links: CaregiverLink[] }>('/account/links'),
   invite: () => send<{ code: string; expiresAt: string }>('/account/links/invite', 'POST'),
   acceptInvite: (code: string) => send<{ linkId: string }>('/account/links/accept', 'POST', { code }),
-  approveLink: (id: string, shareLocation: boolean, allowCalls: boolean) =>
-    send<{ status: string }>(`/account/links/${encodeURIComponent(id)}/approve`, 'POST', { shareLocation, allowCalls }),
+  setPermissions: (id: string, permissions: LinkPermissions) =>
+    send<{ status: string }>(`/account/links/${encodeURIComponent(id)}/permissions`, 'PUT', permissions),
+  rejectLink: (id: string) => send<{ status: string }>(`/account/links/${encodeURIComponent(id)}/reject`, 'POST'),
+  caregiverCode: () => send<{ active: boolean; expiresAt?: string }>('/account/links/caregiver-code'),
+  createCaregiverCode: () => send<{ code: string; expiresAt: string }>('/account/links/caregiver-code', 'POST'),
+  cancelCaregiverCode: () => send<{ active: boolean }>('/account/links/caregiver-code', 'DELETE'),
+  sharedMemories: (userId: string) =>
+    send<{ items: SharedMemory[]; photosShared: boolean; locationShared: boolean }>(
+      `/account/caregiver/users/${encodeURIComponent(userId)}/memories?limit=20`),
   revokeLink: (id: string) => send<{ status: string }>(`/account/links/${encodeURIComponent(id)}`, 'DELETE'),
   linkedUsers: () => send<{ users: LinkedUser[]; checkedAt: string }>('/account/caregiver/users'),
   alerts: () => send<{ alerts: SosAlert[] }>('/account/sos'),

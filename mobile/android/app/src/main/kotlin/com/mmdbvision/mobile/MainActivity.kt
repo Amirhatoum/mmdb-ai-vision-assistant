@@ -57,6 +57,29 @@ class MainActivity : FlutterActivity() {
             }
         })
 
+        // Platform share sheet for an invitation code (text only).
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.mmdbvision.mobile/share",
+        ).setMethodCallHandler { call, result ->
+            val text = call.argument<String>("text")
+            if (call.method != "shareText" || text == null || text.length > 500) {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            try {
+                val send = Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, text)
+                val chooser = Intent.createChooser(send, call.argument<String>("title") ?: "")
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(chooser)
+                result.success(true)
+            } catch (_: Exception) {
+                result.success(false)
+            }
+        }
+
         // SOS opens the dialer or SMS composer only; the user presses Call or
         // Send. The app has no CALL_PHONE or SEND_SMS permission.
         MethodChannel(

@@ -85,28 +85,102 @@ class SignInOutcome {
   const SignInOutcome(this.account, this.recoveryCode);
 }
 
+/// What one caregiver may see or do. Everything is off until the user turns
+/// it on; photos need memories.
+class LinkPermissions {
+  final bool shareLocation; // approximate last-known location
+  final bool liveLocation; // precise, every 30 seconds
+  final bool sosAlerts;
+  final bool allowCalls;
+  final bool shareMemories;
+  final bool sharePhotos;
+  final bool showActivity;
+
+  const LinkPermissions({
+    this.shareLocation = false,
+    this.liveLocation = false,
+    this.sosAlerts = false,
+    this.allowCalls = false,
+    this.shareMemories = false,
+    this.sharePhotos = false,
+    this.showActivity = false,
+  });
+
+  /// What the approval screen suggests: emergency alerts only.
+  static const suggested = LinkPermissions(sosAlerts: true);
+
+  static LinkPermissions fromJson(Map<String, dynamic> json) => LinkPermissions(
+    shareLocation: json['shareLocation'] == true,
+    liveLocation: json['liveLocation'] == true,
+    sosAlerts: json['sosAlerts'] == true,
+    allowCalls: json['allowCalls'] == true,
+    shareMemories: json['shareMemories'] == true,
+    sharePhotos: json['sharePhotos'] == true,
+    showActivity: json['showActivity'] == true,
+  );
+
+  Map<String, bool> toJson() => {
+    'shareLocation': shareLocation,
+    'liveLocation': liveLocation,
+    'sosAlerts': sosAlerts,
+    'allowCalls': allowCalls,
+    'shareMemories': shareMemories,
+    'sharePhotos': shareMemories && sharePhotos,
+    'showActivity': showActivity,
+  };
+
+  LinkPermissions copyWith({
+    bool? shareLocation,
+    bool? liveLocation,
+    bool? sosAlerts,
+    bool? allowCalls,
+    bool? shareMemories,
+    bool? sharePhotos,
+    bool? showActivity,
+  }) => LinkPermissions(
+    shareLocation: shareLocation ?? this.shareLocation,
+    liveLocation: liveLocation ?? this.liveLocation,
+    sosAlerts: sosAlerts ?? this.sosAlerts,
+    allowCalls: allowCalls ?? this.allowCalls,
+    shareMemories: shareMemories ?? this.shareMemories,
+    sharePhotos: sharePhotos ?? this.sharePhotos,
+    showActivity: showActivity ?? this.showActivity,
+  );
+}
+
 class CaregiverLinkInfo {
   final String id;
   final String caregiverName;
+  final String caregiverEmail;
   final String status;
-  final bool shareLocation;
-  final bool allowCalls;
+
+  /// 'user' when the caregiver entered this user's code, 'caregiver' when
+  /// the user entered the caregiver's code.
+  final String initiatedBy;
+  final LinkPermissions permissions;
 
   const CaregiverLinkInfo({
     required this.id,
     required this.caregiverName,
+    this.caregiverEmail = '',
     required this.status,
-    required this.shareLocation,
-    required this.allowCalls,
+    this.initiatedBy = 'user',
+    this.permissions = const LinkPermissions(),
   });
+
+  bool get shareLocation =>
+      permissions.shareLocation || permissions.liveLocation;
+  bool get liveLocation => permissions.liveLocation;
+  bool get allowCalls => permissions.allowCalls;
 
   static CaregiverLinkInfo fromJson(Map<String, dynamic> json) =>
       CaregiverLinkInfo(
         id: '${json['id']}',
         caregiverName: '${json['caregiverName'] ?? ''}',
+        caregiverEmail: '${json['caregiverEmail'] ?? ''}',
         status: '${json['status']}',
-        shareLocation: json['shareLocation'] == true,
-        allowCalls: json['allowCalls'] == true,
+        initiatedBy: '${json['initiatedBy'] ?? 'user'}',
+        permissions: LinkPermissions.fromJson(json),
       );
 }
 
@@ -472,15 +546,28 @@ class AccountService {
     );
   }
 
-  Future<void> approveLink(
-    String id, {
-    required bool shareLocation,
-    required bool allowCalls,
-  }) => authorized(
-    'POST',
-    '/account/links/$id/approve',
-    body: {'shareLocation': shareLocation, 'allowCalls': allowCalls},
-  );
+  /// Approves a pending request or changes an active link's permissions.
+  Future<void> setPermissions(String id, LinkPermissions permissions) =>
+      authorized(
+        'PUT',
+        '/account/links/$id/permissions',
+        body: permissions.toJson(),
+      );
+
+  /// Declines a pending request; the caregiver never sees anything.
+  Future<void> rejectLink(String id) =>
+      authorized('POST', '/account/links/$id/reject');
+
+  /// Enters a code that a caregiver created on the dashboard. Returns the
+  /// pending link, which still needs the user's approval.
+  Future<String> redeemCaregiverCode(String code) async {
+    final payload = await authorized(
+      'POST',
+      '/account/links/redeem',
+      body: {'code': code},
+    );
+    return '${payload['linkId']}';
+  }
 
   Future<void> revokeLink(String id) =>
       authorized('DELETE', '/account/links/$id');

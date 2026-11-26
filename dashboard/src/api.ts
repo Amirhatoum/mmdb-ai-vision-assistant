@@ -48,7 +48,7 @@ export class DashboardApi {
   }
 
   session() {
-    return this.request<{ authenticated: boolean; userId: string }>('/auth/session')
+    return this.request<{ authenticated: boolean; userId: string; role?: 'user' | 'caregiver' | ''; mode?: string }>('/auth/session')
   }
 
   developmentSession() {

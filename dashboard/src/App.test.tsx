@@ -72,7 +72,7 @@ it('keeps signed token login as an advanced session-only fallback', async () => 
 
   render(<App />)
   await screen.findByRole('heading', { name: 'Operations console' })
-  fireEvent.click(screen.getByText('Advanced: use a signed access token'))
+  fireEvent.click(screen.getByText('Developer options'))
   fireEvent.change(screen.getByLabelText('Access token'), { target: { value: 'signed-token' } })
   fireEvent.click(screen.getByRole('button', { name: 'Verify token' }))
 

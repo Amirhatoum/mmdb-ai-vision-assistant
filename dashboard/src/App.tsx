@@ -1,5 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, DashboardApi } from './api'
+import { AccountPage, AccountSignIn, CaregiverPeople, LinkPerson } from './Accounts'
+import type { Role } from './accountApi'
 import { aiReadinessSummary } from './health'
 import { observationFreshness } from './telemetry'
 import type {
@@ -10,7 +12,7 @@ import type {
   SystemStatus,
 } from './types'
 
-type Page = 'overview' | 'live' | 'memories' | 'conversations' | 'settings'
+type Page = 'overview' | 'live' | 'memories' | 'conversations' | 'settings' | 'people' | 'link' | 'account'
 
 const pages: { id: Page; label: string; glyph: string }[] = [
   { id: 'overview', label: 'Overview', glyph: '⌁' },
@@ -19,6 +21,19 @@ const pages: { id: Page; label: string; glyph: string }[] = [
   { id: 'conversations', label: 'Conversations', glyph: '◌' },
   { id: 'settings', label: 'System settings', glyph: '⚙' },
 ]
+
+const accountPage = { id: 'account' as Page, label: 'Account', glyph: '◎' }
+const caregiverPages: { id: Page; label: string; glyph: string }[] = [
+  { id: 'people', label: 'People', glyph: '♥' },
+  { id: 'link', label: 'Link a person', glyph: '+' },
+  accountPage,
+]
+
+function pagesFor(role: Role | '') {
+  if (role === 'caregiver') return caregiverPages
+  if (role === 'user') return [...pages, accountPage]
+  return pages
+}
 
 function formatTime(value?: string) {
   if (!value) return 'Not available'
@@ -35,7 +50,7 @@ function StatusPill({ value }: { value: string }) {
   return <span className={`status-pill ${good ? 'good' : 'warn'}`}>{value}</span>
 }
 
-function Login({ onLogin }: { onLogin: (token: string, userId: string) => void }) {
+function Login({ onLogin }: { onLogin: (token: string, userId: string, role?: Role | '') => void }) {
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -45,7 +60,7 @@ function Login({ onLogin }: { onLogin: (token: string, userId: string) => void }
     setError('')
     try {
       const session = await new DashboardApi().developmentSession()
-      onLogin('', session.userId)
+      onLogin('', session.userId, '')
     } catch (requestError) {
       setError(requestError instanceof ApiError && requestError.status === 404
         ? 'Local sign-in is disabled on this server. Use a signed access token or enable the explicit loopback development session.'
@@ -78,14 +93,16 @@ function Login({ onLogin }: { onLogin: (token: string, userId: string) => void }
         <p className="eyebrow">MMDB Vision</p>
         <h1 id="login-title">Operations console</h1>
         <p className="login-copy">
-          Open the personal console with a protected browser session. Local sign-in is available only when the server explicitly enables development mode on this loopback address.
+          Sign in with your MMDB Vision account. Caregivers see the people who linked them; each person controls what is shared.
         </p>
+        <AccountSignIn onSignedIn={(result) => onLogin('', result.userId, result.role)} />
         {error && <p className="error-banner" role="alert">{error}</p>}
-        <button className="primary-button login-primary" disabled={busy} type="button" onClick={() => void startDevelopmentSession()}>
-          {busy ? 'Opening secure session…' : 'Continue on this computer'}
-        </button>
         <details className="advanced-login">
-          <summary>Advanced: use a signed access token</summary>
+          <summary>Developer options</summary>
+          <p className="security-note">Local development session: available only when the server enables development mode on this loopback address. It is not an account.</p>
+          <button className="ghost-button" disabled={busy} type="button" onClick={() => void startDevelopmentSession()}>
+            {busy ? 'Opening secure session…' : 'Continue on this computer'}
+          </button>
           <form onSubmit={submitToken}>
             <label htmlFor="access-token">Access token</label>
             <textarea
@@ -103,7 +120,7 @@ function Login({ onLogin }: { onLogin: (token: string, userId: string) => void }
             </button>
           </form>
         </details>
-        <p className="security-note">The browser session is HttpOnly and same-site. Advanced tokens stay only in this browser tab. Access remains scoped to one user and enforced by PostgreSQL row-level security.</p>
+        <p className="security-note">The browser session is HttpOnly and same-site. Passwords are stored only as salted hashes. A caregiver sees only people who approved them.</p>
       </section>
     </main>
   )
@@ -579,15 +596,16 @@ function EmptyState({ text }: { text: string }) {
   return <div className="empty-state"><span aria-hidden="true">◇</span><p>{text}</p></div>
 }
 
-function Console({ token, userId, onLogout }: { token: string; userId: string; onLogout: () => Promise<void> }) {
-  const [page, setPage] = useState<Page>('overview')
+function Console({ token, userId, role, onLogout }: { token: string; userId: string; role: Role | ''; onLogout: () => Promise<void> }) {
+  const visiblePages = pagesFor(role)
+  const [page, setPage] = useState<Page>(visiblePages[0].id)
   const api = useMemo(() => new DashboardApi(token), [token])
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand"><div className="brand-mark mini" aria-hidden="true"><span /></div><div><strong>MMDB Vision</strong><small>Secure console</small></div></div>
-        <nav aria-label="Dashboard navigation">{pages.map((item) => <button key={item.id} className={page === item.id ? 'active' : ''} onClick={() => setPage(item.id)}><span aria-hidden="true">{item.glyph}</span>{item.label}</button>)}</nav>
-        <div className="sidebar-user"><small>Authenticated user</small><code>{userId.slice(0, 8)}…{userId.slice(-4)}</code><button onClick={() => void onLogout()}>Sign out</button></div>
+        <nav aria-label="Dashboard navigation">{visiblePages.map((item) => <button key={item.id} className={page === item.id ? 'active' : ''} onClick={() => setPage(item.id)}><span aria-hidden="true">{item.glyph}</span>{item.label}</button>)}</nav>
+        <div className="sidebar-user"><small>{role === 'caregiver' ? 'Caregiver' : role === 'user' ? 'Signed in' : 'Development session'}</small><code>{userId.slice(0, 8)}…{userId.slice(-4)}</code><button onClick={() => void onLogout()}>Sign out</button></div>
       </aside>
       <main className="content">
         {page === 'overview' && <Overview api={api} />}
@@ -595,6 +613,9 @@ function Console({ token, userId, onLogout }: { token: string; userId: string; o
         {page === 'memories' && <Memories api={api} />}
         {page === 'conversations' && <Conversations api={api} />}
         {page === 'settings' && <SettingsPage api={api} />}
+        {page === 'people' && <CaregiverPeople />}
+        {page === 'link' && <LinkPerson />}
+        {page === 'account' && role && <AccountPage role={role} />}
       </main>
     </div>
   )
@@ -603,6 +624,7 @@ function Console({ token, userId, onLogout }: { token: string; userId: string; o
 export function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem('mmdb.dashboard.token') ?? '')
   const [userId, setUserId] = useState('')
+  const [role, setRole] = useState<Role | ''>('')
   const [checkingSession, setCheckingSession] = useState(true)
 
   useEffect(() => {
@@ -614,6 +636,7 @@ export function App() {
         if (active) {
           setToken(storedToken)
           setUserId(session.userId)
+          setRole(session.role ?? '')
         }
       } catch {
         sessionStorage.removeItem('mmdb.dashboard.token')
@@ -623,6 +646,7 @@ export function App() {
             if (active) {
               setToken('')
               setUserId(session.userId)
+              setRole(session.role ?? '')
             }
           } catch {
             if (active) {
@@ -642,7 +666,8 @@ export function App() {
     return () => { active = false }
   }, [])
 
-  function login(nextToken: string, nextUserId: string) {
+  function login(nextToken: string, nextUserId: string, nextRole: Role | '' = '') {
+    setRole(nextRole)
     if (nextToken) sessionStorage.setItem('mmdb.dashboard.token', nextToken)
     else sessionStorage.removeItem('mmdb.dashboard.token')
     setToken(nextToken)
@@ -657,10 +682,11 @@ export function App() {
       sessionStorage.removeItem('mmdb.dashboard.user')
       setToken('')
       setUserId('')
+      setRole('')
     }
   }
 
   if (checkingSession) return <main className="login-shell"><p role="status">Restoring secure session…</p></main>
   if (!userId) return <Login onLogin={login} />
-  return <Console token={token} userId={userId} onLogout={logout} />
+  return <Console key={userId} token={token} userId={userId} role={role} onLogout={logout} />
 }

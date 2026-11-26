@@ -204,3 +204,50 @@ dd { margin: 0; }
   .camera-toolbar select { width: 100%; min-width: 0; margin: 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }
+
+/* Accounts and caregiver console */
+.account-form { display: grid; gap: .55rem; margin-top: 1rem; }
+.account-form label, .account-panel label, .inline-form label { color: var(--muted); font-size: .85rem; }
+.account-form input, .account-form select, .account-panel input:not([type=checkbox]), .account-panel select, .inline-form input {
+  width: 100%; padding: .75rem .9rem; color: #eaf2f8; background: #07111f; border: 1px solid var(--line); border-radius: .7rem; }
+.form-title { font-size: 1.6rem; }
+.segmented { display: grid; grid-template-columns: repeat(3, 1fr); gap: .25rem; padding: .25rem; border: 1px solid var(--line); border-radius: .8rem; margin-bottom: .5rem; }
+.segmented button { padding: .6rem .4rem; border: 0; border-radius: .6rem; color: var(--muted); background: transparent; font-size: .85rem; }
+.segmented button.active { color: #04150f; background: var(--accent); font-weight: 700; }
+.role-choice { display: grid; gap: .4rem; border: 1px solid var(--line); border-radius: .7rem; padding: .7rem .9rem; margin: .3rem 0; }
+.role-choice legend { color: var(--muted); font-size: .85rem; padding: 0 .3rem; }
+.role-choice label { display: flex; gap: .5rem; align-items: center; color: #eaf2f8; }
+.recovery-code { font-family: ui-monospace, Consolas, monospace; font-size: 1.5rem; letter-spacing: .12em; color: var(--accent); padding: .8rem 1rem; border: 1px dashed var(--accent-dark); border-radius: .7rem; text-align: center; user-select: all; }
+.recovery-code.inline { display: inline-block; font-size: 1.1rem; padding: .2rem .6rem; }
+.account-panel { display: grid; gap: .55rem; align-content: start; }
+.account-panel.wide { grid-column: 1 / -1; }
+.account-panel h3 { margin-bottom: .3rem; }
+.muted-line { color: var(--muted); font-size: .88rem; margin: .2rem 0 .6rem; }
+.plain-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.plain-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .6rem; padding: .7rem .8rem; border: 1px solid var(--line); border-radius: .7rem; }
+.link-actions { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; }
+.link-actions label { display: flex; gap: .35rem; align-items: center; color: #eaf2f8; }
+.small { padding: .4rem .75rem; font-size: .85rem; }
+.invite-row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin-bottom: .8rem; }
+.invite-row p { margin: 0; }
+.narrow-panel { max-width: 640px; }
+.inline-form { display: grid; gap: .55rem; max-width: 360px; }
+.person-card { display: grid; gap: .8rem; }
+.person-card.has-alert { border-color: var(--danger); box-shadow: 0 0 0 2px #ff797955; }
+.pill-row { display: flex; flex-wrap: wrap; gap: .4rem; }
+.sos-banner { display: grid; gap: .4rem; padding: 1rem; border: 1px solid #c2414f; border-radius: .8rem; background: #4b1b27; color: #ffd9dd; }
+.sos-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .3rem; }
+.location-age { margin: 0; font-weight: 700; }
+.location-age.live { color: var(--accent); }
+.location-age.recent { color: var(--amber); }
+.location-age.stale { color: var(--danger); }
+.location-map { margin: 0; }
+.map-viewport { position: relative; height: 280px; overflow: hidden; border: 1px solid var(--line); border-radius: .8rem; background: #0c1928; }
+.map-tiles { position: absolute; left: 50%; top: 50%; }
+.map-tiles img { position: absolute; width: 256px; height: 256px; max-width: none; }
+.map-marker { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: #ff3b5c; border: 3px solid #fff; box-shadow: 0 0 0 6px #ff3b5c55; }
+.location-map figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; margin-top: .4rem; color: var(--muted); font-size: .75rem; }
+.location-map a { color: var(--accent); }
+.call-control { display: flex; flex-wrap: wrap; gap: .8rem; align-items: center; }
+.call-note { width: 100%; margin: 0; color: var(--muted); }
+@media (max-width: 760px) { .segmented button { font-size: .78rem; } .map-viewport { height: 220px; } }

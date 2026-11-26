@@ -7,6 +7,7 @@ from question_analyzer import (
     QuestionAnalysisError,
     answer_image_question,
     question_runtime_status,
+    spoken_style,
 )
 
 
@@ -139,3 +140,13 @@ class QuestionAnalyzerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpokenStyleTest(unittest.TestCase):
+    def test_arabic_answers_are_lebanese_short_and_direct(self):
+        style = spoken_style("ar")
+        self.assertIn("Lebanese", style)
+        self.assertIn("Start directly with the answer", style)
+        self.assertIn("Modern Standard Arabic", style)
+        self.assertIn("ما في", style)
+        self.assertNotIn("Lebanese", spoken_style("en"))

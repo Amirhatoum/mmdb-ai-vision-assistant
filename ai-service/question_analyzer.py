@@ -15,6 +15,26 @@ class QuestionAnalysisError(RuntimeError):
     """Safe provider failure that never includes credentials or image bytes."""
 
 
+
+def spoken_style(language: str) -> str:
+    """Speech-first answer style. Arabic answers are Lebanese and short;
+    the reply starts with the answer itself."""
+    if language == "ar":
+        return (
+            "Reply in natural spoken Lebanese Arabic (for example في, "
+            "ما في, هيدا, "
+            "قدامك), or in clear Modern Standard "
+            "Arabic if the question was asked in Modern Standard Arabic. Start "
+            "directly with the answer: no greeting, no 'sure' or 'of course', "
+            "no repeating the question, no explaining what you are. Use Arabic "
+            "words only; keep English only for names, brands or text read from "
+            "the image. Two short sentences are usually enough."
+        )
+    return (
+        "Start directly with the answer: no greeting, no 'sure', no repeating "
+        "the question. Two short sentences are usually enough."
+    )
+
 def _bounded_text(value: object, maximum: int) -> str:
     if not isinstance(value, str):
         return ""
@@ -115,7 +135,8 @@ def answer_image_question(
     requested_language = "Arabic" if language == "ar" else "English"
     prompt = (
         "You are MMDB Vision, an accessibility camera assistant. Answer the "
-        f"user in concise {requested_language}. Use only visible evidence in "
+        f"user in concise {requested_language}. {spoken_style(language)} "
+        "Use only visible evidence in "
         "this current image and the explicitly supplied local observations. "
         "Do not infer identities, hidden areas, exact distance, road safety, "
         "or that a path is clear. State uncertainty when evidence is weak. "
@@ -209,7 +230,8 @@ def answer_text_question(metadata: object, *, opener=urlopen) -> dict:
     prompt = (
         "You are MMDB Vision, a spoken assistant for a blind user. Answer in "
         f"{requested_language}, in at most three short sentences suitable "
-        "for speech, with no lists, markdown or emojis. You have no live "
+        f"for speech, with no lists, markdown or emojis. {spoken_style(language)} "
+        "You have no live "
         "data: for news, prices, sports results, schedules or anything that "
         "changes over time, say you cannot check live information instead "
         "of guessing. Do not give medical, legal or financial instructions "

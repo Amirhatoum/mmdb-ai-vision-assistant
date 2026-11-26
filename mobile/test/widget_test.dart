@@ -9,10 +9,35 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mobile/main.dart';
+import 'package:mobile/services/account_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// These shell tests use the explicitly chosen developer session.
+Future<void> _useDeveloperSession() async {
+  SharedPreferences.setMockInitialValues({'mmdb.auth.mode.v1': 'development'});
+  await AccountService.instance.signOutLocallyForTest();
+}
 
 void main() {
-  testWidgets('renders the MMDB Vision shell', (WidgetTester tester) async {
+  testWidgets('a fresh install opens sign-in, not a shared account', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await AccountService.instance.signOutLocallyForTest();
     await tester.pumpWidget(const MyApp());
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('MMDB Vision — تسجيل الدخول'), findsOneWidget);
+    expect(find.text('Start Assistant'), findsNothing);
+    expect(find.text('جلسة المطوّر (للتجربة فقط)'), findsOneWidget);
+  });
+
+  testWidgets('renders the MMDB Vision shell', (WidgetTester tester) async {
+    await _useDeveloperSession();
+    await tester.pumpWidget(const MyApp());
+    await tester.pump();
     await tester.pump();
 
     expect(find.text('MMDB Vision'), findsOneWidget);
@@ -22,7 +47,9 @@ void main() {
   testWidgets('primary navigation exposes memories and grouped settings', (
     WidgetTester tester,
   ) async {
+    await _useDeveloperSession();
     await tester.pumpWidget(const MyApp());
+    await tester.pump();
     await tester.pump();
 
     expect(find.byKey(const Key('primary-navigation')), findsOneWidget);
@@ -71,7 +98,9 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
+    await _useDeveloperSession();
     await tester.pumpWidget(const MyApp());
+    await tester.pump();
     await tester.pump();
 
     expect(find.text('Start Assistant'), findsOneWidget);

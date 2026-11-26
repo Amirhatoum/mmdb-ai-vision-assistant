@@ -24,10 +24,14 @@ import '../services/voice_language_policy.dart';
 import '../services/voice_retry_budget.dart';
 import '../services/voice_turn_recovery.dart';
 import '../services/emergency_service.dart';
+import '../services/account_service.dart';
+import '../services/assistant_cue.dart';
+import '../services/caregiver_live_service.dart';
 import '../services/important_signs.dart';
 import '../services/weather_question.dart';
 import '../services/webrtc_service.dart';
 import 'assistant_voice_settings.dart';
+import 'caregivers_screen.dart';
 import 'memory_gallery_view.dart';
 
 enum MMDBDestination { assistant, memories, settings }
@@ -107,7 +111,12 @@ class _CameraScreenState extends State<CameraScreen>
   int _signRepeatSeconds = 60;
   String _caregiverPhone = '';
   bool _sosOpen = false;
+  final CaregiverLiveService _caregiverLive = CaregiverLiveService();
+  CaregiverCallSession? _caregiverCall;
+  bool _inCaregiverCall = false;
+  bool _incomingCallOpen = false;
   final EmergencyService _emergencyService = EmergencyService();
+  final AssistantCuePlayer _cuePlayer = AssistantCuePlayer();
   late final TextEditingController _caregiverPhoneController =
       TextEditingController();
   final HandsFreeWatchdog _handsFreeWatchdog = HandsFreeWatchdog();
@@ -319,6 +328,8 @@ class _CameraScreenState extends State<CameraScreen>
         widget.preferencesService ?? AssistantPreferencesService();
     _preferencesReady = _loadAssistantPreferences();
     _initializeRenderer();
+    _caregiverLive.onIncomingCall = (call) => unawaited(_onIncomingCall(call));
+    _caregiverLive.start();
 
     _freshnessTimer = Timer.periodic(
       const Duration(seconds: 1),
@@ -456,6 +467,8 @@ class _CameraScreenState extends State<CameraScreen>
   ]) {
     _handsFreeTimer?.cancel();
     if (!mounted ||
+        _inCaregiverCall ||
+        _incomingCallOpen ||
         !_appInForeground ||
         !_handsFreeEnabled ||
         _speechMuted ||
@@ -1195,9 +1208,7 @@ class _CameraScreenState extends State<CameraScreen>
         await speechService.stopSpeaking();
         await _stopAssistant(
           finalStatus: language == 'ar' ? 'جاهز للبدء' : 'Ready to start',
-          finalAnnouncement: language == 'ar'
-              ? 'تم إيقاف المساعد.'
-              : 'Assistant stopped.',
+          stoppedCue: true,
         );
         return;
     }
@@ -2448,7 +2459,10 @@ class _CameraScreenState extends State<CameraScreen>
           _effectiveInterfaceLanguage,
         );
         await _announceStatus(guidance.restored, session);
+      } else {
+        await _playAssistantCue(AssistantCueKind.started, session);
       }
+      _caregiverLive.assistantActive = true;
       _scheduleHandsFreeListening(const Duration(milliseconds: 600));
     } catch (error) {
       if (!mounted || session != _sessionId) return;
@@ -2481,6 +2495,31 @@ class _CameraScreenState extends State<CameraScreen>
       });
       await _announceStatus(guidance.spokenMessage, session);
       _scheduleHandsFreeListening(const Duration(milliseconds: 700));
+    }
+  }
+
+  /// Tone plus the phrase in Arabic and English, so a blind user always
+  /// knows whether the assistant is now on or off.
+  Future<void> _playAssistantCue(AssistantCueKind kind, int session) async {
+    if (!mounted || session != _sessionId) return;
+    voiceTrace('assistant cue ${kind.name}');
+    await _cuePlayer.play(kind);
+    if (_speechMuted) return;
+    final phrases = AssistantCuePhrases.of(kind)
+        .ordered(_effectiveInterfaceLanguage);
+    for (final phrase in phrases) {
+      if (!mounted || session != _sessionId) return;
+      int? lease;
+      try {
+        lease = await alertCoordinator.beginExplicitResponse();
+        await speechService.stopListening();
+        if (!mounted || session != _sessionId) return;
+        await speechService.speak(phrase.text, language: phrase.language);
+      } catch (_) {
+        debugPrint('Assistant cue phrase unavailable.');
+      } finally {
+        if (lease != null) alertCoordinator.endExplicitResponse(lease);
+      }
     }
   }
 
@@ -2637,6 +2676,7 @@ class _CameraScreenState extends State<CameraScreen>
     String finalStatus = 'Ready to start',
     String? finalError,
     String? finalAnnouncement,
+    bool stoppedCue = false,
   }) async {
     if (_isStopping) return;
 
@@ -2645,6 +2685,7 @@ class _CameraScreenState extends State<CameraScreen>
     _cancelConnectionRecovery();
     final stopSession = ++_sessionId;
     voiceTrace('assistant stopping session=$stopSession');
+    _caregiverLive.assistantActive = false;
     ++_voiceTurnId;
     _ocrTimeout?.cancel();
     await alertCoordinator.cancelSession();
@@ -2696,7 +2737,9 @@ class _CameraScreenState extends State<CameraScreen>
         _status = finalStatus;
         _errorMessage = finalError;
       });
-      if (finalAnnouncement != null) {
+      if (stoppedCue) {
+        await _playAssistantCue(AssistantCueKind.stopped, stopSession);
+      } else if (finalAnnouncement != null) {
         await _announceStatus(finalAnnouncement, stopSession);
       }
       cleanupSucceeded = true;
@@ -2790,6 +2833,9 @@ class _CameraScreenState extends State<CameraScreen>
 
     unawaited(speechService.dispose());
     unawaited(keywordActivationService.dispose());
+    unawaited(_cuePlayer.dispose());
+    _caregiverLive.stop();
+    unawaited(_caregiverCall?.end() ?? Future.value());
 
     unawaited(
       webRTCService.dispose().whenComplete(() async {
@@ -3854,11 +3900,286 @@ class _CameraScreenState extends State<CameraScreen>
   /// Manual SOS: a spoken 5-second countdown that can be cancelled, then
   /// the SMS composer to the caregiver with an approximate map link. Calls
   /// only open the dialer; nothing is dialled or sent automatically.
+  /// Precise position for an SOS the user asked for (not rounded).
+  Future<({double latitude, double longitude})?> _sosLocation() async {
+    try {
+      final location = await locationService.getCurrentLocation().timeout(
+        const Duration(seconds: 8),
+      );
+      return (latitude: location.latitude, longitude: location.longitude);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _sayNow(String message, String language) async {
+    try {
+      await speechService.speak(message, language: language);
+    } catch (_) {}
+  }
+
+  Future<void> _raiseAccountSos(
+    String language,
+    ({double latitude, double longitude})? location,
+  ) async {
+    final arabic = language.startsWith('ar');
+    try {
+      final result = await AccountService.instance.raiseSos(
+        latitude: location?.latitude,
+        longitude: location?.longitude,
+      );
+      voiceTrace('sos backend alert caregivers=${result.caregiversNotified}');
+      final count = result.caregiversNotified;
+      await _sayNow(
+        count > 0
+            ? (arabic
+                  ? 'وصل التنبيه لـ $count من المسؤولين عنك${location == null ? '، بلا موقع' : ' مع موقعك'}.'
+                  : 'Alert sent to $count caregiver${count == 1 ? '' : 's'}${location == null ? ', without location' : ' with your location'}.')
+            : (arabic
+                  ? 'انبعت التنبيه، بس ما في مسؤول مربوط بحسابك.'
+                  : 'Alert recorded, but no caregiver is linked to your account.'),
+        language,
+      );
+      if (count > 0) {
+        unawaited(_watchSosAcknowledgement(result.id, language));
+      }
+    } catch (_) {
+      voiceTrace('sos backend alert failed');
+      await _sayNow(
+        arabic
+            ? 'ما قدرت أبعت التنبيه عالإنترنت. جرّب الاتصال.'
+            : 'I could not send the alert online. Try calling.',
+        language,
+      );
+    }
+  }
+
+  Future<void> _watchSosAcknowledgement(String alertId, String language) async {
+    final arabic = language.startsWith('ar');
+    for (var attempt = 0; attempt < 60 && mounted; attempt++) {
+      await Future<void>.delayed(const Duration(seconds: 10));
+      try {
+        final alert = await AccountService.instance.sosAlert(alertId);
+        final status = alert?['status'];
+        if (status == 'acknowledged') {
+          final name = '${alert?['acknowledgedByName'] ?? ''}'.trim();
+          await _sayNow(
+            arabic
+                ? '${name.isEmpty ? 'المسؤول عنك' : name} شاف التنبيه وعم يتابع.'
+                : '${name.isEmpty ? 'Your caregiver' : name} saw the alert and is responding.',
+            language,
+          );
+          return;
+        }
+        if (status != 'open') return;
+      } catch (_) {}
+    }
+  }
+
+  Widget _buildCaregiversButton() {
+    final arabic = _effectiveInterfaceLanguage == 'ar';
+    return SizedBox(
+      width: double.infinity,
+      height: 56,
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Colors.white,
+          textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+        ),
+        onPressed: () => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => CaregiversScreen(
+              arabic: arabic,
+              speak: (message) => _sayNow(message, arabic ? 'ar' : 'en'),
+              onLinksChanged: _caregiverLive.linksChanged,
+            ),
+          ),
+        ),
+        icon: const Icon(Icons.family_restroom),
+        label: Text(
+          arabic ? 'الحساب والمسؤولين عني' : 'Account and caregivers',
+        ),
+      ),
+    );
+  }
+
+  // ------------------------------------------------------ caregiver calls
+
+  /// A caregiver asked to talk. Nothing is connected until the user presses
+  /// Accept; the microphone is handed over from the assistant and back.
+  Future<void> _onIncomingCall(IncomingCall call) async {
+    if (!mounted || _incomingCallOpen || _inCaregiverCall) return;
+    _incomingCallOpen = true;
+    _handsFreeTimer?.cancel();
+    final language = _effectiveInterfaceLanguage;
+    final arabic = language == 'ar';
+    final name = call.caregiverName.trim();
+    voiceTrace('caregiver call ringing');
+    try {
+      await speechService.stopSpeaking();
+      await speechService.stopListening();
+    } catch (_) {}
+    await _cuePlayer.play(AssistantCueKind.started);
+    unawaited(
+      _sayNow(
+        arabic
+            ? '${name.isEmpty ? 'المسؤول عنك' : name} بدو يحكي معك. اضغط قبول أو رفض.'
+            : '${name.isEmpty ? 'Your caregiver' : name} wants to talk with you. Press Accept or Decline.',
+        language,
+      ),
+    );
+    if (!mounted) {
+      _incomingCallOpen = false;
+      return;
+    }
+    final session = CaregiverCallSession(call);
+    Timer? watcher;
+    final accepted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        // Close by itself if the caregiver gives up or the call times out.
+        watcher ??= Timer.periodic(const Duration(seconds: 3), (timer) async {
+          try {
+            final current = await AccountService.instance.call(call.id);
+            if ((current == null || current.finished) &&
+                dialogContext.mounted) {
+              timer.cancel();
+              Navigator.of(dialogContext).pop(false);
+            }
+          } catch (_) {}
+        });
+        return PopScope(
+          canPop: false,
+          child: AlertDialog(
+            backgroundColor: const Color(0xFF1E293B),
+            title: Semantics(
+              liveRegion: true,
+              child: Text(
+                arabic
+                    ? 'مكالمة من ${name.isEmpty ? 'المسؤول عنك' : name}'
+                    : 'Call from ${name.isEmpty ? 'your caregiver' : name}',
+                style: const TextStyle(color: Colors.white, fontSize: 24),
+              ),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _sosAction(arabic ? 'قبول' : 'Accept', Icons.call, () {
+                  Navigator.of(dialogContext).pop(true);
+                }),
+                _sosAction(arabic ? 'رفض' : 'Decline', Icons.call_end, () {
+                  Navigator.of(dialogContext).pop(false);
+                }),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    watcher?.cancel();
+    _incomingCallOpen = false;
+    if (accepted != true) {
+      await session.decline();
+      voiceTrace('caregiver call declined');
+      _scheduleHandsFreeListening(const Duration(seconds: 1));
+      return;
+    }
+    await _runCaregiverCall(session, language);
+  }
+
+  Future<void> _runCaregiverCall(
+    CaregiverCallSession session,
+    String language,
+  ) async {
+    final arabic = language == 'ar';
+    final resumeAssistant = _assistantActive;
+    _inCaregiverCall = true;
+    _caregiverCall = session;
+    if (_assistantActive) {
+      await _stopAssistant(
+        finalStatus: arabic ? 'مكالمة مع المسؤول' : 'Caregiver call',
+      );
+    }
+    try {
+      await runBestEffortCleanup([
+        () => keywordActivationService.stop(),
+        () => speechService.stopListening(),
+        () => speechService.stopSpeaking(),
+      ]);
+    } catch (_) {}
+    final ended = Completer<String>();
+    session.onEnded = (reason) {
+      if (!ended.isCompleted) ended.complete(reason);
+    };
+    BuildContext? overlayContext;
+    try {
+      await session.accept();
+      voiceTrace('caregiver call connected');
+      if (mounted) {
+        unawaited(
+          showDialog<void>(
+            context: context,
+            barrierDismissible: false,
+            builder: (dialogContext) {
+              overlayContext = dialogContext;
+              return PopScope(
+                canPop: false,
+                child: AlertDialog(
+                  backgroundColor: const Color(0xFF0F3D2E),
+                  title: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      arabic ? 'المكالمة شغّالة' : 'Call in progress',
+                      style: const TextStyle(color: Colors.white, fontSize: 26),
+                    ),
+                  ),
+                  content: SizedBox(
+                    height: 90,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFB91C1C),
+                        textStyle: const TextStyle(fontSize: 24),
+                      ),
+                      onPressed: () => unawaited(session.end()),
+                      icon: const Icon(Icons.call_end, size: 36),
+                      label: Text(arabic ? 'سكّر المكالمة' : 'End call'),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      }
+      final reason = await ended.future;
+      voiceTrace('caregiver call ended reason=$reason');
+    } catch (_) {
+      voiceTrace('caregiver call failed');
+      await session.end(reason: 'failed');
+    } finally {
+      final dialog = overlayContext;
+      if (dialog != null && dialog.mounted) Navigator.of(dialog).pop();
+      _caregiverCall = null;
+      _inCaregiverCall = false;
+    }
+    if (!mounted) return;
+    await _sayNow(arabic ? 'انتهت المكالمة.' : 'Call ended.', language);
+    if (resumeAssistant) {
+      await _startAssistant();
+    } else {
+      _scheduleHandsFreeListening(const Duration(milliseconds: 800));
+    }
+  }
+
   Future<void> _openSos(String language) async {
     if (!mounted || _sosOpen) return;
     _sosOpen = true;
     final arabic = language.startsWith('ar');
     final caregiver = EmergencyService.normalizePhone(_caregiverPhone);
+    final accountAlerts = _caregiverLive.enabled;
+    final canAlert = caregiver != null || accountAlerts;
     try {
       await speechService.stopSpeaking();
     } catch (_) {}
@@ -3867,10 +4188,14 @@ class _CameraScreenState extends State<CameraScreen>
     unawaited(
       speechService
           .speak(
-            caregiver == null
+            !canAlert
                 ? (arabic
                       ? 'طوارئ. ما في رقم للشخص المسؤول عنك. فيك تتصل بالصليب الأحمر على ١٤٠ من الزر.'
                       : 'Emergency. No caregiver number is set. You can call the Red Cross on 140 with the button.')
+                : caregiver == null
+                ? (arabic
+                      ? 'طوارئ. بعد خمس ثواني ببعت تنبيه للمسؤولين عنك مع موقعك. اضغط إلغاء لتوقف.'
+                      : 'Emergency. In five seconds I will alert your caregivers with your location. Press Cancel to stop.')
                 : (arabic
                       ? 'طوارئ. بعد خمس ثواني بفتحلك رسالة للشخص المسؤول عنك مع موقعك. اضغط إلغاء لتوقف.'
                       : 'Emergency. In five seconds I will open a message to your caregiver with your location. Press Cancel to stop.'),
@@ -3879,8 +4204,12 @@ class _CameraScreenState extends State<CameraScreen>
           .catchError((_) {}),
     );
     Future<void> sendToCaregiver() async {
+      if (!canAlert) return;
+      final location = await _sosLocation();
+      if (accountAlerts) {
+        unawaited(_raiseAccountSos(language, location));
+      }
       if (caregiver == null) return;
-      final location = await _approximateLocationForWeather();
       final message = EmergencyService.sosMessage(
         language: language,
         latitude: location?.latitude,
@@ -3890,7 +4219,7 @@ class _CameraScreenState extends State<CameraScreen>
       voiceTrace('sos message composer opened=$opened');
     }
 
-    var remaining = caregiver == null ? 0 : 5;
+    var remaining = canAlert ? 5 : 0;
     Timer? countdown;
     if (!mounted) {
       _sosOpen = false;
@@ -3901,7 +4230,7 @@ class _CameraScreenState extends State<CameraScreen>
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) {
-          countdown ??= caregiver == null
+          countdown ??= !canAlert
               ? null
               : Timer.periodic(const Duration(seconds: 1), (timer) {
                   remaining--;
@@ -3918,7 +4247,7 @@ class _CameraScreenState extends State<CameraScreen>
             title: Semantics(
               liveRegion: true,
               child: Text(
-                caregiver == null
+                !canAlert
                     ? (arabic ? 'طوارئ' : 'Emergency')
                     : (arabic
                           ? 'إرسال تنبيه خلال $remaining'
@@ -3930,7 +4259,7 @@ class _CameraScreenState extends State<CameraScreen>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (caregiver != null)
+                if (canAlert)
                   _sosAction(arabic ? 'أرسل الآن' : 'Alert now', Icons.sms, () {
                     countdown?.cancel();
                     Navigator.of(dialogContext).pop();
@@ -4028,6 +4357,10 @@ class _CameraScreenState extends State<CameraScreen>
               const SizedBox(height: 8),
               _buildSosButton(),
               const SizedBox(height: 8),
+              if (_caregiverLive.enabled) ...[
+                _buildCaregiversButton(),
+                const SizedBox(height: 8),
+              ],
               Expanded(child: _buildAssistantControls()),
             ],
           ),
@@ -4137,7 +4470,7 @@ class _CameraScreenState extends State<CameraScreen>
                 onPressed: busy || !_rendererReady
                     ? null
                     : _assistantActive
-                    ? () => _stopAssistant()
+                    ? () => _stopAssistant(stoppedCue: true)
                     : _startAssistant,
                 icon: Icon(
                   _assistantActive

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'screens/account_screen.dart';
 import 'screens/camera_screen.dart';
 
 void main() {
@@ -18,7 +19,7 @@ class MyApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
         useMaterial3: true,
       ),
-      home: const CameraScreen(),
+      home: AccountGate(assistant: () => const CameraScreen()),
     );
   }
 }

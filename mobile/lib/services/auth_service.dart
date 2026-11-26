@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'account_service.dart';
 import 'development_config_service.dart';
 
 class AuthenticationException implements Exception {
@@ -27,11 +28,29 @@ class AuthService {
 
   String get authorizationHeader => _authorizationHeaderFor(_accessToken);
 
+  /// Uses, in order: an explicitly configured token, the signed-in MMDB
+  /// account, or (only if the person chose it in a test build) the developer
+  /// session. There is no silent fallback to a shared identity.
   Future<String> authorizationHeaderAsync() async {
     final configured = _accessToken.trim();
     if (configured.isNotEmpty) return _authorizationHeaderFor(configured);
-    final development = await _developmentConfigService.load();
-    return _authorizationHeaderFor(development.accessToken);
+    final accounts = AccountService.instance;
+    await accounts.load();
+    switch (accounts.mode) {
+      case AuthMode.account:
+        try {
+          return 'Bearer ${await accounts.accessToken()}';
+        } on AccountException catch (error) {
+          throw AuthenticationException(error.message);
+        }
+      case AuthMode.development:
+        final development = await _developmentConfigService.load();
+        return _authorizationHeaderFor(development.accessToken);
+      case AuthMode.none:
+        throw const AuthenticationException(
+          'Sign in to your MMDB account to continue.',
+        );
+    }
   }
 
   String _authorizationHeaderFor(String value) {

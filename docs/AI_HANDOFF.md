@@ -4,6 +4,54 @@ Authoritative hand-over between the AI engineers (OpenAI Codex and Claude
 Code). Read with [`FINAL_ACCEPTANCE_MATRIX.md`](FINAL_ACCEPTANCE_MATRIX.md).
 Git history, source and test evidence take precedence over chat summaries.
 
+## Update — 2026-11-26 (second round: interruption, routing, signs, SOS)
+
+Snapshot of the previous state: branch `working-base` at `0887c8f`.
+Commits on `ai/claude-core`: `db47d7f`, `34f98b6`, `bf662e2` (+ format).
+
+- **Barge-in rewritten** (`mobile/lib/services/barge_in_listener.dart`).
+  During playback the phone streams echo-cancelled audio
+  (`voiceCommunication` source, no AGC). A 20 ms level detector compares
+  each frame with the 90th percentile of the last 2 s of echo (+10 dB,
+  floor −42 dBFS, 10 of 15 loud frames). On trigger, playback stops at once
+  (Flutter TTS and ElevenLabs), the utterance is recorded with 0.6 s
+  pre-roll until 700 ms of silence, gain-normalised, transcribed once, and
+  the echoed start of the answer is stripped before the text is handled as
+  a stop command or new question. Measured on the TECNO: echo after
+  cancellation −55 to −70 dBFS. The owner confirmed interruption now stops
+  speech; the first replacement questions were mis-transcribed (quiet
+  audio), which the gain normalisation addresses — **not yet re-verified
+  by voice**.
+- **Question router** (`backend/intent_router.go`): time/date (server
+  clock, `MMDB_TIMEZONE`, Levantine month names), weather (Open-Meteo, no
+  key; the phone attaches a location rounded to ~1 km only to weather
+  questions; 10 min cache, 20 calls/min; "won't guess" on failure),
+  emergency guidance (never calls), text-only general questions via
+  Gemini (`/vision/general-question`, gated by
+  `MMDB_TEXT_QUESTIONS_ENABLED`, enabled in the local `.env`; no image or
+  location sent), and walking questions. Everything else stays visual.
+- **Walking questions** (`backend/walking_answer.go`): fresh detections
+  plus the door/wall/stairs YOLOE search; names obstacles ahead and to the
+  sides; never says the path is safe.
+- **Important signs** (`backend/sign_alerts.go`): background OCR every 4 s
+  (own guard, never pauses YOLO, skipped during questions/explicit OCR),
+  normalised Arabic/English phrase rules, two readings within 15 s to
+  confirm, per-sign cooldown (30 s–5 min, phone setting). The phone speaks
+  them only when no conversation is in progress. Text signs only; not
+  comprehensive or safety-certified.
+- **OCR bug fixed**: PaddleOCR's binary fallback received a one-channel
+  image and crashed the request whenever the first pass read nothing.
+- **Manual SOS** (`emergency_service.dart`): button in More and voice
+  (SOS / emergency / طوارئ / النجدة / وقعت); spoken 5 s countdown with
+  Cancel, then the SMS composer to the caregiver number (Settings) with a
+  map link; dialer for caregiver or Red Cross 140. No CALL_PHONE/SEND_SMS
+  permission: the user presses Call/Send. Caregiver number is not stored
+  in the repository.
+
+Not implemented: caregiver accounts/linking, caregiver acknowledgement,
+two-way audio, fall detection, known-person face recognition (left out:
+no consented enrolment data or validated model this round).
+
 ## Update — 2026-11-26 (owner's device findings, ElevenLabs, UX)
 
 | Commit | Change | Evidence |

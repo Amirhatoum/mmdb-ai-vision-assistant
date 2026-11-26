@@ -10,6 +10,31 @@ built from `de9eba7` (mobile code unchanged since). “Live stack” means the
 running Docker services listed in `AI_HANDOFF.md`. Room audio is ambient
 speech/noise near the phone, not a test person.
 
+## 2026-11-26 second round
+
+| Area | Item | Status | Evidence |
+| --- | --- | --- | --- |
+| Interruption | Speech stops when the user talks over it | PASS (owner, by voice) | Owner report; TECNO trace `bargein speech detected` → playback stopped |
+| Interruption | Replacement question understood | FAIL → fix pending verification | First runs transcribed garbled text; gain normalisation added after |
+| Interruption | Echo level after cancellation | MEASURED | −55 to −70 dBFS during TTS on the TECNO |
+| Interruption | Unit tests (detector, policy, cancellation) | PASS | 191 Flutter tests |
+| Routing | Intent classification EN/AR (26 cases) | PASS | `intent_router_test.go` |
+| Weather | Live provider reachable from backend | PASS | Open-Meteo returned Beirut conditions |
+| Weather | Spoken weather on the phone | NOT TESTED | Needs a voice/typed question on the TECNO |
+| Time/date | Beirut clock, Arabic month names | PASS (unit) | `TestTimeDateAnswerUsesBeirutClock` |
+| General | Text-only Gemini, wrong-language rejection | PASS (unit) | `test_general_question.py`; live call NOT TESTED |
+| Walking | Obstacles named, never "safe" | PASS (unit) | `TestWalkingAnswer...` |
+| OCR | Synthetic signs, 138 images, 6 conditions | MEASURED | CER: clean 0.04, small 0.02, dark 0.05, tilt 0.02, blur 0.06, clutter 0.39; median 1.5–2.0 s |
+| Signs | Classification on those readings | 130/138 correct, 0 false alarms, 0 wrong kind | 8 misses, all cluttered scenes |
+| Signs | Real photographs | BLOCKED | Awaiting the owner's labelled photos (`tools/evaluate_sign_ocr.py --photos`) |
+| Signs | Spoken announcement on the phone | NOT TESTED | |
+| OCR | Binary fallback crash | FIXED | Regression test fails on old code, passes on new |
+| SOS | Countdown, cancel, composer, dialer | PASS (unit) | `emergency_service_test.dart`; device NOT TESTED; no call placed |
+| Caregiver | Accounts, linking, acknowledgement, audio | NOT IMPLEMENTED | |
+| Fall detection | | NOT IMPLEMENTED | |
+| Known people | Face recognition | NOT IMPLEMENTED | No consented data; stays disabled |
+| ElevenLabs | Arabic/English playback by ear | NOT TESTED | |
+
 ## 2026-11-26 additions (device findings round)
 
 | Area | Item | Status | Evidence |

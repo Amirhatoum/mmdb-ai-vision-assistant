@@ -123,3 +123,22 @@ class FallMonitor {
     _subscription = null;
   }
 }
+
+/// What happens after the "are you okay?" prompt.
+enum FallFollowUp { none, alertCaregivers, openSos, openDialer, simulateOnly }
+
+/// [choice] is 'ok', 'help', 'timeout', 'dial' or null. A simulation never
+/// alerts anyone or opens the dialer; it only says what would happen.
+FallFollowUp fallFollowUp(
+  String? choice, {
+  required bool simulated,
+  required bool hasAccount,
+}) {
+  if (choice != 'help' && choice != 'timeout' && choice != 'dial') {
+    return FallFollowUp.none;
+  }
+  if (simulated) return FallFollowUp.simulateOnly;
+  if (choice == 'dial') return FallFollowUp.openDialer;
+  if (hasAccount) return FallFollowUp.alertCaregivers;
+  return choice == 'help' ? FallFollowUp.openSos : FallFollowUp.none;
+}

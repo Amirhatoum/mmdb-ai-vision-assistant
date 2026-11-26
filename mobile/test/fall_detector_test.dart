@@ -48,9 +48,59 @@ void main() {
     },
   );
 
+  fallFollowUpTests();
+
   test('a second fall within a minute is not announced twice', () {
     final detector = FallDetector();
     final fall = [(1.0, 500), (0.2, 300), (3.4, 60), (1.0, 2500)];
     expect(detections([...fall, ...fall], detector: detector), 1);
   });
+}
+
+void fallFollowUpTests() {
+  test('a simulated fall never alerts anyone or opens the dialer', () {
+    for (final choice in ['help', 'timeout', 'dial']) {
+      for (final account in [true, false]) {
+        expect(
+          fallFollowUp(choice, simulated: true, hasAccount: account),
+          FallFollowUp.simulateOnly,
+        );
+      }
+    }
+    expect(
+      fallFollowUp('ok', simulated: true, hasAccount: true),
+      FallFollowUp.none,
+    );
+  });
+
+  test(
+    'real prompt: help or no answer alerts caregivers; never dials by itself',
+    () {
+      expect(
+        fallFollowUp('help', simulated: false, hasAccount: true),
+        FallFollowUp.alertCaregivers,
+      );
+      expect(
+        fallFollowUp('timeout', simulated: false, hasAccount: true),
+        FallFollowUp.alertCaregivers,
+      );
+      expect(
+        fallFollowUp('timeout', simulated: false, hasAccount: false),
+        FallFollowUp.none,
+      );
+      expect(
+        fallFollowUp('help', simulated: false, hasAccount: false),
+        FallFollowUp.openSos,
+      );
+      // The dialer only opens when the person pressed the Red Cross button.
+      expect(
+        fallFollowUp('dial', simulated: false, hasAccount: true),
+        FallFollowUp.openDialer,
+      );
+      expect(
+        fallFollowUp('ok', simulated: false, hasAccount: true),
+        FallFollowUp.none,
+      );
+    },
+  );
 }

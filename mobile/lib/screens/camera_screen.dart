@@ -27,6 +27,7 @@ import '../services/emergency_service.dart';
 import '../services/account_service.dart';
 import '../services/assistant_cue.dart';
 import '../services/caregiver_live_service.dart';
+import '../services/development_config_service.dart';
 import '../services/fall_detector.dart';
 import '../services/important_signs.dart';
 import '../services/weather_question.dart';
@@ -3714,6 +3715,18 @@ class _CameraScreenState extends State<CameraScreen>
             unawaited(_persistAssistantPreferences());
           },
         ),
+        if (localDevelopmentBuild)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+              onPressed: () => unawaited(_onSuspectedFall(simulated: true)),
+              icon: const Icon(Icons.science_outlined),
+              label: const Text(
+                'Developer test: simulate a fall (sends nothing, calls nobody)',
+              ),
+            ),
+          ),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text(
@@ -3953,13 +3966,15 @@ class _CameraScreenState extends State<CameraScreen>
   /// A possible fall: ask first. Only a request for help, or no answer at
   /// all within 30 s, alerts caregivers. Emergency services are never called
   /// automatically.
-  Future<void> _onSuspectedFall() async {
+  /// [simulated] is the development-only test: same prompt and speech, but
+  /// nobody is alerted and the dialer never opens.
+  Future<void> _onSuspectedFall({bool simulated = false}) async {
     if (!mounted || _fallPromptOpen || _sosOpen || _inCaregiverCall) return;
     _fallPromptOpen = true;
     _handsFreeTimer?.cancel();
     final language = _effectiveInterfaceLanguage;
     final arabic = language == 'ar';
-    voiceTrace('fall suspected');
+    voiceTrace('fall suspected${simulated ? ' (simulation)' : ''}');
     try {
       await speechService.stopSpeaking();
       await speechService.stopListening();
@@ -3967,9 +3982,10 @@ class _CameraScreenState extends State<CameraScreen>
     await _cuePlayer.play(AssistantCueKind.stopped);
     unawaited(
       _sayNow(
-        arabic
-            ? 'حسّيت إنك يمكن وقعت. إنت منيح؟ اضغط أنا منيح. إذا ما جاوبت خلال تلاتين ثانية ببعت تنبيه للمسؤولين عنك.'
-            : 'It looks like you may have fallen. Are you okay? Press I am okay. If you do not answer in 30 seconds I will alert your caregivers.',
+        (simulated ? (arabic ? 'تجربة. ' : 'Test. ') : '') +
+            (arabic
+                ? 'حسّيت إنك يمكن وقعت. إنت منيح؟ اضغط أنا منيح. إذا ما جاوبت خلال تلاتين ثانية ببعت تنبيه للمسؤولين عنك.'
+                : 'It looks like you may have fallen. Are you okay? Press I am okay. If you do not answer in 30 seconds I will alert your caregivers.'),
         language,
       ),
     );
@@ -4000,9 +4016,8 @@ class _CameraScreenState extends State<CameraScreen>
               title: Semantics(
                 liveRegion: true,
                 child: Text(
-                  arabic
-                      ? 'إنت منيح؟ ($remaining)'
-                      : 'Are you okay? ($remaining)',
+                  '${simulated ? (arabic ? 'تجربة: ' : 'Test: ') : ''}'
+                  '${arabic ? 'إنت منيح؟' : 'Are you okay?'} ($remaining)',
                   style: const TextStyle(color: Colors.white, fontSize: 26),
                 ),
               ),
@@ -4041,27 +4056,80 @@ class _CameraScreenState extends State<CameraScreen>
     countdown?.cancel();
     _fallPromptOpen = false;
     voiceTrace('fall prompt answered=${choice ?? 'none'}');
-    switch (choice) {
-      case 'help':
-      case 'timeout':
-        if (_caregiverLive.enabled) {
-          final location = await _sosLocation();
-          await _raiseAccountSos(language, location, kind: 'fall');
-        } else {
+    switch (fallFollowUp(
+      choice,
+      simulated: simulated,
+      hasAccount: _caregiverLive.enabled,
+    )) {
+      case FallFollowUp.alertCaregivers:
+        final location = await _sosLocation();
+        await _raiseAccountSos(language, location, kind: 'fall');
+      case FallFollowUp.openSos:
+        await _sayNow(
+          arabic
+              ? 'ما في حساب مربوط بمسؤول. افتح الطوارئ لتتصل.'
+              : 'No caregiver account is linked. Open SOS to call someone.',
+          language,
+        );
+        unawaited(_openSos(language));
+      case FallFollowUp.openDialer:
+        unawaited(_emergencyService.openDialer(lebaneseRedCrossNumber));
+      case FallFollowUp.simulateOnly:
+        await _describeSimulatedFallFollowUp(choice!, language);
+      case FallFollowUp.none:
+        if (choice == 'timeout' && !simulated) {
           await _sayNow(
             arabic
-                ? 'ما في حساب مربوط بمسؤول. افتح الطوارئ لتتصل.'
-                : 'No caregiver account is linked. Open SOS to call someone.',
+                ? 'ما في حساب مربوط بمسؤول. إذا بدك مساعدة اضغط طوارئ.'
+                : 'No caregiver account is linked. Press SOS if you need help.',
             language,
           );
-          if (choice == 'help') unawaited(_openSos(language));
+        } else {
+          await _sayNow(arabic ? 'تمام.' : 'Okay.', language);
         }
-      case 'dial':
-        unawaited(_emergencyService.openDialer(lebaneseRedCrossNumber));
-      default:
-        await _sayNow(arabic ? 'تمام.' : 'Okay.', language);
     }
     _scheduleHandsFreeListening(const Duration(seconds: 2));
+  }
+
+  /// Development-only: says what a real fall prompt would have done. Sends
+  /// nothing to the server, alerts nobody and never opens the dialer.
+  Future<void> _describeSimulatedFallFollowUp(
+    String choice,
+    String language,
+  ) async {
+    final arabic = language == 'ar';
+    if (choice == 'dial') {
+      await _sayNow(
+        arabic
+            ? 'تجربة: كان رح ينفتح الطلب على ١٤٠، وإنت بتضغط اتصال. ما تم الاتصال.'
+            : 'Test: the dialer would open with 140 and you would press Call. Nothing was dialled.',
+        language,
+      );
+      return;
+    }
+    var caregivers = 0;
+    if (_caregiverLive.enabled) {
+      try {
+        caregivers = (await AccountService.instance.links())
+            .where(
+              (link) => link.status == 'active' && link.permissions.sosAlerts,
+            )
+            .length;
+      } catch (_) {}
+    }
+    final location = await _sosLocation();
+    await _sayNow(
+      arabic
+          ? 'تجربة: كان رح يوصل تنبيه وقوع لـ $caregivers من المرافقين${location == null ? '، بلا موقع' : '، مع موقعك'}. ما انبعت شي.'
+          : 'Test: a fall alert would go to $caregivers caregiver${caregivers == 1 ? '' : 's'}${location == null ? ', without a location' : ', with your location'}. Nothing was sent.',
+      language,
+    );
+    await Future<void>.delayed(const Duration(seconds: 3));
+    if (!mounted || caregivers == 0) return;
+    await _sayNow(
+      arabic ? 'تجربة: لما المرافق يضغط عم تابع، بتسمع إنه شاف التنبيه.' : 'Test: when a caregiver presses I am responding, you would hear that they saw the alert.',
+      language,
+    );
   }
 
   /// Precise position for an SOS the user asked for (not rounded).

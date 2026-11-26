@@ -21,6 +21,8 @@ func TestSignClassificationArabicEnglishAndPriority(t *testing.T) {
 		"CAUTION wet floor":         signCaution,
 		"تحذير":                     signCaution,
 		"إنتبه":                     signCaution,
+		"ممنوع ا الدخول":            signNoEntry,
+		"EMERGENCY I EXIT":          signEmergencyExit,
 	}
 	for text, want := range cases {
 		got, ok := classifySign(text)

@@ -1115,6 +1115,13 @@ class WebRTCService {
               }
               break;
 
+            case 'vision.sign':
+              final kind = decoded['kind'];
+              if (kind is String && kind.length <= 32) {
+                onImportantSign?.call(kind);
+              }
+              break;
+
             case 'dashboard.live.configured':
               final id = decoded['requestId'];
               final enabled = decoded['enabled'];
@@ -1327,6 +1334,7 @@ class WebRTCService {
     required String language,
     required bool allowCloud,
     List<AssistantContextTurn> context = const [],
+    ({double latitude, double longitude})? approximateLocation,
   }) async {
     final channel = _detectionChannel;
     final cleanQuestion = question.trim();
@@ -1358,6 +1366,11 @@ class WebRTCService {
                 .take(4)
                 .map((turn) => turn.toJson())
                 .toList(growable: false),
+            if (approximateLocation != null)
+              'location': {
+                'latitude': approximateLocation.latitude,
+                'longitude': approximateLocation.longitude,
+              },
           }),
         ),
       );
@@ -1561,6 +1574,31 @@ class WebRTCService {
     } finally {
       _memoryDeleteRequests.remove(id);
     }
+  }
+
+  /// Called when the backend confirms an important text sign.
+  void Function(String kind)? onImportantSign;
+
+  /// Turns background sign scanning on or off for this session.
+  Future<void> configureImportantSigns({
+    required bool enabled,
+    required int repeatSeconds,
+  }) async {
+    final channel = _detectionChannel;
+    if (channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      return;
+    }
+    await channel.send(
+      RTCDataChannelMessage(
+        jsonEncode({
+          'type': 'signs.configure',
+          'version': 1,
+          'signsEnabled': enabled,
+          'cooldownSeconds': repeatSeconds,
+        }),
+      ),
+    );
   }
 
   Future<bool> configureDashboardLiveView({required bool enabled}) async {

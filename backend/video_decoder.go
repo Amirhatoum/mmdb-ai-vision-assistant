@@ -385,6 +385,7 @@ func (d *VideoDecoder) readFrames(output io.Reader) {
 		// If Flutter requested OCR, analyze this frame.
 		// The HTTP request runs in another goroutine.
 		d.session.maybeRunOCR(frame)
+		d.session.maybeScanSigns(frame)
 		if d.session.ocrInProgress() {
 			// Keep decoding live video, but do not compete with an explicit
 			// accessibility request for CPU in the shared AI service.

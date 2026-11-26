@@ -11,6 +11,8 @@ class AssistantPreferences {
     this.cloudImageConsent = false,
     this.naturalVoiceEnabled = false,
     this.handsFreeEnabled = true,
+    this.signAnnouncementsEnabled = true,
+    this.signRepeatSeconds = 60,
   });
 
   final String speechLanguage;
@@ -22,6 +24,8 @@ class AssistantPreferences {
   final bool cloudImageConsent;
   final bool naturalVoiceEnabled;
   final bool handsFreeEnabled;
+  final bool signAnnouncementsEnabled;
+  final int signRepeatSeconds;
 
   AssistantPreferences normalized() {
     final language = const {'auto', 'ar', 'en'}.contains(speechLanguage)
@@ -37,6 +41,10 @@ class AssistantPreferences {
       cloudImageConsent: cloudImageConsent,
       naturalVoiceEnabled: naturalVoiceEnabled,
       handsFreeEnabled: handsFreeEnabled,
+      signAnnouncementsEnabled: signAnnouncementsEnabled,
+      signRepeatSeconds: const [30, 60, 120, 300].contains(signRepeatSeconds)
+          ? signRepeatSeconds
+          : 60,
     );
   }
 }
@@ -82,6 +90,8 @@ class AssistantPreferencesService {
   static const _cloudImageConsent = '${_prefix}cloudImageConsent';
   static const _naturalVoiceEnabled = '${_prefix}naturalVoiceEnabled';
   static const _handsFreeEnabled = '${_prefix}handsFreeEnabled';
+  static const _signAnnouncements = '${_prefix}signAnnouncementsEnabled';
+  static const _signRepeatSeconds = '${_prefix}signRepeatSeconds';
 
   AssistantPreferenceStore? _store;
   Future<void> _pendingSave = Future<void>.value();
@@ -100,6 +110,8 @@ class AssistantPreferencesService {
       _activeStore.getBool(_cloudImageConsent),
       _activeStore.getBool(_naturalVoiceEnabled),
       _activeStore.getBool(_handsFreeEnabled),
+      _activeStore.getBool(_signAnnouncements),
+      _activeStore.getString(_signRepeatSeconds),
     ]);
     return AssistantPreferences(
       speechLanguage: values[0] as String? ?? 'en',
@@ -111,6 +123,8 @@ class AssistantPreferencesService {
       cloudImageConsent: values[6] as bool? ?? false,
       naturalVoiceEnabled: values[7] as bool? ?? false,
       handsFreeEnabled: values[8] as bool? ?? true,
+      signAnnouncementsEnabled: values[9] as bool? ?? true,
+      signRepeatSeconds: int.tryParse(values[10] as String? ?? '') ?? 60,
     ).normalized();
   }
 
@@ -135,6 +149,11 @@ class AssistantPreferencesService {
       _activeStore.setBool(_cloudImageConsent, value.cloudImageConsent),
       _activeStore.setBool(_naturalVoiceEnabled, value.naturalVoiceEnabled),
       _activeStore.setBool(_handsFreeEnabled, value.handsFreeEnabled),
+      _activeStore.setBool(_signAnnouncements, value.signAnnouncementsEnabled),
+      _activeStore.setString(
+        _signRepeatSeconds,
+        value.signRepeatSeconds.toString(),
+      ),
     ]);
   }
 }

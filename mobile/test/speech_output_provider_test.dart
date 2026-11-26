@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/services/barge_in_listener.dart';
 import 'package:mobile/services/offline_speech_recognizer.dart';
 import 'package:mobile/services/speech_output_provider.dart';
 import 'package:mobile/services/speech_service.dart';
@@ -44,36 +46,58 @@ class _BlockingOutputProvider extends _FakeOutputProvider {
   }
 }
 
-class _FakeBargeInRecognizer extends OfflineSpeechRecognizer {
-  void Function(String transcript)? _onResult;
+class _FakeBargeInCapture implements BargeInCapture {
+  FutureOr<void> Function()? _onSpeechStart;
+  FutureOr<void> Function(Uint8List? wav)? _onUtterance;
   bool _active = false;
+  int stops = 0;
 
   @override
-  bool get isListening => _active;
+  bool get isActive => _active;
 
   @override
-  Future<void> listen({
-    required String language,
-    String context = 'question',
-    required void Function(String transcript) onResult,
-    required void Function(String status) onStatus,
-    required void Function(String message) onError,
-    required Future<void> Function(Object error) onUnavailable,
+  Future<void> start({
+    required FutureOr<void> Function() onSpeechStart,
+    required FutureOr<void> Function(Uint8List? wav) onUtterance,
   }) async {
     _active = true;
-    _onResult = onResult;
-    onStatus('listening');
+    _onSpeechStart = onSpeechStart;
+    _onUtterance = onUtterance;
   }
 
-  void recognize(String transcript) => _onResult?.call(transcript);
+  Future<void> speechStarts() async => _onSpeechStart?.call();
+
+  Future<void> utteranceEnds() async =>
+      _onUtterance?.call(Uint8List.fromList(List.filled(3244, 1)));
 
   @override
   Future<void> stop() async {
+    stops++;
     _active = false;
   }
 
   @override
   Future<void> dispose() => stop();
+}
+
+class _TranscribingRecognizer extends OfflineSpeechRecognizer {
+  _TranscribingRecognizer(this.transcript);
+
+  final String? transcript;
+
+  @override
+  Future<String?> transcribeWav(
+    List<int> wav, {
+    required String language,
+    String context = 'question',
+    void Function(String status)? onStatus,
+  }) async => transcript;
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> dispose() async {}
 }
 
 class _UnavailableOfflineRecognizer extends OfflineSpeechRecognizer {
@@ -173,30 +197,100 @@ void main() {
     },
   );
 
-  test('Arabic barge-in stops stale speech and forwards the command', () async {
+  test('voice over playback stops speech at once and forwards Arabic '
+      'question', () async {
     final local = _BlockingOutputProvider();
-    final natural = _FakeOutputProvider();
-    final bargeIn = _FakeBargeInRecognizer();
+    final bargeIn = _FakeBargeInCapture();
     final interrupted = Completer<String>();
+    var detected = false;
     final service = SpeechService(
       outputProvider: local,
-      naturalOutputProvider: natural,
-      bargeInSpeechRecognizer: bargeIn,
+      naturalOutputProvider: _FakeOutputProvider(),
+      offlineSpeechRecognizer: _TranscribingRecognizer(
+        'قدامك كرسي شو مكتوب عالباب',
+      ),
+      bargeInCapture: bargeIn,
     );
 
     final speaking = service.speak(
-      'هناك حاسوب محمول على الطاولة أمامك.',
+      'قدامك كرسي وعلى اليمين طاولة.',
       language: 'ar',
-      onInterruption: (transcript) => interrupted.complete(transcript),
+      onInterruption: interrupted.complete,
+      onSpeechDetected: () => detected = true,
     );
     await Future<void>.delayed(Duration.zero);
-    expect(bargeIn.isListening, isTrue);
+    expect(bargeIn.isActive, isTrue);
 
-    bargeIn.recognize('وقف الحكي');
-    expect(await interrupted.future, 'وقف الحكي');
+    await bargeIn.speechStarts();
+    // Playback stops on detection, before any transcription.
+    expect(local.stops, 1);
+    expect(detected, isTrue);
+    await bargeIn.utteranceEnds();
     await speaking;
-    expect(local.stops, greaterThanOrEqualTo(1));
-    expect(bargeIn.isListening, isFalse);
+    // The echoed start of the answer is dropped; the question remains.
+    expect(await interrupted.future, 'شو مكتوب عالباب');
+    expect(bargeIn.isActive, isFalse);
+  });
+
+  test('stop said over playback is forwarded as a stop command', () async {
+    final local = _BlockingOutputProvider();
+    final bargeIn = _FakeBargeInCapture();
+    final interrupted = Completer<String>();
+    final service = SpeechService(
+      outputProvider: local,
+      naturalOutputProvider: _FakeOutputProvider(),
+      offlineSpeechRecognizer: _TranscribingRecognizer('assistant stop'),
+      bargeInCapture: bargeIn,
+    );
+    final speaking = service.speak(
+      'I can see a chair ahead.',
+      onInterruption: interrupted.complete,
+    );
+    await Future<void>.delayed(Duration.zero);
+    await bargeIn.speechStarts();
+    await bargeIn.utteranceEnds();
+    await speaking;
+    expect(await interrupted.future, 'assistant stop');
+  });
+
+  test('a trigger that only heard the answer echo is ignored', () async {
+    final bargeIn = _FakeBargeInCapture();
+    var interrupted = false;
+    final service = SpeechService(
+      outputProvider: _BlockingOutputProvider(),
+      naturalOutputProvider: _FakeOutputProvider(),
+      offlineSpeechRecognizer: _TranscribingRecognizer('a chair ahead'),
+      bargeInCapture: bargeIn,
+    );
+    final speaking = service.speak(
+      'I can see a chair ahead.',
+      onInterruption: (_) => interrupted = true,
+    );
+    await Future<void>.delayed(Duration.zero);
+    await bargeIn.speechStarts();
+    await bargeIn.utteranceEnds();
+    await speaking;
+    expect(interrupted, isFalse);
+  });
+
+  test('Stop button during interruption capture returns promptly', () async {
+    final bargeIn = _FakeBargeInCapture();
+    final service = SpeechService(
+      outputProvider: _BlockingOutputProvider(),
+      naturalOutputProvider: _FakeOutputProvider(),
+      offlineSpeechRecognizer: _TranscribingRecognizer('what is that'),
+      bargeInCapture: bargeIn,
+    );
+    var interrupted = false;
+    final speaking = service.speak(
+      'A long answer.',
+      onInterruption: (_) => interrupted = true,
+    );
+    await Future<void>.delayed(Duration.zero);
+    await bargeIn.speechStarts();
+    await service.stopSpeaking();
+    await speaking.timeout(const Duration(seconds: 1));
+    expect(interrupted, isFalse);
   });
 
   test('asynchronous phone fallback failure reaches voice recovery', () async {
@@ -286,12 +380,12 @@ void main() {
     'stopListening attempts every microphone owner after an error',
     () async {
       final offline = _StopTrackingRecognizer(fail: true);
-      final bargeIn = _StopTrackingRecognizer();
+      final bargeIn = _FakeBargeInCapture();
       final service = SpeechService(
         outputProvider: _FakeOutputProvider(),
         naturalOutputProvider: _FakeOutputProvider(),
         offlineSpeechRecognizer: offline,
-        bargeInSpeechRecognizer: bargeIn,
+        bargeInCapture: bargeIn,
       );
 
       await expectLater(service.stopListening(), throwsStateError);

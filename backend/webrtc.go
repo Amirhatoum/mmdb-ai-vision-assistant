@@ -49,6 +49,12 @@ type VisionSession struct {
 	latestSceneAt              time.Time
 	latestOCRText              string
 	latestOCRAt                time.Time
+
+	signMu          sync.Mutex
+	signsEnabled    bool
+	signConfirm     *signConfirmer
+	lastSignScanAt  time.Time
+	signScanRunning bool
 }
 
 func newVisionSession(userID string) *VisionSession {
@@ -475,6 +481,8 @@ func webrtcOfferHandler(
 					Query             string                 `json:"query"`
 					MemoryID          string                 `json:"memoryId"`
 					LocationRequested bool                   `json:"locationRequested"`
+					SignsEnabled      bool                   `json:"signsEnabled"`
+					CooldownSeconds   int                    `json:"cooldownSeconds"`
 					Location          *memoryLocationInput   `json:"location"`
 				}
 
@@ -505,6 +513,7 @@ func webrtcOfferHandler(
 						Language:   command.Language,
 						AllowCloud: command.AllowCloud,
 						Context:    command.Context,
+						Location:   assistantLocationFrom(command.Location),
 					})
 					if err != nil {
 						_ = session.send(map[string]any{
@@ -547,6 +556,12 @@ func webrtcOfferHandler(
 						"type": "dashboard.live.configured", "version": 1,
 						"requestId": command.RequestID,
 						"enabled":   command.LiveViewConsent,
+					})
+				case "signs.configure":
+					session.configureSigns(command.SignsEnabled, command.CooldownSeconds)
+					_ = session.send(map[string]any{
+						"type": "signs.configured", "version": 1,
+						"enabled": command.SignsEnabled,
 					})
 				case "memory.search":
 					if err := session.requestMemorySearch(

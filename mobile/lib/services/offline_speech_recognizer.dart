@@ -284,50 +284,13 @@ class OfflineSpeechRecognizer {
         onError(noSpeechMessage(language));
         return;
       }
-      final file = File(path);
-      final length = await file.length();
-      if (length <= 44 || length > _maximumBytes) {
-        throw const OfflineRecognitionUnavailable(
-          'Captured speech was empty or too long.',
-        );
-      }
-      onStatus('transcribing');
-      final endpoint = await _resolveEndpoint();
-      validateEndpoint(endpoint);
-      final authorization = await _authService.authorizationHeaderAsync();
-      final response = await _client
-          .post(
-            endpoint,
-            headers: {
-              'Authorization': authorization,
-              'Content-Type': 'audio/wav',
-              'Accept': 'application/json',
-              'X-MMDB-Speech-Language': requestLanguage(language),
-              'X-MMDB-Speech-Context': requestContext(context),
-            },
-            body: await file.readAsBytes(),
-          )
-          .timeout(const Duration(seconds: 55));
-      if (response.statusCode == 401 || response.statusCode == 403) {
-        throw AuthService.responseError(response.body);
-      }
-      if (response.statusCode != 200) {
-        throw const OfflineRecognitionUnavailable(
-          'The local whisper.cpp service is unavailable.',
-        );
-      }
-      final payload = jsonDecode(response.body);
-      if (payload is! Map<String, dynamic> ||
-          payload['provider'] != 'whisper.cpp' ||
-          payload['text'] is! String) {
-        throw const FormatException('Invalid transcription response');
-      }
-      final rawTranscript = (payload['text'] as String).trim().replaceAll(
-        RegExp(r'\s+'),
-        ' ',
+      final transcript = await transcribeWav(
+        await File(path).readAsBytes(),
+        language: language,
+        context: context,
+        onStatus: onStatus,
       );
-      final transcript = SpeechTurnFilter.sanitize(rawTranscript);
-      if (transcript == null || transcript.runes.length > 1800) {
+      if (transcript == null) {
         onError(noSpeechMessage(language));
         return;
       }
@@ -338,6 +301,59 @@ class OfflineSpeechRecognizer {
       await _deleteTemporaryAudio();
       _finishing = false;
     }
+  }
+
+  /// Sends one captured 16 kHz mono WAV to the authenticated whisper.cpp
+  /// backend. Returns null when no usable speech was recognised.
+  Future<String?> transcribeWav(
+    List<int> wav, {
+    required String language,
+    String context = 'question',
+    void Function(String status)? onStatus,
+  }) async {
+    if (wav.length <= 44 || wav.length > _maximumBytes) {
+      throw const OfflineRecognitionUnavailable(
+        'Captured speech was empty or too long.',
+      );
+    }
+    onStatus?.call('transcribing');
+    final endpoint = await _resolveEndpoint();
+    validateEndpoint(endpoint);
+    final authorization = await _authService.authorizationHeaderAsync();
+    final response = await _client
+        .post(
+          endpoint,
+          headers: {
+            'Authorization': authorization,
+            'Content-Type': 'audio/wav',
+            'Accept': 'application/json',
+            'X-MMDB-Speech-Language': requestLanguage(language),
+            'X-MMDB-Speech-Context': requestContext(context),
+          },
+          body: wav,
+        )
+        .timeout(const Duration(seconds: 55));
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      throw AuthService.responseError(response.body);
+    }
+    if (response.statusCode != 200) {
+      throw const OfflineRecognitionUnavailable(
+        'The local whisper.cpp service is unavailable.',
+      );
+    }
+    final payload = jsonDecode(response.body);
+    if (payload is! Map<String, dynamic> ||
+        payload['provider'] != 'whisper.cpp' ||
+        payload['text'] is! String) {
+      throw const FormatException('Invalid transcription response');
+    }
+    final rawTranscript = (payload['text'] as String).trim().replaceAll(
+      RegExp(r'\s+'),
+      ' ',
+    );
+    final transcript = SpeechTurnFilter.sanitize(rawTranscript);
+    if (transcript == null || transcript.runes.length > 1800) return null;
+    return transcript;
   }
 
   Future<void> _failUnavailable(

@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
+import 'barge_in_listener.dart';
 import 'best_effort_cleanup.dart';
+import 'hands_free_watchdog.dart' show voiceTrace;
 import 'natural_speech_output_provider.dart';
 import 'offline_speech_recognizer.dart';
 import 'speech_output_provider.dart';
@@ -70,25 +72,21 @@ class SpeechService {
     SpeechOutputProvider? outputProvider,
     SpeechOutputProvider? naturalOutputProvider,
     OfflineSpeechRecognizer? offlineSpeechRecognizer,
-    OfflineSpeechRecognizer? bargeInSpeechRecognizer,
+    BargeInCapture? bargeInCapture,
     this.phoneSpeechFallback,
     this.phoneFallbackStartupTimeout = const Duration(seconds: 8),
   }) : _output = outputProvider ?? FlutterTtsSpeechOutputProvider(),
        _naturalOutput =
            naturalOutputProvider ?? ElevenLabsSpeechOutputProvider(),
        _offlineInput = offlineSpeechRecognizer ?? OfflineSpeechRecognizer(),
-       _bargeInInput =
-           bargeInSpeechRecognizer ??
-           OfflineSpeechRecognizer(
-             maximumUtterance: const Duration(milliseconds: 2500),
-             endOfSpeechSilence: const Duration(milliseconds: 600),
-           );
+       _bargeIn = bargeInCapture ?? BargeInListener();
 
   final stt.SpeechToText _speech = stt.SpeechToText();
   final SpeechOutputProvider _output;
   final SpeechOutputProvider _naturalOutput;
   final OfflineSpeechRecognizer _offlineInput;
-  final OfflineSpeechRecognizer _bargeInInput;
+  final BargeInCapture _bargeIn;
+  Completer<String?>? _pendingInterruption;
   final PhoneSpeechFallback? phoneSpeechFallback;
   final Duration phoneFallbackStartupTimeout;
   final SpeechTranscriptAccumulator _transcript = SpeechTranscriptAccumulator();
@@ -109,9 +107,7 @@ class SpeechService {
   void Function(String question)? _onQuestion;
 
   bool get isListening =>
-      _speech.isListening ||
-      _offlineInput.isListening ||
-      _bargeInInput.isListening;
+      _speech.isListening || _offlineInput.isListening || _bargeIn.isActive;
   bool get muted => _output.muted;
 
   /// True while a question/wake recogniser owns the microphone or is still
@@ -492,7 +488,7 @@ class SpeechService {
     // audio focus briefly after their final callback.
     await runBestEffortCleanup([
       () => _offlineInput.stop(),
-      () => _bargeInInput.stop(),
+      () => _bargeIn.stop(),
       if (_recognitionReady) () => _speech.cancel(),
     ]);
   }
@@ -526,116 +522,122 @@ class SpeechService {
         : 'Speech recognition failed. You can type your question. Code: $code';
   }
 
+  /// Speaks [message]. When [onInterruption] is given, the microphone keeps
+  /// listening during playback: as soon as the user's voice rises above the
+  /// echo, playback stops ([onSpeechDetected] fires), the utterance is
+  /// transcribed, and an accepted transcript is handed to [onInterruption]
+  /// before this method returns.
   Future<void> speak(
     String message, {
     String language = 'en',
     bool preferNatural = false,
     FutureOr<void> Function(String transcript)? onInterruption,
+    void Function()? onSpeechDetected,
   }) async {
     final generation = ++_outputGeneration;
+    _cancelPendingInterruption();
     await stopListening();
-    if (onInterruption != null && !_output.muted) {
+    if (onInterruption != null && !_output.muted && !_closed) {
       _interruptibleOutputGeneration = generation;
-      await _armBargeIn(
-        generation: generation,
-        message: message,
-        language: language,
-        onInterruption: onInterruption,
-      );
+      try {
+        await _bargeIn.start(
+          onSpeechStart: () async {
+            if (_closed ||
+                _interruptibleOutputGeneration != generation ||
+                generation != _outputGeneration) {
+              return;
+            }
+            _pendingInterruption = Completer<String?>();
+            _interruptibleOutputGeneration = null;
+            // Invalidate this answer so the natural-voice fallback and any
+            // queued speech never resume after the user started talking.
+            _outputGeneration++;
+            onSpeechDetected?.call();
+            await runBestEffortCleanup([
+              () => _output.stop(),
+              () => _naturalOutput.stop(),
+            ]);
+          },
+          onUtterance: (wav) async {
+            final pending = _pendingInterruption;
+            if (pending == null || pending.isCompleted) return;
+            String? transcript;
+            if (wav != null) {
+              try {
+                transcript = await _offlineInput.transcribeWav(
+                  wav,
+                  language: language,
+                );
+              } catch (_) {
+                transcript = null;
+              }
+            }
+            if (!pending.isCompleted) pending.complete(transcript);
+          },
+        );
+      } catch (_) {
+        // Some Android audio stacks do not permit simultaneous playback and
+        // capture. Never fail or delay the spoken answer when that occurs;
+        // the visible Stop control remains available.
+      }
     }
     try {
-      if (preferNatural) {
-        try {
-          await _naturalOutput.speak(message, language: language);
-          return;
-        } catch (_) {
-          if (generation != _outputGeneration || _closed) return;
-          // Natural voice is optional and paid. A missing key, budget limit,
-          // or network failure must degrade to the installed phone TTS.
+      if (generation == _outputGeneration && !_closed) {
+        if (preferNatural) {
+          try {
+            await _naturalOutput.speak(message, language: language);
+            return;
+          } catch (_) {
+            if (generation != _outputGeneration || _closed) return;
+            // Natural voice is optional and paid. A missing key, budget
+            // limit, or network failure must degrade to the phone TTS.
+          }
+        }
+        if (generation == _outputGeneration && !_closed) {
+          await _output.speak(message, language: language);
         }
       }
-      if (generation != _outputGeneration || _closed) return;
-      await _output.speak(message, language: language);
     } finally {
       if (_interruptibleOutputGeneration == generation) {
         _interruptibleOutputGeneration = null;
       }
-      await _bargeInInput.stop();
-    }
-  }
-
-  Future<void> _armBargeIn({
-    required int generation,
-    required String message,
-    required String language,
-    required FutureOr<void> Function(String transcript) onInterruption,
-  }) async {
-    if (_closed ||
-        generation != _outputGeneration ||
-        _interruptibleOutputGeneration != generation ||
-        _output.muted) {
-      return;
-    }
-    Future<void> rearm() async {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      if (!_closed &&
-          generation == _outputGeneration &&
-          _interruptibleOutputGeneration == generation &&
-          !_output.muted) {
-        await _armBargeIn(
-          generation: generation,
-          message: message,
-          language: language,
-          onInterruption: onInterruption,
+      final pending = _pendingInterruption;
+      if (pending == null || onInterruption == null) {
+        await _bargeIn.stop();
+      } else {
+        final heard = await pending.future.timeout(
+          const Duration(seconds: 20),
+          onTimeout: () => null,
         );
+        if (identical(_pendingInterruption, pending)) {
+          _pendingInterruption = null;
+        }
+        await _bargeIn.stop();
+        final accepted = heard == null
+            ? null
+            : VoiceBargeInPolicy.acceptedAfterSpeech(
+                transcript: heard,
+                spokenAnswer: message,
+                language: language,
+              );
+        voiceTrace(
+          'bargein transcript ${heard == null ? 'none' : 'received'} '
+          'accepted=${accepted != null}'
+          '${heard == null ? '' : ' heard="$heard"'}',
+        );
+        if (accepted != null && !_closed) {
+          // Runs synchronously up to the handler's first await, so the new
+          // turn is claimed before this answer's turn is finished.
+          unawaited(Future.sync(() => onInterruption(accepted)));
+        }
       }
     }
-
-    try {
-      await _bargeInInput.listen(
-        language: language,
-        onStatus: (_) {},
-        onError: (_) => unawaited(rearm()),
-        onUnavailable: (_) async {
-          // Barge-in is an enhancement. If concurrent capture is unsupported,
-          // the visible Stop speech control remains available for this turn.
-        },
-        onResult: (transcript) {
-          final accepted = VoiceBargeInPolicy.acceptedTranscript(
-            transcript: transcript,
-            spokenAnswer: message,
-            language: language,
-          );
-          if (accepted == null) {
-            unawaited(rearm());
-            return;
-          }
-          unawaited(
-            _acceptBargeIn(
-              generation: generation,
-              transcript: accepted,
-              onInterruption: onInterruption,
-            ),
-          );
-        },
-      );
-    } catch (_) {
-      // Some Android audio stacks do not permit simultaneous playback and
-      // capture. Never fail or delay the spoken answer when that occurs.
-    }
   }
 
-  Future<void> _acceptBargeIn({
-    required int generation,
-    required String transcript,
-    required FutureOr<void> Function(String transcript) onInterruption,
-  }) async {
-    if (_closed || generation != _outputGeneration) return;
-    _interruptibleOutputGeneration = null;
-    _outputGeneration++;
-    await Future.wait([_output.stop(), _naturalOutput.stop()]);
-    await _bargeInInput.stop();
-    await Future.sync(() => onInterruption(transcript));
+  void _cancelPendingInterruption() {
+    final pending = _pendingInterruption;
+    _pendingInterruption = null;
+    if (pending != null && !pending.isCompleted) pending.complete(null);
   }
 
   Future<void> setMuted(bool value) async {
@@ -648,11 +650,8 @@ class SpeechService {
   Future<void> stopSpeaking() async {
     _interruptibleOutputGeneration = null;
     _outputGeneration++;
-    await Future.wait([
-      _output.stop(),
-      _naturalOutput.stop(),
-      _bargeInInput.stop(),
-    ]);
+    _cancelPendingInterruption();
+    await Future.wait([_output.stop(), _naturalOutput.stop(), _bargeIn.stop()]);
   }
 
   Future<void> dispose() async {
@@ -661,12 +660,13 @@ class SpeechService {
     _recognitionGeneration++;
     _interruptibleOutputGeneration = null;
     _outputGeneration++;
+    _cancelPendingInterruption();
     _recognitionFinalizationTimer?.cancel();
     _recognitionSessionActive = false;
     await _speech.cancel();
     await Future.wait([
       _offlineInput.dispose(),
-      _bargeInInput.dispose(),
+      _bargeIn.dispose(),
       _output.dispose(),
       _naturalOutput.dispose(),
     ]);

@@ -23,6 +23,8 @@ import '../services/voice_command_processor.dart';
 import '../services/voice_language_policy.dart';
 import '../services/voice_retry_budget.dart';
 import '../services/voice_turn_recovery.dart';
+import '../services/important_signs.dart';
+import '../services/weather_question.dart';
 import '../services/webrtc_service.dart';
 import 'assistant_voice_settings.dart';
 import 'memory_gallery_view.dart';
@@ -100,6 +102,8 @@ class _CameraScreenState extends State<CameraScreen>
   bool _offlineWakeReady = false;
   bool _offlineWakeUnavailable = false;
   bool _naturalVoiceEnabled = false;
+  bool _signAnnouncementsEnabled = true;
+  int _signRepeatSeconds = 60;
   final HandsFreeWatchdog _handsFreeWatchdog = HandsFreeWatchdog();
   Timer? _handsFreeWatchdogTimer;
   bool _resourceCleanupFailed = false;
@@ -246,6 +250,8 @@ class _CameraScreenState extends State<CameraScreen>
     cloudImageConsent: _cloudImageConsent,
     naturalVoiceEnabled: _naturalVoiceEnabled,
     handsFreeEnabled: _handsFreeEnabled,
+    signAnnouncementsEnabled: _signAnnouncementsEnabled,
+    signRepeatSeconds: _signRepeatSeconds,
   );
 
   Future<void> _loadAssistantPreferences() async {
@@ -262,6 +268,8 @@ class _CameraScreenState extends State<CameraScreen>
         _cloudImageConsent = preferences.cloudImageConsent;
         _naturalVoiceEnabled = preferences.naturalVoiceEnabled;
         _handsFreeEnabled = preferences.handsFreeEnabled;
+        _signAnnouncementsEnabled = preferences.signAnnouncementsEnabled;
+        _signRepeatSeconds = preferences.signRepeatSeconds;
         _memoryStatus = preferences.memoryEnabled
             ? 'Saved memory preferences will apply when the assistant connects.'
             : 'Observation metadata memory is off.';
@@ -371,6 +379,51 @@ class _CameraScreenState extends State<CameraScreen>
         _errorMessage = guidance.displayMessage;
       });
     }
+  }
+
+  Future<void> _applyImportantSignSettings() async {
+    try {
+      await webRTCService.configureImportantSigns(
+        enabled: _signAnnouncementsEnabled,
+        repeatSeconds: _signRepeatSeconds,
+      );
+    } catch (_) {
+      debugPrint('Important-sign settings could not be applied.');
+    }
+  }
+
+  Future<void> _setSignAnnouncements({
+    bool? enabled,
+    int? repeatSeconds,
+  }) async {
+    setState(() {
+      _signAnnouncementsEnabled = enabled ?? _signAnnouncementsEnabled;
+      _signRepeatSeconds = repeatSeconds ?? _signRepeatSeconds;
+    });
+    unawaited(_persistAssistantPreferences());
+    await _applyImportantSignSettings();
+  }
+
+  /// Signs are spoken only when no conversation is in progress: never over
+  /// an answer, a question being spoken, or a pending reply.
+  Future<void> _announceImportantSign(String kind, int session) async {
+    if (!mounted ||
+        session != _sessionId ||
+        !_signAnnouncementsEnabled ||
+        _speechMuted ||
+        _isStopping ||
+        _voiceSpeaking ||
+        _voiceUnderstanding ||
+        _voiceState == VoiceInteractionState.transcribing ||
+        _liveTranscript.trim().isNotEmpty) {
+      voiceTrace('sign $kind not announced: conversation busy');
+      return;
+    }
+    final language = _effectiveInterfaceLanguage;
+    final text = importantSignAnnouncement(kind, language);
+    if (text == null) return;
+    voiceTrace('sign $kind announced');
+    await _speakAlertAndRearm(text, language);
   }
 
   Future<void> _speakAlertAndRearm(String text, String language) async {
@@ -727,6 +780,24 @@ class _CameraScreenState extends State<CameraScreen>
       if (mounted) {
         setState(() => _locationLoading = false);
       }
+    }
+  }
+
+  /// Weather needs a rough position. Asking for it here shows the system
+  /// permission prompt the first time; a refusal or timeout simply sends
+  /// none and the assistant says it needs location.
+  Future<({double latitude, double longitude})?>
+  _approximateLocationForWeather() async {
+    try {
+      final location = await locationService.getCurrentLocation().timeout(
+        const Duration(seconds: 6),
+      );
+      return (
+        latitude: approximateCoordinate(location.latitude),
+        longitude: approximateCoordinate(location.longitude),
+      );
+    } catch (_) {
+      return null;
     }
   }
 
@@ -1129,6 +1200,9 @@ class _CameraScreenState extends State<CameraScreen>
         language: language,
         allowCloud: _cloudImageConsent,
         context: _conversationContext,
+        approximateLocation: isWeatherQuestion(question)
+            ? await _approximateLocationForWeather()
+            : null,
       );
       if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
 
@@ -1850,6 +1924,15 @@ class _CameraScreenState extends State<CameraScreen>
         preferNatural: _naturalVoiceEnabled,
         onInterruption: (transcript) =>
             _handleSpokenInterruption(transcript, session, turn),
+        onSpeechDetected: () {
+          voiceTrace('bargein playback stopped for user speech');
+          if (mounted && session == _sessionId && turn == _voiceTurnId) {
+            setState(() {
+              _voiceState = VoiceInteractionState.transcribing;
+              _voiceStatus = 'Listening to you...';
+            });
+          }
+        },
       );
     } catch (speechError) {
       outcome = VoiceTurnOutcome.retryableFailure;
@@ -2342,6 +2425,9 @@ class _CameraScreenState extends State<CameraScreen>
         }
       });
       unawaited(_persistAssistantPreferences());
+      webRTCService.onImportantSign = (kind) =>
+          unawaited(_announceImportantSign(kind, session));
+      unawaited(_applyImportantSignSettings());
       if (recovering) {
         final guidance = ConnectionRecoveryGuidance.forLanguage(
           _effectiveInterfaceLanguage,
@@ -3511,6 +3597,47 @@ class _CameraScreenState extends State<CameraScreen>
           value: _speakOCR,
           onChanged: (value) => setState(() => _speakOCR = value),
         ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'Announce important signs',
+            style: TextStyle(color: Colors.white),
+          ),
+          subtitle: const Text(
+            'Exit, entrance, no entry, stop and caution signs written in '
+            'Arabic or English. Not every sign can be read; do not rely on '
+            'it for safety.',
+            style: TextStyle(color: Colors.white60),
+          ),
+          value: _signAnnouncementsEnabled,
+          onChanged: (value) =>
+              unawaited(_setSignAnnouncements(enabled: value)),
+        ),
+        if (_signAnnouncementsEnabled)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text(
+              'Repeat the same sign at most every',
+              style: TextStyle(color: Colors.white),
+            ),
+            trailing: DropdownButton<int>(
+              value: _signRepeatSeconds,
+              dropdownColor: const Color(0xFF1E293B),
+              style: const TextStyle(color: Colors.white),
+              items: [
+                for (final seconds in importantSignRepeatChoices)
+                  DropdownMenuItem(
+                    value: seconds,
+                    child: Text(
+                      seconds < 60 ? '$seconds s' : '${seconds ~/ 60} min',
+                    ),
+                  ),
+              ],
+              onChanged: (value) => value == null
+                  ? null
+                  : unawaited(_setSignAnnouncements(repeatSeconds: value)),
+            ),
+          ),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text(

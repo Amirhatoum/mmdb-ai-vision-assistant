@@ -4,10 +4,14 @@ import asyncio
 import json
 import logging
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile
 from starlette.concurrency import run_in_threadpool
 
-from question_analyzer import QuestionAnalysisError, answer_image_question
+from question_analyzer import (
+    QuestionAnalysisError,
+    answer_image_question,
+    answer_text_question,
+)
 from security import require_service_token
 
 router = APIRouter(
@@ -51,3 +55,19 @@ async def answer_camera_question(
         except Exception as exc:
             _log.exception("Unexpected camera question failure")
             raise HTTPException(status_code=503, detail="Camera question unavailable") from exc
+
+
+@router.post("/general-question")
+async def answer_general_question(metadata: dict = Body(...)):
+    """Answer one text-only general question (no image)."""
+    if len(json.dumps(metadata, ensure_ascii=False).encode("utf-8")) > 8 * 1024:
+        raise HTTPException(status_code=413, detail="Question metadata is too large")
+    async with _question_slot:
+        try:
+            return await run_in_threadpool(answer_text_question, metadata)
+        except QuestionAnalysisError as exc:
+            _log.warning("General question unavailable: %s", exc)
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except Exception as exc:
+            _log.exception("Unexpected general question failure")
+            raise HTTPException(status_code=503, detail="General question unavailable") from exc

@@ -46,6 +46,7 @@ services:
       MMDB_EMBEDDING_PROVIDER: ${MMDB_EMBEDDING_PROVIDER:-local}
       MMDB_LOCAL_EMBEDDING_MODEL_PATH: ${MMDB_LOCAL_EMBEDDING_MODEL_PATH:-/models/models/multilingual-e5-small}
       MMDB_VLM_ENABLED: ${MMDB_VLM_ENABLED:-false}
+      MMDB_TEXT_QUESTIONS_ENABLED: ${MMDB_TEXT_QUESTIONS_ENABLED:-false}
       MMDB_EMBEDDINGS_ENABLED: ${MMDB_EMBEDDINGS_ENABLED:-true}
     volumes:
       - type: bind
@@ -88,6 +89,7 @@ services:
       AI_OCR_URL: http://ai-service:8000/vision/ocr
       AI_SCENE_URL: http://ai-service:8000/vision/scene
       AI_QUESTION_URL: http://ai-service:8000/vision/question
+      AI_GENERAL_QUESTION_URL: http://ai-service:8000/vision/general-question
       AI_OBJECT_SEARCH_URL: http://ai-service:8000/vision/search
       AI_EMBEDDING_URL: http://ai-service:8000/embeddings/text
       AI_HEALTH_URL: http://ai-service:8000/health
@@ -125,6 +127,9 @@ services:
       ELEVENLABS_VOICE_ID_EN: ${ELEVENLABS_VOICE_ID_EN:-}
       ELEVENLABS_VOICE_ID_AR: ${ELEVENLABS_VOICE_ID_AR:-}
       ELEVENLABS_VOICE_CATALOG: ${ELEVENLABS_VOICE_CATALOG:-}
+      MMDB_TEXT_QUESTIONS_ENABLED: ${MMDB_TEXT_QUESTIONS_ENABLED:-false}
+      MMDB_TIMEZONE: ${MMDB_TIMEZONE:-Asia/Beirut}
+      MMDB_DEFAULT_WEATHER_LOCATION: ${MMDB_DEFAULT_WEATHER_LOCATION:-}
       ELEVENLABS_MODEL_ID: ${ELEVENLABS_MODEL_ID:-eleven_flash_v2_5}
       MMDB_ELEVENLABS_DAILY_CHARACTER_LIMIT: ${MMDB_ELEVENLABS_DAILY_CHARACTER_LIMIT:-5000}
       MMDB_ELEVENLABS_USAGE_FILE: /data/protected-media/elevenlabs-usage.json

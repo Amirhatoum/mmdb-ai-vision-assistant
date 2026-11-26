@@ -34,6 +34,9 @@ type AssistantQuery struct {
 	Language   string                 `json:"language"`
 	AllowCloud bool                   `json:"allowCloud"`
 	Context    []AssistantContextTurn `json:"context"`
+	// Location is sent only with weather questions, when the user allowed
+	// location access on the phone.
+	Location *AssistantLocation `json:"location,omitempty"`
 }
 
 type AssistantProviderAnswer struct {
@@ -332,6 +335,10 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 
 	snapshot := s.assistantSnapshot()
 	now := time.Now().UTC()
+	if answer, ok := s.answerWithoutCamera(query, now); ok {
+		s.sendAssistantAnswer(query, answer, now, false, "", startedAt)
+		return
+	}
 	if snapshot.frameAt.IsZero() ||
 		now.Sub(snapshot.frameAt) > assistantFrameMaxAge ||
 		snapshot.frameAt.After(now.Add(2*time.Second)) {
@@ -348,7 +355,17 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 	notice := ""
 	usedCloud := false
 	searchTarget, isObjectSearch := parseObjectSearchTarget(query.Question)
-	if isObjectSearch {
+	if classifyQuestion(query.Question) == intentWalking {
+		// Walking questions combine fresh detections with a door, wall and
+		// stairs search; the answer never confirms that a path is safe.
+		ctx, cancel := context.WithTimeout(s.ctx, 4*time.Second)
+		structures, err := searchStructures(ctx, snapshot.frame)
+		cancel()
+		if err != nil && s.ctx.Err() == nil {
+			fmt.Println("Door/wall/stairs search unavailable for walking question:", err)
+		}
+		answer = walkingAnswer(groupedFreshDetections(snapshot, now), structures, query.Language == "ar")
+	} else if isObjectSearch {
 		ctx, cancel := context.WithTimeout(s.ctx, 35*time.Second)
 		searchResult, err := callObjectSearch(ctx, searchTarget, snapshot.frame)
 		cancel()
@@ -380,13 +397,24 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 		}
 	}
 
+	s.sendAssistantAnswer(query, answer, snapshot.frameAt, usedCloud, notice, startedAt)
+}
+
+func (s *VisionSession) sendAssistantAnswer(
+	query AssistantQuery,
+	answer AssistantProviderAnswer,
+	capturedAt time.Time,
+	usedCloud bool,
+	notice string,
+	startedAt time.Time,
+) {
 	_ = s.send(map[string]any{
 		"type":       "assistant.answer",
 		"version":    1,
 		"requestId":  query.RequestID,
 		"answer":     answer.Answer,
 		"source":     answer.Source,
-		"capturedAt": snapshot.frameAt.Format(time.RFC3339Nano),
+		"capturedAt": capturedAt.Format(time.RFC3339Nano),
 		"usedCloud":  usedCloud,
 		"notice":     notice,
 	})
@@ -397,7 +425,7 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 		Language:   query.Language,
 		Source:     answer.Source,
 		UsedCloud:  usedCloud,
-		CapturedAt: snapshot.frameAt,
+		CapturedAt: capturedAt,
 	})
 	fmt.Printf(
 		"Assistant answer source=%s cloud=%t latency=%s\n",
@@ -405,4 +433,97 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 		usedCloud,
 		time.Since(startedAt).Round(time.Millisecond),
 	)
+}
+
+// answerWithoutCamera handles questions that do not concern the camera
+// view: time, weather, emergencies and general knowledge. They no longer
+// need a fresh frame, and never fall through to the object detector.
+func (s *VisionSession) answerWithoutCamera(query AssistantQuery, now time.Time) (AssistantProviderAnswer, bool) {
+	arabic := query.Language == "ar"
+	switch classifyQuestion(query.Question) {
+	case intentTimeDate:
+		return timeDateAnswer(query.Question, now, arabic), true
+	case intentEmergency:
+		return emergencyAnswer(arabic), true
+	case intentWeather:
+		location := query.Location
+		if !validLocation(location) {
+			location = defaultWeatherLocation()
+		}
+		if location == nil {
+			return weatherUnavailableAnswer("location", arabic), true
+		}
+		ctx, cancel := context.WithTimeout(s.ctx, 8*time.Second)
+		report, err := fetchWeather(ctx, *location, now)
+		cancel()
+		if err != nil {
+			fmt.Println("Live weather unavailable:", err)
+			return weatherUnavailableAnswer("provider", arabic), true
+		}
+		return weatherAnswer(report, arabic), true
+	case intentGeneral:
+		ctx, cancel := context.WithTimeout(s.ctx, 18*time.Second)
+		answer, err := callGeneralQuestion(ctx, query)
+		cancel()
+		if err != nil {
+			fmt.Println("General question provider unavailable:", err)
+			if arabic {
+				return AssistantProviderAnswer{Answer: "هيدا سؤال عام وما قدرت جاوبه هلق لأنو المساعد العام مش متوفر. فيني ساعدك بشي قدامك؟", Source: "local:general"}, true
+			}
+			return AssistantProviderAnswer{Answer: "That is a general question, and the general assistant is not available right now. I can still help with what is in front of you.", Source: "local:general"}, true
+		}
+		return answer, true
+	}
+	return AssistantProviderAnswer{}, false
+}
+
+func callGeneralQuestion(ctx context.Context, query AssistantQuery) (AssistantProviderAnswer, error) {
+	var result AssistantProviderAnswer
+	body, err := json.Marshal(map[string]any{
+		"question": query.Question,
+		"language": query.Language,
+		"context":  query.Context,
+	})
+	if err != nil {
+		return result, err
+	}
+	url := strings.TrimSpace(os.Getenv("AI_GENERAL_QUESTION_URL"))
+	if url == "" {
+		url = "http://127.0.0.1:8000/vision/general-question"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return result, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(os.Getenv("AI_SERVICE_TOKEN")))
+	client := &http.Client{
+		Timeout:       18 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		return result, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return result, remoteServiceError(response, "General question service")
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, 64*1024+1))
+	if err != nil {
+		return result, err
+	}
+	if len(data) > 64*1024 {
+		return result, errors.New("general question response exceeds 64 KiB")
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return result, err
+	}
+	result.Answer = cleanAssistantText(result.Answer, assistantAnswerLimit)
+	result.Source = cleanAssistantText(result.Source, 120)
+	if result.Answer == "" || !strings.HasPrefix(result.Source, "gemini:") {
+		return AssistantProviderAnswer{}, errors.New("invalid general question response")
+	}
+	return result, nil
 }

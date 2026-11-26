@@ -179,3 +179,76 @@ def answer_image_question(
     except json.JSONDecodeError as exc:
         raise QuestionAnalysisError("Question provider returned invalid JSON") from exc
     return _extract_answer(response, model, language)
+
+
+def text_question_status() -> dict:
+    enabled = os.getenv("MMDB_TEXT_QUESTIONS_ENABLED", "").strip().lower() == "true"
+    configured = bool(os.getenv("GEMINI_API_KEY", "").strip())
+    return {"enabled": enabled and configured, "model": question_runtime_status()["model"]}
+
+
+def answer_text_question(metadata: object, *, opener=urlopen) -> dict:
+    """Answer a general-knowledge question as text only.
+
+    No image, location or account data is sent: only the question and the
+    last few conversation turns. Real-time facts are refused rather than
+    guessed, because the model has no live data.
+    """
+    status = text_question_status()
+    if not status["enabled"]:
+        raise QuestionAnalysisError("General questions are disabled")
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    model = status["model"]
+    if not model or len(model) > 100:
+        raise QuestionAnalysisError("Question model configuration is invalid")
+    question, language, context, _ = _validate_metadata(metadata)
+    requested_language = (
+        "Arabic, in a natural Lebanese register that a Lebanese listener "
+        "understands easily" if language == "ar" else "English"
+    )
+    prompt = (
+        "You are MMDB Vision, a spoken assistant for a blind user. Answer in "
+        f"{requested_language}, in at most three short sentences suitable "
+        "for speech, with no lists, markdown or emojis. You have no live "
+        "data: for news, prices, sports results, schedules or anything that "
+        "changes over time, say you cannot check live information instead "
+        "of guessing. Do not give medical, legal or financial instructions "
+        "beyond general safety information. If unsure, say so.\n\n"
+        f"Recent conversation:\n{json.dumps(context, ensure_ascii=False)}\n\n"
+        f"Question:\n{question}"
+    )
+    endpoint = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{quote(model, safe='-_.')}:generateContent"
+    )
+    payload = {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.3,
+            "maxOutputTokens": 320,
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {"answer": {"type": "STRING"}},
+                "required": ["answer"],
+            },
+        },
+    }
+    request = Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+        method="POST",
+    )
+    try:
+        with opener(request, timeout=15) as provider_response:
+            raw = provider_response.read(256 * 1024 + 1)
+    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+        raise QuestionAnalysisError("Question provider is unavailable") from exc
+    if len(raw) > 256 * 1024:
+        raise QuestionAnalysisError("Question provider response is too large")
+    try:
+        response = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise QuestionAnalysisError("Question provider returned invalid JSON") from exc
+    return _extract_answer(response, model, language)

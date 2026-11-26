@@ -99,6 +99,25 @@ class OCRRecognitionTests(unittest.TestCase):
         self.assertTrue(result["enhanced"])
         self.assertEqual(result["lines"][0]["box"][0], [18, 18])
 
+    def test_paddle_binary_fallback_receives_three_channels(self):
+        shapes = []
+
+        def paddle_lines(image):
+            shapes.append(image.shape)
+            return []
+
+        image = Image.new("RGB", (360, 640), "white")
+        buffer = BytesIO()
+        image.save(buffer, format="PNG")
+        with patch("ocr_processor._provider_lines", return_value=([], "paddleocr")), patch(
+            "ocr_processor._extract_paddle_provider_lines", side_effect=paddle_lines
+        ):
+            result = recognize_text(buffer.getvalue())
+
+        self.assertEqual(result["text"], "")
+        self.assertEqual(len(shapes), 1)
+        self.assertEqual(shapes[0][2], 3)
+
     def test_slow_empty_first_pass_skips_binary_retry(self):
         class EmptyReader:
             def __init__(self):

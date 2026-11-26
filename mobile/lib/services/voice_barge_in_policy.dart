@@ -78,4 +78,59 @@ class VoiceBargeInPolicy {
     if (echo) return null;
     return _looksLikeReplacementQuestion(clean) ? clean : null;
   }
+
+  /// Used after the microphone detected the user's voice over playback and
+  /// playback was already stopped. The captured audio starts slightly before
+  /// the trigger, so leading words that belong to the answer are removed;
+  /// the remainder is the user's command or new question.
+  static String? acceptedAfterSpeech({
+    required String transcript,
+    required String spokenAnswer,
+    required String language,
+  }) {
+    final clean = SpeechTurnFilter.sanitize(transcript);
+    if (clean == null) return null;
+    final spokenTokens = _tokens(spokenAnswer);
+    final words = clean.split(RegExp(r'\s+'));
+    var start = 0;
+    while (start < words.length) {
+      final normalized = _normalize(words[start]);
+      if (normalized.isNotEmpty && !spokenTokens.contains(normalized)) break;
+      start++;
+    }
+    final remainder = SpeechTurnFilter.sanitize(words.sublist(start).join(' '));
+    if (remainder == null) {
+      // Everything heard was the answer itself: the trigger was echo.
+      return null;
+    }
+    final action = VoiceCommandProcessor.process(
+      question: remainder,
+      language: language,
+    ).action;
+    if (action == VoiceCommandAction.stopSpeaking ||
+        action == VoiceCommandAction.stopAssistant) {
+      return remainder;
+    }
+    // A stop word said over the end of a sentence still stops.
+    final stop = acceptedTranscript(
+      transcript: clean,
+      spokenAnswer: spokenAnswer,
+      language: language,
+    );
+    if (stop != null) {
+      final stopAction = VoiceCommandProcessor.process(
+        question: stop,
+        language: language,
+      ).action;
+      if (stopAction == VoiceCommandAction.stopSpeaking ||
+          stopAction == VoiceCommandAction.stopAssistant) {
+        return stop;
+      }
+    }
+    if (_looksLikeEcho(remainder, spokenAnswer)) return null;
+    final wordCount = _normalize(remainder).split(' ').length;
+    return wordCount >= 2 || _looksLikeReplacementQuestion(remainder)
+        ? remainder
+        : null;
+  }
 }

@@ -441,7 +441,12 @@ def recognize_text(data: bytes) -> dict:
                 cv2.THRESH_BINARY | cv2.THRESH_OTSU,
             )
             if provider == "paddleocr":
-                lines = _extract_paddle_provider_lines(binary)
+                # PaddleOCR's detector requires three channels; a one-channel
+                # image raised ValueError and turned every unreadable first
+                # pass into a failed OCR request.
+                lines = _extract_paddle_provider_lines(
+                    cv2.cvtColor(binary, cv2.COLOR_GRAY2BGR)
+                )
             else:
                 lines = _extract_lines(get_reader(), binary)
             used_binary_fallback = True

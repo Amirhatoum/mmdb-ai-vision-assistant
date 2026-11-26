@@ -12,6 +12,7 @@ enum VoiceCommandAction {
   repeatLastAnswer,
   stopSpeaking,
   stopAssistant,
+  emergency,
 }
 
 class VoiceCommandResult {
@@ -41,6 +42,25 @@ class VoiceCommandProcessor {
       'بيكفي',
     }.contains(normalized)) {
       return const VoiceCommandResult(VoiceCommandAction.stopSpeaking);
+    }
+
+    if (normalized == 'sos' ||
+        _containsAny(normalized, const [
+          'emergency',
+          'call for help',
+          'i need help',
+          'i fell',
+          'call my caregiver',
+          'طواري',
+          'النجدة',
+          'نجدة',
+          'ساعدوني',
+          'بدي مساعدة',
+          'وقعت',
+          'اسعاف',
+          'اتصل بالمسوول',
+        ])) {
+      return const VoiceCommandResult(VoiceCommandAction.emergency);
     }
 
     if (_containsAny(normalized, const [

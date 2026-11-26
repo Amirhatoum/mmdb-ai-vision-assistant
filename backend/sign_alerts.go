@@ -69,9 +69,19 @@ func classifySign(text string) (signKind, bool) {
 	if strings.TrimSpace(normalized) == "" {
 		return "", false
 	}
+	// OCR often inserts a stray letter between words ("ممنوع ا الدخول",
+	// "EMERGENCY I EXIT"); without this, "no entry" read as "entrance".
+	kept := []string{}
+	for _, word := range strings.Fields(normalized) {
+		if len([]rune(word)) > 1 {
+			kept = append(kept, word)
+		}
+	}
+	compact := " " + strings.Join(kept, " ") + " "
 	for _, entry := range signPhrases {
 		for _, phrase := range entry.phrases {
-			if strings.Contains(normalized, " "+normalizeSignTextPhrase(phrase)+" ") {
+			needle := " " + normalizeSignTextPhrase(phrase) + " "
+			if strings.Contains(normalized, needle) || strings.Contains(compact, needle) {
 				return entry.kind, true
 			}
 		}

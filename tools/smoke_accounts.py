@@ -75,7 +75,9 @@ def main():
     check("pending link exposes nothing", status == 200 and body.get("users") == [], body)
     status, _ = call(base, "POST", f"/account/links/{link}/approve", carer, {"shareLocation": True, "allowCalls": True})
     check("caregiver cannot approve itself", status == 403)
-    status, _ = call(base, "POST", f"/account/links/{link}/approve", user, {"shareLocation": True, "allowCalls": True})
+    status, _ = call(base, "POST", f"/account/links/{link}/approve", user,
+                     {"shareLocation": True, "liveLocation": True, "allowCalls": True,
+                      "sosAlerts": True, "showActivity": True})
     check("user approves", status == 200)
 
     status, body = call(base, "POST", "/account/presence", user, {"assistantActive": True})

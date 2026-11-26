@@ -10,6 +10,36 @@ built from `de9eba7` (mobile code unchanged since). “Live stack” means the
 running Docker services listed in `AI_HANDOFF.md`. Room audio is ambient
 speech/noise near the phone, not a test person.
 
+## 2026-11-26 fourth round
+
+| Area | Item | Status | Evidence |
+| --- | --- | --- | --- |
+| Speech | No second voice after natural-voice playback; one playback per turn | PASS (unit) | `natural_speech_output_provider_test.dart`; ten questions on the TECNO NOT TESTED |
+| Speech | Start/stop phrase in one language | PASS (unit) | `assistant_cue_test.dart`; by ear NOT TESTED |
+| Linking | Flow A: user code → dashboard → approve | PASS (live API) | `tools/smoke_linking.py` steps 3–5 |
+| Linking | Flow B: caregiver code → phone → approve | PASS (live API + widget) | smoke step 11; `link_caregiver_test.dart` |
+| Linking | Identity shown before approval; never automatic | PASS | smoke step 5; widget test (approval page names e-mail) |
+| Linking | Reject; reused, wrong, malformed, cancelled codes | PASS (live API) | smoke steps 12–13 |
+| Linking | Expired codes; single use; role checks | PASS (SQL) | `db/tests/link_permissions_test.sql` |
+| Linking | Wrong-code limit per account (429) | PASS (live API + SQL) | smoke; SQL test |
+| Permissions | Minimum by default; location revoke immediate; unlink removes all | PASS (live API) | smoke steps 5, 8–10 |
+| Permissions | Approximate vs live location | PASS (SQL + live API) | 33.89 vs 33.89381 |
+| Permissions | Cross-account: stranger, other user, memories without permission | PASS (live API + Go) | smoke step 14; `TestCaregiverCodeReverseLinkRejectAndPermissions` |
+| Dashboard | Caregiver code panel; only shared details shown | PASS (component) | `LinkPerson.test.tsx`; not opened by a person |
+| Phone | Link a caregiver screen on the TECNO with TalkBack | NOT TESTED | build not installed (adb disconnected) |
+| Memories | Recall phrases (5 Arabic, 3 English) route to memory | PASS (unit) | `memory_recall_phrases_test.dart` |
+| Memories | Guide, saved-vs-live text, no fake photos | PASS (widget) | `memory_gallery_view_test.dart`; on phone NOT TESTED |
+| Memories | Caregiver shared memories with real data | NOT TESTED | needs a linked account with saved memories |
+| Fall | Simulation never alerts or dials; real prompt never dials by itself | PASS (unit) | `fall_detector_test.dart` (`fallFollowUp`) |
+| Fall | Simulation on the phone | NOT TESTED | build not installed |
+| Signs | Synthetic 198 images (Arabic, English, mixed, rooms, arrows, non-signs) | 184 correct, 0 false alarms, 0 wrong kind | misses: 12 cluttered, 1 dark, 1 tilted |
+| Signs | Room numbers (30 images) | 24 exact, 2 wrong number, 4 no reading | wrong: dark “105”→“10”, “٢٠٤”→“٢٤” |
+| Signs | Real Arabic photographs | BLOCKED | no photos yet (`docs/sign_photos/`) |
+| Doors | Door state accuracy | NOT TESTED | no labelled photos; never used to call a path safe (`walking_answer.go`) |
+| Voice | Wake-word hit/miss/false-activation rates, Arabic latency profile | NOT TESTED | needs the phone and the owner's voice |
+| Answers | Lebanese, direct, short style in prompts | PASS (unit, prompt content) | `test_question_analyzer.py`; quality by ear NOT TESTED |
+| Automated | Go, Flutter (217), dashboard (19), SQL, ai-service prompt tests | PASS | run on 2026-11-26 |
+
 ## 2026-11-26 third round
 
 | Area | Item | Status | Evidence |

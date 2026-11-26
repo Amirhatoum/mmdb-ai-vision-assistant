@@ -4,6 +4,51 @@ Authoritative hand-over between the AI engineers (OpenAI Codex and Claude
 Code). Read with [`FINAL_ACCEPTANCE_MATRIX.md`](FINAL_ACCEPTANCE_MATRIX.md).
 Git history, source and test evidence take precedence over chat summaries.
 
+## Update — 2026-11-26 (fourth round: double speech, Link a caregiver, permissions, memories)
+
+Commits on `ai/claude-core` after `4ab9a9d`: speech fix, link codes and
+permissions (backend + `db/init/004_link_permissions.sql`, applied to the
+live database; additive, 179 memories still there), phone "Link a
+caregiver" and dashboard caregiver code, live linking smoke script, memory
+recall phrases and guide, developer fall simulation, Lebanese answer style,
+Arabic sign normalisation.
+
+- **Double voice fixed in code**: once natural-voice (ElevenLabs) audio was
+  handed to the player, a later player error no longer falls back to phone
+  TTS (that replayed the same answer in a second voice). Each voice turn is
+  spoken at most once. Not yet verified by ear on the TECNO.
+- **Start/stop cue** says one phrase in the interface language only.
+- **Link a caregiver (ربط مرافق)** in More, next to SOS. Both directions:
+  user code → dashboard "Link a person", or caregiver code (dashboard "Or
+  give the person your code") → phone (typed or dictated). The user always
+  approves on an approval page that names the caregiver and e-mail; Reject
+  is there too. Seven permissions, all off by default (SOS pre-selected on
+  the approval page): approximate location, live location, SOS alerts,
+  calls, activity, memories, photos. Per-account wrong-code limit.
+  Design and API: `docs/ACCOUNTS_AND_CAREGIVERS.md`.
+- **Caregivers see only what is shared**: presence needs "activity";
+  last-known location is rounded to ~1 km; memories and redacted
+  thumbnails only with those permissions.
+- **Memories**: "بتتذكر…", "ورجيني آخر صورة حفظتها", "وين كنت لما شفت…",
+  "What did you see earlier?", "Do you remember…" now search memories;
+  "Show my saved photos" opens My Memories, which has a bilingual guide and
+  labels records without a photo.
+- **Fall**: developer-only simulation (sends nothing, dials nothing).
+- **Answers**: prompts ask for natural Lebanese Arabic (MSA if asked in
+  MSA), starting with the answer, usually two short sentences.
+- **Signs**: Persian letter/digit forms from OCR normalised; synthetic set
+  now 198 images.
+
+Phone not reachable over adb at the end of this round (wireless debugging
+port changed), so the new build is **not installed** on the TECNO. The
+debug APK compiles. Reconnect with Developer options → Wireless debugging
+and run `tools/run_docker_flutter_dev.ps1 -DeviceId <ip:port>`.
+
+Not done: wake-word reliability measurements and Arabic latency profiling
+(need the phone and the owner's voice), door-state accuracy (no labelled
+door photos; door state stays a cautious description, never a safety
+claim), real Arabic sign photos, two-person call test.
+
 ## Update — 2026-11-26 (third round: accounts, caregivers, SOS, calls, fall check)
 
 Commits on `ai/claude-core`: `894d6e5` (backend accounts), `418b566`

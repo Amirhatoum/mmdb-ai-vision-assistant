@@ -105,3 +105,30 @@ func TestSignReadingCarriesRoomNumberAndDirection(t *testing.T) {
 		t.Fatal("second reading of room 204 should confirm")
 	}
 }
+
+func TestArabicSignsWithPersianOCRFormsAndArabicDigits(t *testing.T) {
+	for text, want := range map[string]string{
+		"مکتب ۱۲":  "12",
+		"غرفة ٢٠٤": "204",
+		"قاعة 3":   "3",
+	} {
+		reading, ok := readSign(text)
+		if !ok || reading.Kind != signRoom || reading.Detail != want {
+			t.Fatalf("%q -> %+v %v, want room %s", text, reading, ok, want)
+		}
+	}
+	for text, want := range map[string]signKind{
+		"خروج":              signExit,
+		"مخرج طوارئ":        signEmergencyExit,
+		"مدخل":              signEntrance,
+		"ممنوع الدخول":      signNoEntry,
+		"قف":                signStop,
+		"انتبه":             signCaution,
+		"ممنوع مرور المشاة": signNoPedestrians,
+		"EXIT خروج":         signExit,
+	} {
+		if kind, ok := classifySign(text); !ok || kind != want {
+			t.Fatalf("%q -> %v %v, want %v", text, kind, ok, want)
+		}
+	}
+}

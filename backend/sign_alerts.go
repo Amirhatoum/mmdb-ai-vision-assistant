@@ -51,6 +51,8 @@ func normalizeSignText(text string) string {
 		"أ", "ا", "إ", "ا", "آ", "ا", "ٱ", "ا",
 		"ة", "ه", "ى", "ي", "ئ", "ي", "ؤ", "و", "ء", "",
 		"ـ", "",
+		// PaddleOCR's Arabic model often returns Persian letter forms.
+		"ک", "ك", "ی", "ي", "ہ", "ه", "ۀ", "ه",
 	)
 	text = replacer.Replace(strings.ToLower(text))
 	var builder strings.Builder
@@ -83,7 +85,11 @@ func (r signReading) key() signKind {
 
 var roomPattern = regexp.MustCompile(`(?:^| )(?:room|rm|office|lab|hall|classroom|غرفه|الغرفه|مكتب|قاعه|القاعه|مختبر)(?: no| number| رقم)? ([0-9]{1,4}[a-z]?)(?: |$)`)
 
-var arabicDigits = strings.NewReplacer("٠", "0", "١", "1", "٢", "2", "٣", "3", "٤", "4", "٥", "5", "٦", "6", "٧", "7", "٨", "8", "٩", "9")
+var arabicDigits = strings.NewReplacer(
+	"٠", "0", "١", "1", "٢", "2", "٣", "3", "٤", "4", "٥", "5", "٦", "6", "٧", "7", "٨", "8", "٩", "9",
+	// Extended (Persian) digits, which OCR sometimes returns for Arabic signs.
+	"۰", "0", "۱", "1", "۲", "2", "۳", "3", "۴", "4", "۵", "5", "۶", "6", "۷", "7", "۸", "8", "۹", "9",
+)
 
 // signDirection reads arrows from the raw OCR text and direction words from
 // the normalised text. Only one unambiguous direction is reported.

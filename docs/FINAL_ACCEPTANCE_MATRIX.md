@@ -10,6 +10,32 @@ built from `de9eba7` (mobile code unchanged since). “Live stack” means the
 running Docker services listed in `AI_HANDOFF.md`. Room audio is ambient
 speech/noise near the phone, not a test person.
 
+## 2026-11-26 third round
+
+| Area | Item | Status | Evidence |
+| --- | --- | --- | --- |
+| Accounts | Signup, login, logout, password change, recovery, lockout | PASS (unit + live) | `accounts_test.go`; `tools/smoke_accounts.py` against the live stack, 26/26 |
+| Accounts | Database isolation (no direct table access, stranger, revoked link) | PASS | `db/tests/accounts_test.sql` (rolled back) |
+| Accounts | Browser session cookie only, same-origin | PASS (unit) | `TestBrowserSignupNeedsSameOriginAndGetsCookie` |
+| Accounts | Phone sign-in screen on a fresh install; no silent dev identity | PASS (widget) + seen on TECNO | `widget_test.dart`; screenshot of sign-in screen on the TECNO |
+| Accounts | Sign-in / sign-up on the phone by the owner | NOT TESTED | |
+| Caregiver | Invite → accept → approve → permissions → revoke | PASS (unit + live) | handler tests, smoke script |
+| Caregiver | Dashboard console, map, SOS acknowledge | PASS (component tests) | `Accounts.test.tsx`; not yet opened by a person |
+| Location | Stored only while shared; deleted on revoke | PASS (SQL + live) | smoke script |
+| Location | Phone heartbeat sends location only with permission | PASS (unit) | `account_service_test.dart` |
+| SOS | Backend alert, caregiver notified count, acknowledgement | PASS (live API) | smoke script; phone flow NOT TESTED |
+| Calls | Consent before connection, audio-only, stranger blocked | PASS (unit) | `TestCaregiverCallNeedsLinkAndUserConsent` |
+| Calls | Real two-way audio phone ↔ browser | NOT TESTED | needs a second person at the dashboard |
+| Cue | Start/stop chime + Arabic and English phrase | PASS (unit) | `assistant_cue_test.dart`; by ear NOT TESTED |
+| Signs | Synthetic, 162 images incl. no pedestrians, rooms, arrows | 152 correct, 0 false alarms, 0 wrong kind | misses: 9 cluttered, 1 tilted room number |
+| Signs | Arrow direction read by OCR | WEAK | arrows survived OCR in 2 of 12 images; a direction is announced only when actually read |
+| Signs | Room number accuracy | 11/12 exact | one dark image read “105” as “10” (a wrong number is possible) |
+| Signs | Real photographs | BLOCKED | awaiting owner photos, see `docs/sign_photos/README.md` |
+| Fall check | Detector on synthetic traces (fall vs walking, sitting, pick-up) | PASS (unit) | `fall_detector_test.dart`; real-world NOT VALIDATED, stays experimental and off by default |
+| Known people | Face recognition | NOT IMPLEMENTED | disabled: no consented enrolment data or validated model |
+| Interruption | Replacement question understood | NOT RE-TESTED | needs the owner's voice on the TECNO |
+| Automated | Go, Flutter (205), dashboard (16) suites | PASS | run on 2026-11-26 |
+
 ## 2026-11-26 second round
 
 | Area | Item | Status | Evidence |

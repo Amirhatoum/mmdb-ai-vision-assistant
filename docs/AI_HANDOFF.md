@@ -4,6 +4,54 @@ Authoritative hand-over between the AI engineers (OpenAI Codex and Claude
 Code). Read with [`FINAL_ACCEPTANCE_MATRIX.md`](FINAL_ACCEPTANCE_MATRIX.md).
 Git history, source and test evidence take precedence over chat summaries.
 
+## Update — 2026-11-26 (third round: accounts, caregivers, SOS, calls, fall check)
+
+Commits on `ai/claude-core`: `894d6e5` (backend accounts), `418b566`
+(dashboard), `e8e3d04` (mobile), `2466bf8` (live smoke script), `c513b6a`
+(signs), `2f54fcc` (fall check). Design and security notes:
+`docs/ACCOUNTS_AND_CAREGIVERS.md`.
+
+- **Accounts** for blind users and caregivers (bcrypt, session-bound
+  tokens, lockout, one-time recovery code, password change ends other
+  sessions). Schema `db/init/003_accounts.sql` was applied to the live
+  database (additive; existing tables untouched; 179 memories still there).
+  `mmdb_app` reaches account data only through permission-checking
+  functions.
+- **The phone no longer opens the shared development identity by
+  itself.** It starts on a sign-in screen (Arabic first). In test builds a
+  "Developer session" button keeps the old development identity and its
+  existing memories. A new account starts with no memories; moving the
+  owner's existing memories to their account would need a one-off,
+  owner-approved data change that has not been done.
+- **Caregiver linking**: user-issued 8-character code, caregiver redeems
+  it, user approves on the phone, with separate location and call
+  permissions; either side can remove it.
+- **Dashboard**: password sign-in / sign-up / recovery; caregiver console
+  (online, assistant active, live/recent/stale location on an OpenStreetMap
+  tile map, SOS acknowledge/resolve, voice-call request); account page
+  (profile, password, recovery code, devices, invitations and
+  permissions). The development session moved under "Developer options".
+- **Phone**: account and caregivers screen, presence heartbeat every 30 s,
+  location only while a caregiver is allowed to see it, SOS also raises a
+  backend alert and announces the acknowledgement, incoming call with
+  Accept/Decline and an audio-only WebRTC call (the assistant hands over the
+  microphone and restarts after).
+- **Start/stop cue** (owner request): rising chime + "المساعد اشتغل /
+  Assistant started", falling chime + "المساعد وقف / Assistant stopped".
+- **Signs**: added no pedestrians / ممنوع مرور المشاة, room numbers and
+  arrow/word directions. Photo dataset workflow: `docs/sign_photos/`.
+- **Experimental fall check** (off by default): accelerometer through an
+  Android event channel; asks first, alerts caregivers on "I need help" or
+  no answer in 30 s; never calls emergency services.
+
+Not implemented this round: known-person face recognition (no consented
+enrolment data, no validated embedding model; stays disabled), TURN server
+for calls outside the local network, email/SMS-based password reset.
+
+Still needing the owner on the phone: barge-in replacement-question
+accuracy, ten start/stop cycles, sign-in and caregiver flows, SOS,
+a real caregiver call, signs on real photographs, ElevenLabs by ear.
+
 ## Update — 2026-11-26 (second round: interruption, routing, signs, SOS)
 
 Snapshot of the previous state: branch `working-base` at `0887c8f`.

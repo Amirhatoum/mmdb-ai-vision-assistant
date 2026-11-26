@@ -20,8 +20,10 @@ void main() {
       'what is the capital of France',
     ]) {
       expect(
-        VoiceCommandProcessor.process(question: question, language: 'ar')
-            .action,
+        VoiceCommandProcessor.process(
+          question: question,
+          language: 'ar',
+        ).action,
         VoiceCommandAction.askVision,
         reason: question,
       );

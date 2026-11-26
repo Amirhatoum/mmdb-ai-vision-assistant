@@ -81,6 +81,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", healthHandler)
 	registerDashboardSessionRoutes(mux)
+	registerAccountAuthRoutes(mux)
 	protectedMobilePreflight := requireSecureTransport(
 		rateLimit(
 			newIPRateLimiter(30, time.Minute),

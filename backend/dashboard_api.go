@@ -54,6 +54,8 @@ func dashboardAPIHandler(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/api/v1/auth/session":
 		handleDashboardSession(w, r, ownerID)
+	case path == "/api/v1/account" || strings.HasPrefix(path, "/api/v1/account/"):
+		handleAccountAPI(w, r, ownerID, path)
 	case path == "/api/v1/system":
 		handleDashboardSystem(w, r)
 	case path == "/api/v1/live/sessions":
@@ -111,9 +113,16 @@ func handleDashboardSession(w http.ResponseWriter, r *http.Request, ownerID stri
 	if !methodAllowed(w, r, http.MethodGet) {
 		return
 	}
+	role := accountRoleFrom(r)
+	mode := "account"
+	if role == "" {
+		mode = "local-development"
+	}
 	writeDashboardJSON(w, http.StatusOK, map[string]any{
 		"authenticated": true,
 		"userId":        ownerID,
+		"role":          role,
+		"mode":          mode,
 		"expiresIn":     "determined by access token",
 	})
 }

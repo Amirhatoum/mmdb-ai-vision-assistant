@@ -76,9 +76,20 @@ func handleDashboardLogout(w http.ResponseWriter, r *http.Request) {
 	if !methodAllowed(w, r, http.MethodPost) {
 		return
 	}
-	if !requestOriginMatchesHost(r) {
+	token := ""
+	if header := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(header, "Bearer ") {
+		token = strings.TrimSpace(header[len("Bearer "):])
+	} else if !requestOriginMatchesHost(r) {
 		writeAuthenticationError(w, "invalid_origin", "same-origin request required")
 		return
+	} else if cookie, err := r.Cookie(dashboardSessionCookieName); err == nil {
+		token = strings.TrimSpace(cookie.Value)
+	}
+	if token != "" {
+		if userID, sessionID, err := verifyAccessTokenSession(token, time.Now()); err == nil && sessionID != "" {
+			_ = accountStoreFactory().RevokeSession(r.Context(), userID, sessionID)
+			forgetCachedSessions(userID)
+		}
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     dashboardSessionCookieName,
@@ -94,6 +105,10 @@ func handleDashboardLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func signAccessToken(subject string, now time.Time, lifetime time.Duration) (string, error) {
+	return signAccessTokenWithClaims(subject, now, lifetime, nil)
+}
+
+func signAccessTokenWithClaims(subject string, now time.Time, lifetime time.Duration, extra map[string]any) (string, error) {
 	if !validUUID(subject) || lifetime < 5*time.Minute || lifetime > 12*time.Hour {
 		return "", errors.New("invalid session token parameters")
 	}
@@ -104,14 +119,20 @@ func signAccessToken(subject string, now time.Time, lifetime time.Duration) (str
 	issuer := strings.TrimSpace(os.Getenv("MMDB_JWT_ISSUER"))
 	audience := strings.TrimSpace(os.Getenv("MMDB_JWT_AUDIENCE"))
 	header, _ := json.Marshal(map[string]string{"alg": "HS256", "typ": "JWT"})
-	payload, _ := json.Marshal(map[string]any{
+	claims := map[string]any{
 		"sub": subject,
 		"iat": now.Unix(),
 		"nbf": now.Add(-5 * time.Second).Unix(),
 		"exp": now.Add(lifetime).Unix(),
 		"iss": issuer,
 		"aud": audience,
-	})
+	}
+	for key, value := range extra {
+		if _, reserved := claims[key]; !reserved {
+			claims[key] = value
+		}
+	}
+	payload, _ := json.Marshal(claims)
 	encodedHeader := base64.RawURLEncoding.EncodeToString(header)
 	encodedPayload := base64.RawURLEncoding.EncodeToString(payload)
 	unsigned := encodedHeader + "." + encodedPayload

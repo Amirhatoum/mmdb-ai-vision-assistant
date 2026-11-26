@@ -28,9 +28,34 @@ type tokenClaims struct {
 	NotBefore json.Number     `json:"nbf"`
 	Issuer    string          `json:"iss"`
 	Audience  json.RawMessage `json:"aud"`
+	SessionID string          `json:"sid"`
 }
 
 func verifyAccessToken(token string, now time.Time) (string, error) {
+	subject, _, err := verifyAccessTokenSession(token, now)
+	return subject, err
+}
+
+// verifyAccessTokenSession also returns the account session id ("sid") that
+// account sign-ins carry; development tokens have none.
+func verifyAccessTokenSession(token string, now time.Time) (string, string, error) {
+	subject, claims, err := verifyAccessTokenClaims(token, now)
+	if err != nil {
+		return "", "", err
+	}
+	if claims.SessionID != "" && !validUUID(claims.SessionID) {
+		return "", "", errors.New("invalid session id")
+	}
+	return subject, claims.SessionID, nil
+}
+
+func verifyAccessTokenClaims(token string, now time.Time) (string, tokenClaims, error) {
+	var claims tokenClaims
+	subject, err := verifyAccessTokenInner(token, now, &claims)
+	return subject, claims, err
+}
+
+func verifyAccessTokenInner(token string, now time.Time, out *tokenClaims) (string, error) {
 	if len(token) == 0 || len(token) > 8192 {
 		return "", errors.New("invalid token length")
 	}
@@ -107,6 +132,7 @@ func verifyAccessToken(token string, now time.Time) (string, error) {
 		return "", errors.New("invalid token audience")
 	}
 
+	*out = claims
 	return claims.Subject, nil
 }
 
@@ -173,7 +199,15 @@ func requireAuthentication(next http.Handler) http.Handler {
 			return
 		}
 
-		userID, err := verifyAccessToken(token, time.Now())
+		userID, sessionID, err := verifyAccessTokenSession(token, time.Now())
+		role := ""
+		if err == nil && sessionID != "" {
+			role, err = validateAccountSession(r.Context(), sessionID, userID)
+			if err != nil {
+				writeAuthenticationError(w, "session_ended", "session has ended; sign in again")
+				return
+			}
+		}
 		if err != nil {
 			if errors.Is(err, errAccessTokenExpired) {
 				writeAuthenticationError(
@@ -192,6 +226,10 @@ func requireAuthentication(next http.Handler) http.Handler {
 		}
 
 		ctx := context.WithValue(r.Context(), userIDContextKey, userID)
+		if role != "" {
+			ctx = context.WithValue(ctx, accountRoleContextKey, role)
+			ctx = context.WithValue(ctx, accountSessionCtxKey, sessionID)
+		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

@@ -1,16 +1,61 @@
 package com.mmdbvision.mobile
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import kotlin.math.sqrt
 import java.io.File
 
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        // Acceleration magnitude in g, about 50 samples a second, only while
+        // the experimental fall check is switched on (Dart listens).
+        EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.mmdbvision.mobile/acceleration",
+        ).setStreamHandler(object : EventChannel.StreamHandler {
+            private var listener: SensorEventListener? = null
+
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                val manager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+                val sensor = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+                if (sensor == null) {
+                    events.error("no_sensor", "This phone has no accelerometer.", null)
+                    return
+                }
+                val next = object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent) {
+                        val x = event.values[0]
+                        val y = event.values[1]
+                        val z = event.values[2]
+                        events.success(
+                            sqrt((x * x + y * y + z * z).toDouble()) / SensorManager.GRAVITY_EARTH,
+                        )
+                    }
+
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                }
+                listener = next
+                manager.registerListener(next, sensor, SensorManager.SENSOR_DELAY_GAME)
+            }
+
+            override fun onCancel(arguments: Any?) {
+                val manager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+                listener?.let { manager.unregisterListener(it) }
+                listener = null
+            }
+        })
 
         // SOS opens the dialer or SMS composer only; the user presses Call or
         // Send. The app has no CALL_PHONE or SEND_SMS permission.

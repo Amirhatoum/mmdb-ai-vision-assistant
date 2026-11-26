@@ -163,10 +163,7 @@ class _AccountScreenState extends State<AccountScreen> {
                     child: Semantics(
                       header: true,
                       child: Text(
-                        t(
-                          'تسجيل الدخول',
-                          'Sign in',
-                        ),
+                        t('تسجيل الدخول', 'Sign in'),
                         style: const TextStyle(
                           fontSize: 26,
                           fontWeight: FontWeight.w800,

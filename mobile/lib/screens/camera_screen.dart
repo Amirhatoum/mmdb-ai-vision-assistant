@@ -27,6 +27,7 @@ import '../services/emergency_service.dart';
 import '../services/account_service.dart';
 import '../services/assistant_cue.dart';
 import '../services/caregiver_live_service.dart';
+import '../services/fall_detector.dart';
 import '../services/important_signs.dart';
 import '../services/weather_question.dart';
 import '../services/webrtc_service.dart';
@@ -110,6 +111,9 @@ class _CameraScreenState extends State<CameraScreen>
   bool _signAnnouncementsEnabled = true;
   int _signRepeatSeconds = 60;
   String _caregiverPhone = '';
+  bool _fallCheckEnabled = false;
+  bool _fallPromptOpen = false;
+  final FallMonitor _fallMonitor = FallMonitor();
   bool _sosOpen = false;
   final CaregiverLiveService _caregiverLive = CaregiverLiveService();
   CaregiverCallSession? _caregiverCall;
@@ -268,6 +272,7 @@ class _CameraScreenState extends State<CameraScreen>
     signAnnouncementsEnabled: _signAnnouncementsEnabled,
     signRepeatSeconds: _signRepeatSeconds,
     caregiverPhone: _caregiverPhone,
+    fallCheckEnabled: _fallCheckEnabled,
   );
 
   Future<void> _loadAssistantPreferences() async {
@@ -288,6 +293,7 @@ class _CameraScreenState extends State<CameraScreen>
         _signRepeatSeconds = preferences.signRepeatSeconds;
         _caregiverPhone = preferences.caregiverPhone;
         _caregiverPhoneController.text = preferences.caregiverPhone;
+        _fallCheckEnabled = preferences.fallCheckEnabled;
         _memoryStatus = preferences.memoryEnabled
             ? 'Saved memory preferences will apply when the assistant connects.'
             : 'Observation metadata memory is off.';
@@ -296,6 +302,7 @@ class _CameraScreenState extends State<CameraScreen>
             : 'Protected snapshot storage is off.';
       });
       alertCoordinator.setLanguage(_effectiveInterfaceLanguage);
+      _applyFallCheck();
     } catch (_) {
       debugPrint(
         'Assistant preferences unavailable; privacy-safe defaults remain active.',
@@ -2841,6 +2848,7 @@ class _CameraScreenState extends State<CameraScreen>
     unawaited(keywordActivationService.dispose());
     unawaited(_cuePlayer.dispose());
     _caregiverLive.stop();
+    _fallMonitor.stop();
     unawaited(_caregiverCall?.end() ?? Future.value());
 
     unawaited(
@@ -3682,6 +3690,26 @@ class _CameraScreenState extends State<CameraScreen>
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text(
+            'Experimental: ask if I am OK after a possible fall',
+            style: TextStyle(color: Colors.white),
+          ),
+          subtitle: const Text(
+            'Uses the motion sensor while the app is open. Not medical-grade '
+            'and not tested on real falls. If you do not answer within 30 '
+            'seconds, your linked caregivers get an alert. It never calls '
+            'emergency services by itself.',
+            style: TextStyle(color: Colors.white60),
+          ),
+          value: _fallCheckEnabled,
+          onChanged: (value) {
+            setState(() => _fallCheckEnabled = value);
+            _applyFallCheck();
+            unawaited(_persistAssistantPreferences());
+          },
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
             'Announce important signs',
             style: TextStyle(color: Colors.white),
           ),
@@ -3906,6 +3934,128 @@ class _CameraScreenState extends State<CameraScreen>
   /// Manual SOS: a spoken 5-second countdown that can be cancelled, then
   /// the SMS composer to the caregiver with an approximate map link. Calls
   /// only open the dialer; nothing is dialled or sent automatically.
+  void _applyFallCheck() {
+    if (_fallCheckEnabled) {
+      _fallMonitor.start(() => unawaited(_onSuspectedFall()));
+    } else {
+      _fallMonitor.stop();
+    }
+  }
+
+  /// A possible fall: ask first. Only a request for help, or no answer at
+  /// all within 30 s, alerts caregivers. Emergency services are never called
+  /// automatically.
+  Future<void> _onSuspectedFall() async {
+    if (!mounted || _fallPromptOpen || _sosOpen || _inCaregiverCall) return;
+    _fallPromptOpen = true;
+    _handsFreeTimer?.cancel();
+    final language = _effectiveInterfaceLanguage;
+    final arabic = language == 'ar';
+    voiceTrace('fall suspected');
+    try {
+      await speechService.stopSpeaking();
+      await speechService.stopListening();
+    } catch (_) {}
+    await _cuePlayer.play(AssistantCueKind.stopped);
+    unawaited(
+      _sayNow(
+        arabic
+            ? 'حسّيت إنك يمكن وقعت. إنت منيح؟ اضغط أنا منيح. إذا ما جاوبت خلال تلاتين ثانية ببعت تنبيه للمسؤولين عنك.'
+            : 'It looks like you may have fallen. Are you okay? Press I am okay. If you do not answer in 30 seconds I will alert your caregivers.',
+        language,
+      ),
+    );
+    if (!mounted) {
+      _fallPromptOpen = false;
+      return;
+    }
+    var remaining = 30;
+    Timer? countdown;
+    final choice = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) {
+          countdown ??= Timer.periodic(const Duration(seconds: 1), (timer) {
+            remaining--;
+            if (remaining <= 0) {
+              timer.cancel();
+              Navigator.of(dialogContext).pop('timeout');
+            } else {
+              setDialogState(() {});
+            }
+          });
+          return PopScope(
+            canPop: false,
+            child: AlertDialog(
+              backgroundColor: const Color(0xFF1E293B),
+              title: Semantics(
+                liveRegion: true,
+                child: Text(
+                  arabic
+                      ? 'إنت منيح؟ ($remaining)'
+                      : 'Are you okay? ($remaining)',
+                  style: const TextStyle(color: Colors.white, fontSize: 26),
+                ),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _sosAction(
+                    arabic ? 'أنا منيح' : 'I am okay',
+                    Icons.check,
+                    () {
+                      Navigator.of(dialogContext).pop('ok');
+                    },
+                  ),
+                  _sosAction(
+                    arabic ? 'بدي مساعدة' : 'I need help',
+                    Icons.sos,
+                    () {
+                      Navigator.of(dialogContext).pop('help');
+                    },
+                  ),
+                  _sosAction(
+                    arabic ? 'الصليب الأحمر ١٤٠' : 'Red Cross 140',
+                    Icons.local_hospital,
+                    () {
+                      Navigator.of(dialogContext).pop('dial');
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    countdown?.cancel();
+    _fallPromptOpen = false;
+    voiceTrace('fall prompt answered=${choice ?? 'none'}');
+    switch (choice) {
+      case 'help':
+      case 'timeout':
+        if (_caregiverLive.enabled) {
+          final location = await _sosLocation();
+          await _raiseAccountSos(language, location, kind: 'fall');
+        } else {
+          await _sayNow(
+            arabic
+                ? 'ما في حساب مربوط بمسؤول. افتح الطوارئ لتتصل.'
+                : 'No caregiver account is linked. Open SOS to call someone.',
+            language,
+          );
+          if (choice == 'help') unawaited(_openSos(language));
+        }
+      case 'dial':
+        unawaited(_emergencyService.openDialer(lebaneseRedCrossNumber));
+      default:
+        await _sayNow(arabic ? 'تمام.' : 'Okay.', language);
+    }
+    _scheduleHandsFreeListening(const Duration(seconds: 2));
+  }
+
   /// Precise position for an SOS the user asked for (not rounded).
   Future<({double latitude, double longitude})?> _sosLocation() async {
     try {
@@ -3926,11 +4076,13 @@ class _CameraScreenState extends State<CameraScreen>
 
   Future<void> _raiseAccountSos(
     String language,
-    ({double latitude, double longitude})? location,
-  ) async {
+    ({double latitude, double longitude})? location, {
+    String kind = 'manual',
+  }) async {
     final arabic = language.startsWith('ar');
     try {
       final result = await AccountService.instance.raiseSos(
+        kind: kind,
         latitude: location?.latitude,
         longitude: location?.longitude,
       );

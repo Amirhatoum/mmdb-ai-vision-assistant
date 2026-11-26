@@ -14,6 +14,7 @@ class AssistantPreferences {
     this.signAnnouncementsEnabled = true,
     this.signRepeatSeconds = 60,
     this.caregiverPhone = '',
+    this.fallCheckEnabled = false,
   });
 
   final String speechLanguage;
@@ -30,6 +31,9 @@ class AssistantPreferences {
 
   /// Trusted caregiver's phone number for SOS; empty until the user sets it.
   final String caregiverPhone;
+
+  /// Experimental suspected-fall check; off unless the user turns it on.
+  final bool fallCheckEnabled;
 
   AssistantPreferences normalized() {
     final language = const {'auto', 'ar', 'en'}.contains(speechLanguage)
@@ -52,6 +56,7 @@ class AssistantPreferences {
       caregiverPhone: caregiverPhone.trim().length <= 20
           ? caregiverPhone.trim()
           : '',
+      fallCheckEnabled: fallCheckEnabled,
     );
   }
 }
@@ -100,6 +105,7 @@ class AssistantPreferencesService {
   static const _signAnnouncements = '${_prefix}signAnnouncementsEnabled';
   static const _signRepeatSeconds = '${_prefix}signRepeatSeconds';
   static const _caregiverPhone = '${_prefix}caregiverPhone';
+  static const _fallCheck = '${_prefix}fallCheckEnabled';
 
   AssistantPreferenceStore? _store;
   Future<void> _pendingSave = Future<void>.value();
@@ -121,6 +127,7 @@ class AssistantPreferencesService {
       _activeStore.getBool(_signAnnouncements),
       _activeStore.getString(_signRepeatSeconds),
       _activeStore.getString(_caregiverPhone),
+      _activeStore.getBool(_fallCheck),
     ]);
     return AssistantPreferences(
       speechLanguage: values[0] as String? ?? 'en',
@@ -135,6 +142,7 @@ class AssistantPreferencesService {
       signAnnouncementsEnabled: values[9] as bool? ?? true,
       signRepeatSeconds: int.tryParse(values[10] as String? ?? '') ?? 60,
       caregiverPhone: values[11] as String? ?? '',
+      fallCheckEnabled: values[12] as bool? ?? false,
     ).normalized();
   }
 
@@ -165,6 +173,7 @@ class AssistantPreferencesService {
         value.signRepeatSeconds.toString(),
       ),
       _activeStore.setString(_caregiverPhone, value.caregiverPhone),
+      _activeStore.setBool(_fallCheck, value.fallCheckEnabled),
     ]);
   }
 }

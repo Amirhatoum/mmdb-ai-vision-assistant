@@ -3819,6 +3819,7 @@ class _CameraScreenState extends State<CameraScreen>
               children: [
                 MemoryGalleryView(
                   service: memoryGalleryService,
+                  arabic: _effectiveInterfaceLanguage == 'ar',
                   onSpeakDescription: _speechMuted
                       ? null
                       : (description) => _speakText(

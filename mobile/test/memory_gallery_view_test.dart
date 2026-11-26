@@ -77,10 +77,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(queries, [null, 'my laptop']);
-    expect(
-      find.textContaining('Authenticated semantic results'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Search results (semantic)'), findsOneWidget);
   });
 
   testWidgets('shows an actionable authenticated gallery error state', (

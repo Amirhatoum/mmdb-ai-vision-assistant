@@ -628,8 +628,9 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
       if (p.sharePhotos) t('الصور', 'photos'),
       if (p.showActivity) t('إذا التطبيق شغال', 'activity'),
     ];
-    if (items.isEmpty)
+    if (items.isEmpty) {
       return t('ما بيشوف شي حالياً.', 'Sees nothing right now.');
+    }
     return t('بيشوف: ', 'Can see: ') + items.join(t('، ', ', '));
   }
 

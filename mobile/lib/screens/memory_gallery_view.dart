@@ -8,11 +8,13 @@ import '../services/memory_gallery_service.dart';
 class MemoryGalleryView extends StatefulWidget {
   final MemoryGalleryService service;
   final Future<void> Function(String description)? onSpeakDescription;
+  final bool arabic;
 
   const MemoryGalleryView({
     super.key,
     required this.service,
     this.onSpeakDescription,
+    this.arabic = false,
   });
 
   @override
@@ -260,10 +262,19 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
 
   Widget _thumbnail(MemoryGalleryItem item) {
     if (!item.mediaAvailable) {
-      return const SizedBox(
-        width: 96,
-        height: 76,
-        child: Icon(Icons.image_not_supported_outlined, color: Colors.white54),
+      // Older or text-only memories have no picture; never show a stand-in.
+      return Semantics(
+        label: widget.arabic
+            ? 'ما في صورة محفوظة لهالذكرى'
+            : 'No photo was saved for this memory',
+        child: const SizedBox(
+          width: 96,
+          height: 76,
+          child: Icon(
+            Icons.image_not_supported_outlined,
+            color: Colors.white54,
+          ),
+        ),
       );
     }
     return FutureBuilder<Uint8List>(
@@ -445,7 +456,20 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Authenticated $_mode results shared with the companion dashboard.',
+          widget.arabic
+              ? 'هون بس الأشيا اللي طلبت تحفظها. الأشيا اللي بيشوفها المساعد مباشرة ما بتنحفظ إلا إذا قلت احفظ.'
+              : 'Only what you asked to keep is here. What the assistant sees live is not saved unless you say "remember this".',
+          style: const TextStyle(color: Colors.white70),
+        ),
+        _MemoryGuide(arabic: widget.arabic),
+        Text(
+          _mode == 'recent'
+              ? (widget.arabic
+                    ? 'آخر الذكريات المحفوظة'
+                    : 'Latest saved memories')
+              : (widget.arabic
+                    ? 'نتائج البحث ($_mode)'
+                    : 'Search results ($_mode)'),
           style: const TextStyle(color: Colors.white60),
         ),
         const SizedBox(height: 12),
@@ -535,6 +559,91 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
           for (final item in _items) _card(item),
         ],
       ],
+    );
+  }
+}
+
+/// How to save, find, replay and delete memories, by voice or touch.
+class _MemoryGuide extends StatelessWidget {
+  final bool arabic;
+
+  const _MemoryGuide({required this.arabic});
+
+  @override
+  Widget build(BuildContext context) {
+    final steps = arabic
+        ? const [
+            (
+              'احفظ',
+              'قول: "احفظ هيدا" أو "تذكر هيدا". المساعد بيحفظ وصف اللي قدامك، والصورة إذا سمحت بحفظ الصور.',
+            ),
+            (
+              'لاقي',
+              'قول: "شو حفظت آخر مرة؟"، "شو شفت مبارح؟"، "بتتذكر اللابتوب؟" أو "وين كنت لما شفت الكرسي؟". أو اكتب بالبحث تحت.',
+            ),
+            (
+              'اسمع من جديد',
+              'اضغط "Describe" حد الذكرى ليقراها المساعد، أو قول "ورجيني آخر صورة حفظتها".',
+            ),
+            (
+              'امسح',
+              'قول "امسح هالذكرى" وبعدين "أكد الحذف"، أو اضغط "Delete memory". فيك تمسح الصورة أو الموقع لحالهم.',
+            ),
+          ]
+        : const [
+            (
+              'Save',
+              'Say "remember this". The assistant saves a description of what is in front of you, and the photo if you allowed saving photos.',
+            ),
+            (
+              'Find',
+              'Say "What did you see earlier?", "Do you remember my keys?" or "Where did I see the chair?", or type in the search box below.',
+            ),
+            (
+              'Replay',
+              'Press "Describe" next to a memory, or say "Describe my last saved picture".',
+            ),
+            (
+              'Delete',
+              'Say "forget this memory" then "confirm delete", or press "Delete memory". You can delete only the photo or only the location.',
+            ),
+          ];
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        collapsedIconColor: Colors.white70,
+        iconColor: Colors.white,
+        title: Text(
+          arabic ? 'كيف بتشتغل الذكريات' : 'How memories work',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        children: [
+          for (final (title, body) in steps)
+            Semantics(
+              container: true,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: '$title: ',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      TextSpan(text: body),
+                    ],
+                  ),
+                  style: const TextStyle(color: Colors.white, fontSize: 16),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

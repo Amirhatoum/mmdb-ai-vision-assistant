@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:audioplayers/audioplayers.dart';
 
 /// Short earcons that tell a blind user the assistant started or stopped,
-/// followed by the same message spoken in Arabic and English.
+/// followed by one short phrase in the interface language.
 ///
 /// The tones are synthesised in memory (no asset files): a rising
 /// three-note chime for "started" and a falling two-note chime for "stopped",
@@ -24,13 +24,12 @@ class AssistantCuePhrases {
       ? const AssistantCuePhrases('المساعد اشتغل.', 'Assistant started.')
       : const AssistantCuePhrases('المساعد وقف.', 'Assistant stopped.');
 
-  /// Both phrases, the interface language first.
-  List<({String text, String language})> ordered(String interfaceLanguage) {
-    final arabicFirst = interfaceLanguage != 'en';
-    final ar = (text: arabic, language: 'ar');
-    final en = (text: english, language: 'en');
-    return arabicFirst ? [ar, en] : [en, ar];
-  }
+  /// The one phrase for the interface language. Never both languages for
+  /// the same action.
+  ({String text, String language}) forLanguage(String interfaceLanguage) =>
+      interfaceLanguage == 'en'
+      ? (text: english, language: 'en')
+      : (text: arabic, language: 'ar');
 }
 
 /// Notes in Hz and their lengths in milliseconds.

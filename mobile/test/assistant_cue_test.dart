@@ -22,13 +22,15 @@ void main() {
     expect(start.length - 44, lessThan(22050 * 2 * 0.6));
   });
 
-  test('phrases are spoken in both languages, interface language first', () {
+  test('one phrase in the interface language only', () {
     final started = AssistantCuePhrases.of(AssistantCueKind.started);
-    expect(started.ordered('ar').map((item) => item.language), ['ar', 'en']);
-    expect(started.ordered('en').map((item) => item.language), ['en', 'ar']);
-    expect(started.ordered('ar').first.text, 'المساعد اشتغل.');
+    expect(started.forLanguage('ar'), (text: 'المساعد اشتغل.', language: 'ar'));
+    expect(started.forLanguage('en'), (
+      text: 'Assistant started.',
+      language: 'en',
+    ));
     expect(
-      AssistantCuePhrases.of(AssistantCueKind.stopped).ordered('en').first.text,
+      AssistantCuePhrases.of(AssistantCueKind.stopped).forLanguage('en').text,
       'Assistant stopped.',
     );
   });

@@ -1939,6 +1939,9 @@ class _CameraScreenState extends State<CameraScreen>
     }
   }
 
+  int? _spokenVoiceTurn;
+  int? _spokenVoiceSession;
+
   Future<void> _speakVoiceAnswer(
     String answer,
     String language,
@@ -1947,6 +1950,11 @@ class _CameraScreenState extends State<CameraScreen>
     String? error,
   }) async {
     if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+    // One playback request per answer: a turn is never spoken twice.
+    if (_spokenVoiceTurn == turn && _spokenVoiceSession == session) return;
+    _spokenVoiceTurn = turn;
+    _spokenVoiceSession = session;
+    voiceTrace('speak answer turn=$turn natural=$_naturalVoiceEnabled');
     var outcome = VoiceTurnOutcome.completed;
     setState(() {
       _voiceState = VoiceInteractionState.speaking;
@@ -2511,28 +2519,26 @@ class _CameraScreenState extends State<CameraScreen>
     }
   }
 
-  /// Tone plus the phrase in Arabic and English, so a blind user always
-  /// knows whether the assistant is now on or off.
+  /// Tone plus one short phrase in the interface language, so a blind user
+  /// always knows whether the assistant is now on or off.
   Future<void> _playAssistantCue(AssistantCueKind kind, int session) async {
     if (!mounted || session != _sessionId) return;
     voiceTrace('assistant cue ${kind.name}');
     await _cuePlayer.play(kind);
     if (_speechMuted) return;
-    final phrases = AssistantCuePhrases.of(kind)
-        .ordered(_effectiveInterfaceLanguage);
-    for (final phrase in phrases) {
+    final phrase = AssistantCuePhrases.of(kind)
+        .forLanguage(_effectiveInterfaceLanguage);
+    if (!mounted || session != _sessionId) return;
+    int? lease;
+    try {
+      lease = await alertCoordinator.beginExplicitResponse();
+      await speechService.stopListening();
       if (!mounted || session != _sessionId) return;
-      int? lease;
-      try {
-        lease = await alertCoordinator.beginExplicitResponse();
-        await speechService.stopListening();
-        if (!mounted || session != _sessionId) return;
-        await speechService.speak(phrase.text, language: phrase.language);
-      } catch (_) {
-        debugPrint('Assistant cue phrase unavailable.');
-      } finally {
-        if (lease != null) alertCoordinator.endExplicitResponse(lease);
-      }
+      await speechService.speak(phrase.text, language: phrase.language);
+    } catch (_) {
+      debugPrint('Assistant cue phrase unavailable.');
+    } finally {
+      if (lease != null) alertCoordinator.endExplicitResponse(lease);
     }
   }
 

@@ -203,7 +203,13 @@ class ElevenLabsSpeechOutputProvider implements SpeechOutputProvider {
       throw StateError('The natural speech response was empty.');
     }
     if (_closed || _muted || generation != _generation) return;
-    await _player.play(audio);
+    try {
+      await _player.play(audio);
+    } catch (_) {
+      // Once audio was handed to the player the person may already have
+      // heard the answer. Never let a late player error trigger the phone
+      // TTS fallback, which would say the same answer a second time.
+    }
   }
 
   @override

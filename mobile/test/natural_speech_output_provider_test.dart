@@ -66,4 +66,34 @@ void main() {
     await provider.dispose();
     expect(player.disposed, isTrue);
   });
+
+  test(
+    'a player error after playback began never asks for a fallback',
+    () async {
+      final client = MockClient(
+        (request) async => http.Response.bytes(
+          [1, 2, 3],
+          200,
+          headers: {'content-type': 'audio/mpeg'},
+        ),
+      );
+      final provider = ElevenLabsSpeechOutputProvider(
+        client: client,
+        player: _FailingAudioPlayer(),
+        authService: AuthService(accessToken: _validToken()),
+        endpoint: Uri.parse('https://vision.example/api/v1/speech'),
+      );
+      // Completing normally means SpeechService does not repeat the answer
+      // with the phone voice.
+      await provider.speak('Hello', language: 'en');
+    },
+  );
+}
+
+class _FailingAudioPlayer extends _FakeAudioPlayer {
+  @override
+  Future<void> play(Uint8List audio) async {
+    this.audio = audio;
+    throw StateError('MEDIA_ERROR after playback');
+  }
 }

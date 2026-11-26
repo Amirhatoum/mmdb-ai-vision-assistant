@@ -41,6 +41,7 @@ var (
 	errInvalidCredentials  = errors.New("email or password is incorrect")
 	errAccountLocked       = errors.New("too many attempts; try again in 15 minutes")
 	errAccountForbidden    = errors.New("not permitted for this account")
+	errLinkCodeAttempts    = errors.New("too many wrong codes; wait 15 minutes and try again")
 	emailPattern           = regexp.MustCompile(`^[^@\s]{1,64}@[^@\s]+\.[^@\s]+$`)
 	recoveryAlphabet       = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 	dummyPasswordHash, _   = bcrypt.GenerateFromPassword([]byte("mmdb-timing-equaliser"), bcryptCost)
@@ -83,15 +84,28 @@ type accountSession struct {
 	Current    bool      `json:"current"`
 }
 
+// linkPermissions are chosen by the user; every one is off by default.
+type linkPermissions struct {
+	ShareLocation bool `json:"shareLocation"` // approximate last-known location
+	LiveLocation  bool `json:"liveLocation"`  // precise, updated every 30 s
+	SOSAlerts     bool `json:"sosAlerts"`
+	AllowCalls    bool `json:"allowCalls"`
+	ShareMemories bool `json:"shareMemories"` // saved observations (text)
+	SharePhotos   bool `json:"sharePhotos"`   // saved photographs; needs ShareMemories
+	ShowActivity  bool `json:"showActivity"`  // online and assistant-active state
+}
+
 type caregiverLink struct {
-	ID              string     `json:"id"`
-	UserID          string     `json:"userId"`
-	UserName        string     `json:"userName"`
-	CaregiverID     *string    `json:"caregiverId,omitempty"`
-	CaregiverName   *string    `json:"caregiverName,omitempty"`
-	Status          string     `json:"status"`
-	ShareLocation   bool       `json:"shareLocation"`
-	AllowCalls      bool       `json:"allowCalls"`
+	ID             string  `json:"id"`
+	UserID         string  `json:"userId"`
+	UserName       string  `json:"userName"`
+	UserEmail      string  `json:"userEmail"`
+	CaregiverID    *string `json:"caregiverId,omitempty"`
+	CaregiverName  *string `json:"caregiverName,omitempty"`
+	CaregiverEmail *string `json:"caregiverEmail,omitempty"`
+	Status         string  `json:"status"`
+	InitiatedBy    string  `json:"initiatedBy"`
+	linkPermissions
 	CreatedAt       time.Time  `json:"createdAt"`
 	ApprovedAt      *time.Time `json:"approvedAt,omitempty"`
 	InviteExpiresAt *time.Time `json:"inviteExpiresAt,omitempty"`
@@ -138,7 +152,12 @@ type accountStore interface {
 	RecoveryReset(ctx context.Context, accountID, hash, recoveryHash string) error
 	CreateInvite(ctx context.Context, actor, inviteHash string, lifetime time.Duration) error
 	AcceptInvite(ctx context.Context, actor, inviteHash string) (string, error)
-	ApproveLink(ctx context.Context, actor, linkID string, shareLocation, allowCalls bool) (bool, error)
+	SetLinkPermissions(ctx context.Context, actor, linkID string, permissions linkPermissions) (bool, error)
+	RejectLink(ctx context.Context, actor, linkID string) (bool, error)
+	CreateCaregiverInvite(ctx context.Context, actor, inviteHash string, lifetime time.Duration) (time.Time, error)
+	CancelCaregiverInvite(ctx context.Context, actor string) error
+	CaregiverInviteStatus(ctx context.Context, actor string) (*time.Time, error)
+	RedeemCaregiverInvite(ctx context.Context, actor, inviteHash string) (string, error)
 	RevokeLink(ctx context.Context, actor, linkID string) (bool, error)
 	Links(ctx context.Context, actor string) ([]caregiverLink, error)
 	LinkAllows(ctx context.Context, actor, userID, permission string) (bool, error)
@@ -577,6 +596,10 @@ func handleAccountAPI(w http.ResponseWriter, r *http.Request, actor, path string
 			writeJSONError(w, http.StatusForbidden, err.Error())
 			return
 		}
+		if errors.Is(err, errLinkCodeAttempts) {
+			writeJSONError(w, http.StatusTooManyRequests, err.Error())
+			return
+		}
 		writeJSONError(w, http.StatusServiceUnavailable, errAccountUnavailable.Error())
 	}
 	requireRole := func(expected string) bool {
@@ -839,18 +862,87 @@ func handleAccountLinks(
 			return
 		}
 		writeDashboardJSON(w, http.StatusOK, map[string]any{"linkId": linkID, "status": "pending"})
-	case len(parts) == 2 && validUUID(parts[0]) && parts[1] == "approve":
+	case len(parts) == 1 && parts[0] == "caregiver-code":
+		// A caregiver's own code that the user enters on the phone.
+		if !requireRole(accountRoleCaregiver) ||
+			!methodAllowed(w, r, http.MethodGet, http.MethodPost, http.MethodDelete) {
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			expires, err := store.CaregiverInviteStatus(ctx, actor)
+			if err != nil {
+				fail(err)
+				return
+			}
+			writeDashboardJSON(w, http.StatusOK, map[string]any{"active": expires != nil, "expiresAt": expires})
+		case http.MethodDelete:
+			if err := store.CancelCaregiverInvite(ctx, actor); err != nil {
+				fail(err)
+				return
+			}
+			writeDashboardJSON(w, http.StatusOK, map[string]any{"active": false})
+		default:
+			code := randomCode(2, 4)
+			expires, err := store.CreateCaregiverInvite(ctx, actor, inviteHash(code), inviteLifetime)
+			if err != nil {
+				fail(err)
+				return
+			}
+			writeDashboardJSON(w, http.StatusCreated, map[string]any{"code": code, "expiresAt": expires})
+		}
+	case len(parts) == 1 && parts[0] == "redeem":
+		// The user enters a caregiver's code. The link is pending until the
+		// user approves it and chooses permissions.
 		if !requireRole(accountRoleUser) || !methodAllowed(w, r, http.MethodPost) {
 			return
 		}
 		var request struct {
-			ShareLocation bool `json:"shareLocation"`
-			AllowCalls    bool `json:"allowCalls"`
+			Code string `json:"code"`
 		}
 		if !decodeJSONBody(w, r, 512, &request) {
 			return
 		}
-		ok, err := store.ApproveLink(ctx, actor, parts[0], request.ShareLocation, request.AllowCalls)
+		if len(normalizeCode(request.Code)) != 8 {
+			writeJSONError(w, http.StatusBadRequest, "invitation code must have 8 characters")
+			return
+		}
+		linkID, err := store.RedeemCaregiverInvite(ctx, actor, inviteHash(request.Code))
+		if err != nil {
+			fail(err)
+			return
+		}
+		if linkID == "" {
+			writeJSONError(w, http.StatusNotFound, "invitation code is invalid or expired")
+			return
+		}
+		writeDashboardJSON(w, http.StatusOK, map[string]any{"linkId": linkID, "status": "pending"})
+	case len(parts) == 2 && validUUID(parts[0]) && parts[1] == "reject":
+		if !requireRole(accountRoleUser) || !methodAllowed(w, r, http.MethodPost) {
+			return
+		}
+		ok, err := store.RejectLink(ctx, actor, parts[0])
+		if err != nil {
+			fail(err)
+			return
+		}
+		if !ok {
+			writeJSONError(w, http.StatusNotFound, "request not found")
+			return
+		}
+		writeDashboardJSON(w, http.StatusOK, map[string]any{"status": "rejected"})
+	case len(parts) == 2 && validUUID(parts[0]) && (parts[1] == "approve" || parts[1] == "permissions"):
+		if !requireRole(accountRoleUser) || !methodAllowed(w, r, http.MethodPost, http.MethodPut) {
+			return
+		}
+		var request linkPermissions
+		if !decodeJSONBody(w, r, 1024, &request) {
+			return
+		}
+		if !request.ShareMemories {
+			request.SharePhotos = false
+		}
+		ok, err := store.SetLinkPermissions(ctx, actor, parts[0], request)
 		if err != nil {
 			fail(err)
 			return
@@ -859,7 +951,10 @@ func handleAccountLinks(
 			writeJSONError(w, http.StatusNotFound, "link not found")
 			return
 		}
-		writeDashboardJSON(w, http.StatusOK, map[string]any{"status": "active"})
+		if !request.AllowCalls {
+			endCallsBetween(actor, parts[0])
+		}
+		writeDashboardJSON(w, http.StatusOK, map[string]any{"status": "active", "permissions": request})
 	case len(parts) == 1 && validUUID(parts[0]):
 		if !methodAllowed(w, r, http.MethodDelete) {
 			return
@@ -916,7 +1011,7 @@ func handleAccountSOS(
 				fail(err)
 				return
 			}
-			caregivers, _ := store.LinkedCaregivers(ctx, actor, "view")
+			caregivers, _ := store.LinkedCaregivers(ctx, actor, "sos")
 			writeDashboardJSON(w, http.StatusCreated, map[string]any{
 				"id": alertID, "status": "open", "caregiversNotified": len(caregivers),
 			})

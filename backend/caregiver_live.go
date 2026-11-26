@@ -169,6 +169,10 @@ func handleAccountPresence(
 func handleCaregiverOverview(
 	w http.ResponseWriter, r *http.Request, store accountStore, actor string, parts []string, fail func(error),
 ) {
+	if len(parts) >= 3 && parts[0] == "users" && validUUID(parts[1]) && parts[2] == "memories" {
+		handleCaregiverMemories(w, r, store, actor, parts[1], parts[3:], fail)
+		return
+	}
 	if len(parts) != 1 || parts[0] != "users" {
 		writeJSONError(w, http.StatusNotFound, "API route not found")
 		return
@@ -193,13 +197,18 @@ func handleCaregiverOverview(
 		if link.Status != "active" || link.CaregiverID == nil || *link.CaregiverID != actor {
 			continue
 		}
-		online, assistantActive, lastSeen := presenceOf(link.UserID, now)
 		entry := map[string]any{
-			"linkId": link.ID, "userId": link.UserID, "name": link.UserName,
-			"online": online, "assistantActive": assistantActive, "lastSeenAt": lastSeen,
-			"shareLocation": link.ShareLocation, "allowCalls": link.AllowCalls,
+			"linkId": link.ID, "userId": link.UserID, "name": link.UserName, "email": link.UserEmail,
+			"permissions": link.linkPermissions,
+			// Kept for older dashboards.
+			"shareLocation": link.ShareLocation || link.LiveLocation, "allowCalls": link.AllowCalls,
 		}
-		if link.ShareLocation {
+		// Presence is private unless the user chose to show activity.
+		if link.ShowActivity {
+			online, assistantActive, lastSeen := presenceOf(link.UserID, now)
+			entry["online"], entry["assistantActive"], entry["lastSeenAt"] = online, assistantActive, lastSeen
+		}
+		if link.ShareLocation || link.LiveLocation {
 			location, err := store.UserLocation(ctx, actor, link.UserID)
 			if err == nil && location != nil {
 				entry["location"] = location
@@ -362,4 +371,94 @@ func validSDP(value string) bool {
 		return false
 	}
 	return !strings.Contains(value, "m=video") && strings.Contains(value, "m=audio")
+}
+
+// handleCaregiverMemories lets a linked caregiver read the user's saved
+// observations only with the "memories" permission, and the protected
+// (face-redacted) photographs only with "photos". The permission is checked
+// in the database for every request, so a revoked permission is effective
+// immediately. Saved locations are included only with "location".
+func handleCaregiverMemories(
+	w http.ResponseWriter, r *http.Request, store accountStore, actor, userID string, rest []string,
+	fail func(error),
+) {
+	if !methodAllowed(w, r, http.MethodGet) {
+		return
+	}
+	ctx := r.Context()
+	allowed, err := store.LinkAllows(ctx, actor, userID, "memories")
+	if err != nil {
+		fail(err)
+		return
+	}
+	if !allowed {
+		writeJSONError(w, http.StatusForbidden, "this person has not shared their memories with you")
+		return
+	}
+	photos, _ := store.LinkAllows(ctx, actor, userID, "photos")
+	location, _ := store.LinkAllows(ctx, actor, userID, "location")
+	if activeMemoryStore == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "visual memory is unavailable")
+		return
+	}
+	base := "/api/v1/account/caregiver/users/" + userID + "/memories/"
+	if len(rest) == 2 && validUUID(rest[0]) && rest[1] == "media" {
+		if !photos {
+			writeJSONError(w, http.StatusForbidden, "this person has not shared photographs with you")
+			return
+		}
+		item, found, err := activeMemoryStore.Get(ctx, userID, rest[0])
+		if err != nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "protected memory image is unavailable")
+			return
+		}
+		if !found || item.MediaStorageKey == "" || item.MediaContentType != "image/jpeg" ||
+			item.FaceRedactedAt.IsZero() || item.RedactionVersion == "" {
+			writeJSONError(w, http.StatusNotFound, "protected memory image not found")
+			return
+		}
+		data, err := readProtectedMedia(item.MediaStorageKey)
+		if err == nil {
+			data, err = protectedMediaThumbnail(data)
+		}
+		if err != nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "protected memory image is unavailable")
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
+		return
+	}
+	if len(rest) != 0 {
+		writeJSONError(w, http.StatusNotFound, "API route not found")
+		return
+	}
+	limit, offset := paginationValues(r.URL.Query())
+	items, err := activeMemoryStore.List(ctx, userID, limit, offset)
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "memory listing failed")
+		return
+	}
+	public := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		entry := publicMemory(item)
+		delete(entry, "mediaPath")
+		delete(entry, "embeddingModel")
+		delete(entry, "redactionVersion")
+		if photos && item.MediaStorageKey != "" {
+			entry["mediaPath"] = base + item.ID + "/media"
+		}
+		if !location {
+			for _, key := range []string{"latitude", "longitude", "locationAcquiredAt", "accuracyMeters"} {
+				delete(entry, key)
+			}
+		}
+		public = append(public, entry)
+	}
+	writeDashboardJSON(w, http.StatusOK, map[string]any{
+		"items": public, "photosShared": photos, "locationShared": location,
+	})
 }

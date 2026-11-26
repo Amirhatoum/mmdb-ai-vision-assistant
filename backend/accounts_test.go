@@ -20,6 +20,7 @@ type fakeAccountStore struct {
 	sessions  map[string]*fakeSession
 	links     map[string]*caregiverLink
 	invites   map[string]string // hash -> link id
+	carerCode map[string]string // hash -> caregiver id
 	locations map[string]sharedLocation
 	alerts    map[string]*sosAlert
 }
@@ -39,7 +40,7 @@ type fakeSession struct {
 func newFakeAccountStore() *fakeAccountStore {
 	return &fakeAccountStore{
 		accounts: map[string]*fakeAccount{}, sessions: map[string]*fakeSession{},
-		links: map[string]*caregiverLink{}, invites: map[string]string{},
+		links: map[string]*caregiverLink{}, invites: map[string]string{}, carerCode: map[string]string{},
 		locations: map[string]sharedLocation{}, alerts: map[string]*sosAlert{},
 	}
 }
@@ -223,15 +224,88 @@ func (f *fakeAccountStore) AcceptInvite(_ context.Context, actor, hash string) (
 	return id, nil
 }
 
-func (f *fakeAccountStore) ApproveLink(_ context.Context, actor, id string, share, calls bool) (bool, error) {
+func (f *fakeAccountStore) SetLinkPermissions(_ context.Context, actor, id string, p linkPermissions) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	link := f.links[id]
 	if link == nil || link.UserID != actor || (link.Status != "pending" && link.Status != "active") {
 		return false, nil
 	}
-	link.Status, link.ShareLocation, link.AllowCalls = "active", share, calls
+	link.Status, link.linkPermissions = "active", p
+	if !p.ShareLocation && !p.LiveLocation {
+		delete(f.locations, actor)
+	}
 	return true, nil
+}
+
+func (f *fakeAccountStore) RejectLink(_ context.Context, actor, id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	link := f.links[id]
+	if link == nil || link.UserID != actor || link.Status != "pending" {
+		return false, nil
+	}
+	link.Status = "revoked"
+	return true, nil
+}
+
+func (f *fakeAccountStore) CreateCaregiverInvite(_ context.Context, actor, hash string, lifetime time.Duration) (time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.accounts[actor].Role != accountRoleCaregiver {
+		return time.Time{}, errAccountForbidden
+	}
+	for key, owner := range f.carerCode {
+		if owner == actor {
+			delete(f.carerCode, key)
+		}
+	}
+	f.carerCode[hash] = actor
+	return time.Now().Add(lifetime), nil
+}
+
+func (f *fakeAccountStore) CancelCaregiverInvite(_ context.Context, actor string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for key, owner := range f.carerCode {
+		if owner == actor {
+			delete(f.carerCode, key)
+		}
+	}
+	return nil
+}
+
+func (f *fakeAccountStore) CaregiverInviteStatus(_ context.Context, actor string) (*time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, owner := range f.carerCode {
+		if owner == actor {
+			expires := time.Now().Add(time.Minute)
+			return &expires, nil
+		}
+	}
+	return nil, nil
+}
+
+func (f *fakeAccountStore) RedeemCaregiverInvite(_ context.Context, actor, hash string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.accounts[actor].Role != accountRoleUser {
+		return "", errAccountForbidden
+	}
+	carer, ok := f.carerCode[hash]
+	if !ok {
+		return "", nil
+	}
+	delete(f.carerCode, hash)
+	id := randomUUID()
+	name := f.accounts[carer].DisplayName
+	email := f.accounts[carer].Email
+	f.links[id] = &caregiverLink{
+		ID: id, UserID: actor, UserName: f.accounts[actor].DisplayName, CaregiverID: &carer,
+		CaregiverName: &name, CaregiverEmail: &email, Status: "pending", InitiatedBy: "caregiver",
+	}
+	return id, nil
 }
 
 func (f *fakeAccountStore) RevokeLink(_ context.Context, actor, id string) (bool, error) {
@@ -262,7 +336,14 @@ func (f *fakeAccountStore) Links(_ context.Context, actor string) ([]caregiverLi
 func (f *fakeAccountStore) allows(user, caregiver, permission string) bool {
 	for _, link := range f.links {
 		if link.UserID == user && link.CaregiverID != nil && *link.CaregiverID == caregiver && link.Status == "active" &&
-			(permission == "view" || (permission == "location" && link.ShareLocation) || (permission == "call" && link.AllowCalls)) {
+			(permission == "view" ||
+				(permission == "location" && (link.ShareLocation || link.LiveLocation)) ||
+				(permission == "live_location" && link.LiveLocation) ||
+				(permission == "call" && link.AllowCalls) ||
+				(permission == "sos" && link.SOSAlerts) ||
+				(permission == "memories" && link.ShareMemories) ||
+				(permission == "photos" && link.ShareMemories && link.SharePhotos) ||
+				(permission == "activity" && link.ShowActivity)) {
 			return true
 		}
 	}
@@ -341,12 +422,12 @@ func (f *fakeAccountStore) UpdateSOS(_ context.Context, actor, id, action string
 		}
 		alert.Status = "cancelled"
 	case "acknowledge":
-		if alert.Status != "open" || !f.allows(alert.UserID, actor, "view") {
+		if alert.Status != "open" || !f.allows(alert.UserID, actor, "sos") {
 			return false, nil
 		}
 		alert.Status = "acknowledged"
 	case "resolve":
-		if alert.UserID != actor && !f.allows(alert.UserID, actor, "view") {
+		if alert.UserID != actor && !f.allows(alert.UserID, actor, "sos") {
 			return false, nil
 		}
 		alert.Status = "resolved"
@@ -359,7 +440,7 @@ func (f *fakeAccountStore) SOSAlerts(_ context.Context, actor string) ([]sosAler
 	defer f.mu.Unlock()
 	list := []sosAlert{}
 	for _, alert := range f.alerts {
-		if alert.UserID == actor || f.allows(alert.UserID, actor, "view") {
+		if alert.UserID == actor || f.allows(alert.UserID, actor, "sos") {
 			list = append(list, *alert)
 		}
 	}
@@ -627,7 +708,7 @@ func TestCaregiverLinkLocationSOSAndIsolation(t *testing.T) {
 		t.Fatalf("other user approved: %d", status)
 	}
 	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/"+linkID+"/approve", userToken,
-		map[string]bool{"shareLocation": true, "allowCalls": true}); status != http.StatusOK {
+		map[string]bool{"shareLocation": true, "allowCalls": true, "sosAlerts": true, "showActivity": true}); status != http.StatusOK {
 		t.Fatalf("approve: %d", status)
 	}
 
@@ -748,5 +829,111 @@ func TestCaregiverCallNeedsLinkAndUserConsent(t *testing.T) {
 	_, body = server.call(http.MethodPost, "/api/v1/account/calls/"+callID+"/end", userToken, nil)
 	if body["call"].(map[string]any)["state"] != "ended" || body["call"].(map[string]any)["endedBy"] != "user" {
 		t.Fatalf("end: %v", body)
+	}
+}
+
+func TestCaregiverCodeReverseLinkRejectAndPermissions(t *testing.T) {
+	server := newAccountTestServer(t)
+	userToken, userID, _ := server.signup("rev-user@example.com", "user", "Rana")
+	carerToken, _, _ := server.signup("rev-carer@example.com", "caregiver", "Maya")
+	otherCarerToken, _, _ := server.signup("rev-other@example.com", "caregiver", "Omar")
+
+	// Only caregivers create caregiver codes; only users redeem them.
+	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/caregiver-code", userToken, nil); status != http.StatusForbidden {
+		t.Fatalf("user created caregiver code: %d", status)
+	}
+	status, body := server.call(http.MethodPost, "/api/v1/account/links/caregiver-code", carerToken, nil)
+	if status != http.StatusCreated {
+		t.Fatalf("caregiver code: %d %v", status, body)
+	}
+	code := body["code"].(string)
+	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/redeem", carerToken, map[string]string{"code": code}); status != http.StatusForbidden {
+		t.Fatalf("caregiver redeemed: %d", status)
+	}
+	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/redeem", userToken, map[string]string{"code": "ABCD"}); status != http.StatusBadRequest {
+		t.Fatalf("short code: %d", status)
+	}
+	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/redeem", userToken, map[string]string{"code": "WXYZ-2345"}); status != http.StatusNotFound {
+		t.Fatalf("wrong code: %d", status)
+	}
+	status, body = server.call(http.MethodPost, "/api/v1/account/links/redeem", userToken, map[string]string{"code": strings.ToLower(code)})
+	if status != http.StatusOK || body["status"] != "pending" {
+		t.Fatalf("redeem: %d %v", status, body)
+	}
+	linkID := body["linkId"].(string)
+	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/redeem", userToken, map[string]string{"code": code}); status != http.StatusNotFound {
+		t.Fatalf("code reused: %d", status)
+	}
+
+	// The user sees who is asking before approving; the caregiver sees nothing.
+	_, body = server.call(http.MethodGet, "/api/v1/account/links", userToken, nil)
+	link := body["links"].([]any)[0].(map[string]any)
+	if link["caregiverEmail"] != "rev-carer@example.com" || link["initiatedBy"] != "caregiver" || link["status"] != "pending" {
+		t.Fatalf("pending link identity: %v", link)
+	}
+	_, body = server.call(http.MethodGet, "/api/v1/account/caregiver/users", carerToken, nil)
+	if len(body["users"].([]any)) != 0 {
+		t.Fatalf("pending link exposed user: %v", body)
+	}
+
+	// Approve with only SOS: no presence, location, calls or memories.
+	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/"+linkID+"/approve", userToken,
+		map[string]bool{"sosAlerts": true, "sharePhotos": true}); status != http.StatusOK {
+		t.Fatalf("approve: %d", status)
+	}
+	server.call(http.MethodPost, "/api/v1/account/presence", userToken, map[string]bool{"assistantActive": true})
+	_, body = server.call(http.MethodGet, "/api/v1/account/caregiver/users", carerToken, nil)
+	entry := body["users"].([]any)[0].(map[string]any)
+	if _, shown := entry["online"]; shown || entry["location"] != nil {
+		t.Fatalf("private details shown without permission: %v", entry)
+	}
+	if entry["permissions"].(map[string]any)["sharePhotos"] != false {
+		t.Fatalf("photos granted without memories: %v", entry)
+	}
+	memories := "/api/v1/account/caregiver/users/" + userID + "/memories"
+	if status, _ := server.call(http.MethodGet, memories, carerToken, nil); status != http.StatusForbidden {
+		t.Fatalf("memories without permission: %d", status)
+	}
+	if status, _ := server.call(http.MethodGet, memories, otherCarerToken, nil); status != http.StatusForbidden {
+		t.Fatalf("stranger read memories: %d", status)
+	}
+
+	// Grant activity, then take it back: effective immediately.
+	server.call(http.MethodPut, "/api/v1/account/links/"+linkID+"/permissions", userToken,
+		map[string]bool{"sosAlerts": true, "showActivity": true})
+	_, body = server.call(http.MethodGet, "/api/v1/account/caregiver/users", carerToken, nil)
+	if body["users"].([]any)[0].(map[string]any)["online"] != true {
+		t.Fatalf("activity not shown after grant: %v", body)
+	}
+	server.call(http.MethodPut, "/api/v1/account/links/"+linkID+"/permissions", userToken, map[string]bool{"sosAlerts": true})
+	_, body = server.call(http.MethodGet, "/api/v1/account/caregiver/users", carerToken, nil)
+	if _, shown := body["users"].([]any)[0].(map[string]any)["online"]; shown {
+		t.Fatalf("activity still shown after revoke: %v", body)
+	}
+
+	// Reject: another caregiver's request never becomes active.
+	_, body = server.call(http.MethodPost, "/api/v1/account/links/caregiver-code", otherCarerToken, nil)
+	_, body = server.call(http.MethodPost, "/api/v1/account/links/redeem", userToken, map[string]string{"code": body["code"].(string)})
+	otherLink := body["linkId"].(string)
+	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/"+otherLink+"/reject", otherCarerToken, nil); status != http.StatusForbidden {
+		t.Fatalf("caregiver rejected for user: %d", status)
+	}
+	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/"+otherLink+"/reject", userToken, nil); status != http.StatusOK {
+		t.Fatalf("reject: %d", status)
+	}
+	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/"+otherLink+"/approve", userToken, map[string]bool{}); status != http.StatusNotFound {
+		t.Fatalf("rejected link approved later: %d", status)
+	}
+	_, body = server.call(http.MethodGet, "/api/v1/account/caregiver/users", otherCarerToken, nil)
+	if len(body["users"].([]any)) != 0 {
+		t.Fatalf("rejected caregiver sees user: %v", body)
+	}
+
+	// Cancelled caregiver code no longer works.
+	_, body = server.call(http.MethodPost, "/api/v1/account/links/caregiver-code", otherCarerToken, nil)
+	cancelled := body["code"].(string)
+	server.call(http.MethodDelete, "/api/v1/account/links/caregiver-code", otherCarerToken, nil)
+	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/redeem", userToken, map[string]string{"code": cancelled}); status != http.StatusNotFound {
+		t.Fatalf("cancelled code worked: %d", status)
 	}
 }

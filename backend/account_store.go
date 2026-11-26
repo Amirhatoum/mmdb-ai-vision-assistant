@@ -49,6 +49,8 @@ func translateAccountError(err error) error {
 			return errAccountExists
 		case "42501":
 			return errAccountForbidden
+		case "54000":
+			return errLinkCodeAttempts
 		}
 	}
 	return err
@@ -230,8 +232,45 @@ func (postgresAccountStore) AcceptInvite(ctx context.Context, actor, inviteHash 
 	return *id, nil
 }
 
-func (postgresAccountStore) ApproveLink(ctx context.Context, actor, linkID string, shareLocation, allowCalls bool) (bool, error) {
-	return actorBool(ctx, actor, "SELECT link_approve($1::uuid,$2,$3)", linkID, shareLocation, allowCalls)
+func (postgresAccountStore) SetLinkPermissions(ctx context.Context, actor, linkID string, p linkPermissions) (bool, error) {
+	ok, err := actorBool(ctx, actor, "SELECT link_set_permissions($1::uuid,$2,$3,$4,$5,$6,$7,$8)", linkID,
+		p.ShareLocation, p.LiveLocation, p.SOSAlerts, p.AllowCalls, p.ShareMemories, p.SharePhotos, p.ShowActivity)
+	return ok, translateAccountError(err)
+}
+
+func (postgresAccountStore) RejectLink(ctx context.Context, actor, linkID string) (bool, error) {
+	return actorBool(ctx, actor, "SELECT link_reject($1::uuid)", linkID)
+}
+
+func (postgresAccountStore) CreateCaregiverInvite(ctx context.Context, actor, inviteHash string, lifetime time.Duration) (time.Time, error) {
+	var expires time.Time
+	err := withUserTransaction(ctx, actor, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, "SELECT caregiver_invite_create($1,$2)", inviteHash, int(lifetime.Seconds())).Scan(&expires)
+	})
+	return expires, translateAccountError(err)
+}
+
+func (postgresAccountStore) CancelCaregiverInvite(ctx context.Context, actor string) error {
+	return actorExec(ctx, actor, "SELECT caregiver_invite_cancel()")
+}
+
+func (postgresAccountStore) CaregiverInviteStatus(ctx context.Context, actor string) (*time.Time, error) {
+	var expires *time.Time
+	err := withUserTransaction(ctx, actor, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, "SELECT caregiver_invite_status()").Scan(&expires)
+	})
+	return expires, translateAccountError(err)
+}
+
+func (postgresAccountStore) RedeemCaregiverInvite(ctx context.Context, actor, inviteHash string) (string, error) {
+	var id *string
+	err := withUserTransaction(ctx, actor, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, "SELECT caregiver_invite_redeem($1)::text", inviteHash).Scan(&id)
+	})
+	if err != nil || id == nil {
+		return "", translateAccountError(err)
+	}
+	return *id, nil
 }
 
 func (postgresAccountStore) RevokeLink(ctx context.Context, actor, linkID string) (bool, error) {
@@ -241,17 +280,21 @@ func (postgresAccountStore) RevokeLink(ctx context.Context, actor, linkID string
 func (postgresAccountStore) Links(ctx context.Context, actor string) ([]caregiverLink, error) {
 	links := []caregiverLink{}
 	err := withUserTransaction(ctx, actor, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id::text, user_id::text, user_name, caregiver_id::text, caregiver_name,
-			status, share_location, allow_calls, created_at, approved_at, invite_expires_at FROM links_list()`)
+		rows, err := tx.Query(ctx, `SELECT id::text, user_id::text, user_name, user_email,
+			caregiver_id::text, caregiver_name, caregiver_email, status, initiated_by,
+			share_location, live_location, sos_alerts, allow_calls, share_memories, share_photos,
+			show_activity, created_at, approved_at, invite_expires_at FROM links_list()`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var item caregiverLink
-			if err := rows.Scan(&item.ID, &item.UserID, &item.UserName, &item.CaregiverID, &item.CaregiverName,
-				&item.Status, &item.ShareLocation, &item.AllowCalls, &item.CreatedAt, &item.ApprovedAt,
-				&item.InviteExpiresAt); err != nil {
+			if err := rows.Scan(&item.ID, &item.UserID, &item.UserName, &item.UserEmail,
+				&item.CaregiverID, &item.CaregiverName, &item.CaregiverEmail, &item.Status, &item.InitiatedBy,
+				&item.ShareLocation, &item.LiveLocation, &item.SOSAlerts, &item.AllowCalls,
+				&item.ShareMemories, &item.SharePhotos, &item.ShowActivity,
+				&item.CreatedAt, &item.ApprovedAt, &item.InviteExpiresAt); err != nil {
 				return err
 			}
 			links = append(links, item)

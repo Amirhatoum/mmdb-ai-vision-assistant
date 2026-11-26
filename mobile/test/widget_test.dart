@@ -29,7 +29,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('MMDB Vision — تسجيل الدخول'), findsOneWidget);
+    expect(find.text('تسجيل الدخول'), findsOneWidget);
     expect(find.text('Start Assistant'), findsNothing);
     expect(find.text('جلسة المطوّر (للتجربة فقط)'), findsOneWidget);
   });

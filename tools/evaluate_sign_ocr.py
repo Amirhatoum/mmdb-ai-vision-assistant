@@ -4,7 +4,7 @@ Two sources, both scored the same way:
 
 * ``--photos DIR``: real photographs with ``labels.csv`` (file,text,kind),
   the format for sign photos the owner supplies (see
-  docs/datasets/signs/README.md).
+  docs/sign_photos/README.md).
 * ``--synthetic``: rendered signs (Arabic, English, mixed, room numbers,
   directions and non-signs) under clean, small, dark, tilted, blurred and
   cluttered conditions. Synthetic results are a lower bound on difficulty
@@ -55,8 +55,12 @@ SIGNS = [
     ("تحذير", "caution"),
     ("EXIT خروج", "exit"),
     ("NO ENTRY ممنوع الدخول", "no_entry"),
-    ("Room 204", ""),
-    ("غرفة 105", ""),
+    ("NO PEDESTRIANS", "no_pedestrians"),
+    ("ممنوع مرور المشاة", "no_pedestrians"),
+    ("EXIT →", "exit"),
+    ("← مخرج", "exit"),
+    ("Room 204", "room"),
+    ("غرفة 105", "room"),
     ("Toilets", ""),
     ("المصعد", ""),
     ("Coffee", ""),
@@ -70,6 +74,8 @@ COLORS = {
     "no_entry": ("#b91c1c", "white"),
     "stop": ("#b91c1c", "white"),
     "caution": ("#facc15", "black"),
+    "no_pedestrians": ("#b91c1c", "white"),
+    "room": ("#1e293b", "white"),
     "": ("white", "black"),
 }
 

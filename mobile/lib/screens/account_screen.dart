@@ -164,8 +164,8 @@ class _AccountScreenState extends State<AccountScreen> {
                       header: true,
                       child: Text(
                         t(
-                          'MMDB Vision — تسجيل الدخول',
-                          'MMDB Vision — sign in',
+                          'تسجيل الدخول',
+                          'Sign in',
                         ),
                         style: const TextStyle(
                           fontSize: 26,
@@ -224,6 +224,23 @@ class _AccountScreenState extends State<AccountScreen> {
                 ),
               ] else ...[
                 SegmentedButton<_Mode>(
+                  showSelectedIcon: false,
+                  style: ButtonStyle(
+                    minimumSize: const WidgetStatePropertyAll(Size(0, 56)),
+                    textStyle: const WidgetStatePropertyAll(
+                      TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                    foregroundColor: WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.selected)
+                          ? const Color(0xFF04150F)
+                          : Colors.white,
+                    ),
+                    backgroundColor: WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.selected)
+                          ? const Color(0xFF46E6B0)
+                          : const Color(0xFF0F1D2C),
+                    ),
+                  ),
                   segments: [
                     ButtonSegment(
                       value: _Mode.signIn,

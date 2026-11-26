@@ -1,3 +1,5 @@
+import 'important_signs.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -1116,10 +1118,8 @@ class WebRTCService {
               break;
 
             case 'vision.sign':
-              final kind = decoded['kind'];
-              if (kind is String && kind.length <= 32) {
-                onImportantSign?.call(kind);
-              }
+              final sign = ImportantSign.fromMessage(decoded);
+              if (sign != null) onImportantSign?.call(sign);
               break;
 
             case 'dashboard.live.configured':
@@ -1577,7 +1577,7 @@ class WebRTCService {
   }
 
   /// Called when the backend confirms an important text sign.
-  void Function(String kind)? onImportantSign;
+  void Function(ImportantSign sign)? onImportantSign;
 
   /// Turns background sign scanning on or off for this session.
   Future<void> configureImportantSigns({

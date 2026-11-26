@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -24,6 +25,8 @@ const (
 	signEntrance      signKind = "entrance"
 	signStop          signKind = "stop"
 	signCaution       signKind = "caution"
+	signNoPedestrians signKind = "no_pedestrians"
+	signRoom          signKind = "room"
 )
 
 // Ordered by priority: the first matching kind wins, so "emergency exit"
@@ -33,6 +36,7 @@ var signPhrases = []struct {
 	phrases []string
 }{
 	{signEmergencyExit, []string{"emergency exit", "fire exit", "مخرج طوارئ", "مخرج الطوارئ", "مخرج طوارى", "مخرج الطوارى", "مخرج النجاه", "مخرج نجاه"}},
+	{signNoPedestrians, []string{"no pedestrians", "no pedestrian access", "pedestrians prohibited", "no pedestrian crossing", "ممنوع مرور المشاه", "ممنوع عبور المشاه", "يمنع مرور المشاه", "ممنوع المشاه", "مرور المشاه ممنوع"}},
 	{signNoEntry, []string{"no entry", "do not enter", "no admittance", "authorized personnel only", "authorised personnel only", "staff only", "restricted area", "ممنوع الدخول", "الدخول ممنوع", "يمنع الدخول", "ممنوع دخول", "منطقه محظوره", "للموظفين فقط", "دخول ممنوع"}},
 	{signExit, []string{"exit", "way out", "خروج", "مخرج", "الخروج", "المخرج"}},
 	{signEntrance, []string{"entrance", "entry", "way in", "دخول", "مدخل", "الدخول", "المدخل"}},
@@ -63,9 +67,82 @@ func normalizeSignText(text string) string {
 	return " " + strings.Join(strings.Fields(builder.String()), " ") + " "
 }
 
+// signReading is what gets announced: the kind, plus a room number or an
+// arrow/word direction when the sign carries one.
+type signReading struct {
+	Kind      signKind
+	Detail    string // room number, e.g. "204"
+	Direction string // "left", "right" or "ahead"
+}
+
+// key separates readings that must be confirmed and de-duplicated on their
+// own (room 204 and room 205 are different signs).
+func (r signReading) key() signKind {
+	return signKind(string(r.Kind) + "|" + r.Detail + "|" + r.Direction)
+}
+
+var roomPattern = regexp.MustCompile(`(?:^| )(?:room|rm|office|lab|hall|classroom|غرفه|الغرفه|مكتب|قاعه|القاعه|مختبر)(?: no| number| رقم)? ([0-9]{1,4}[a-z]?)(?: |$)`)
+
+var arabicDigits = strings.NewReplacer("٠", "0", "١", "1", "٢", "2", "٣", "3", "٤", "4", "٥", "5", "٦", "6", "٧", "7", "٨", "8", "٩", "9")
+
+// signDirection reads arrows from the raw OCR text and direction words from
+// the normalised text. Only one unambiguous direction is reported.
+func signDirection(raw, normalized string) string {
+	found := map[string]bool{}
+	for _, r := range raw {
+		switch r {
+		case '→', '➡', '⇒', '➔', '⟶':
+			found["right"] = true
+		case '←', '⬅', '⇐', '⟵':
+			found["left"] = true
+		case '↑', '⬆', '⇑':
+			found["ahead"] = true
+		}
+	}
+	for word, direction := range map[string]string{
+		" right ": "right", " يمين ": "right", " اليمين ": "right", " لليمين ": "right",
+		" left ": "left", " يسار ": "left", " اليسار ": "left", " لليسار ": "left",
+		" straight ahead ": "ahead",
+	} {
+		if strings.Contains(normalized, word) {
+			found[direction] = true
+		}
+	}
+	if len(found) != 1 {
+		return ""
+	}
+	for direction := range found {
+		return direction
+	}
+	return ""
+}
+
+// readSign classifies OCR text into an announceable sign reading.
+func readSign(text string) (signReading, bool) {
+	normalized := normalizeSignText(arabicDigits.Replace(text))
+	kind, ok := classifySignNormalized(normalized)
+	reading := signReading{Kind: kind}
+	if !ok {
+		match := roomPattern.FindStringSubmatch(strings.TrimSpace(normalized))
+		if match == nil {
+			return signReading{}, false
+		}
+		reading = signReading{Kind: signRoom, Detail: strings.ToUpper(match[1])}
+	}
+	switch reading.Kind {
+	case signExit, signEmergencyExit, signEntrance, signRoom:
+		reading.Direction = signDirection(text, normalized)
+	}
+	return reading, true
+}
+
 // classifySign returns the most important sign kind in the OCR text.
 func classifySign(text string) (signKind, bool) {
-	normalized := normalizeSignText(text)
+	reading, ok := readSign(text)
+	return reading.Kind, ok
+}
+
+func classifySignNormalized(normalized string) (signKind, bool) {
 	if strings.TrimSpace(normalized) == "" {
 		return "", false
 	}
@@ -181,25 +258,31 @@ func (s *VisionSession) maybeScanSigns(frame RawFrame) {
 		if err != nil || s.ctx.Err() != nil {
 			return
 		}
-		kind, found := classifySign(result.Text)
+		reading, found := readSign(result.Text)
 		s.signMu.Lock()
 		confirmer := s.signConfirm
 		enabled := s.signsEnabled
-		var announce signKind
 		var ok bool
 		if enabled && confirmer != nil {
-			announce, ok = confirmer.observe(kind, found, time.Now())
+			_, ok = confirmer.observe(reading.key(), found, time.Now())
 		}
 		s.signMu.Unlock()
 		if !ok {
 			return
 		}
-		fmt.Printf("Important sign confirmed: %s\n", announce)
-		_ = s.send(map[string]any{
+		fmt.Printf("Important sign confirmed: %s\n", reading.Kind)
+		message := map[string]any{
 			"type":       "vision.sign",
 			"version":    1,
-			"kind":       string(announce),
+			"kind":       string(reading.Kind),
 			"detectedAt": time.Now().UTC().Format(time.RFC3339Nano),
-		})
+		}
+		if reading.Detail != "" {
+			message["detail"] = reading.Detail
+		}
+		if reading.Direction != "" {
+			message["direction"] = reading.Direction
+		}
+		_ = s.send(message)
 	}()
 }

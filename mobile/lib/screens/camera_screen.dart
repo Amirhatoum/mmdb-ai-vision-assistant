@@ -426,7 +426,8 @@ class _CameraScreenState extends State<CameraScreen>
 
   /// Signs are spoken only when no conversation is in progress: never over
   /// an answer, a question being spoken, or a pending reply.
-  Future<void> _announceImportantSign(String kind, int session) async {
+  Future<void> _announceImportantSign(ImportantSign sign, int session) async {
+    final kind = sign.kind;
     if (!mounted ||
         session != _sessionId ||
         !_signAnnouncementsEnabled ||
@@ -440,7 +441,12 @@ class _CameraScreenState extends State<CameraScreen>
       return;
     }
     final language = _effectiveInterfaceLanguage;
-    final text = importantSignAnnouncement(kind, language);
+    final text = importantSignAnnouncement(
+      kind,
+      language,
+      detail: sign.detail,
+      direction: sign.direction,
+    );
     if (text == null) return;
     voiceTrace('sign $kind announced');
     await _speakAlertAndRearm(text, language);
@@ -2451,8 +2457,8 @@ class _CameraScreenState extends State<CameraScreen>
         }
       });
       unawaited(_persistAssistantPreferences());
-      webRTCService.onImportantSign = (kind) =>
-          unawaited(_announceImportantSign(kind, session));
+      webRTCService.onImportantSign = (sign) =>
+          unawaited(_announceImportantSign(sign, session));
       unawaited(_applyImportantSignSettings());
       if (recovering) {
         final guidance = ConnectionRecoveryGuidance.forLanguage(

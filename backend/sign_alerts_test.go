@@ -23,6 +23,10 @@ func TestSignClassificationArabicEnglishAndPriority(t *testing.T) {
 		"إنتبه":                     signCaution,
 		"ممنوع ا الدخول":            signNoEntry,
 		"EMERGENCY I EXIT":          signEmergencyExit,
+		"NO PEDESTRIANS":            signNoPedestrians,
+		"ممنوع مرور المشاة":         signNoPedestrians,
+		"Room 204":                  signRoom,
+		"غرفة ٢٠٤":                  signRoom,
 	}
 	for text, want := range cases {
 		got, ok := classifySign(text)
@@ -30,7 +34,7 @@ func TestSignClassificationArabicEnglishAndPriority(t *testing.T) {
 			t.Errorf("%q: got %q,%v want %q", text, got, ok, want)
 		}
 	}
-	for _, text := range []string{"", "Room 204", "موقف سيارات", "existing customers", "stopwatch", "Coffee shop"} {
+	for _, text := range []string{"", "Room service menu", "موقف سيارات", "204", "existing customers", "stopwatch", "Coffee shop"} {
 		if kind, ok := classifySign(text); ok {
 			t.Errorf("%q should not be a sign, got %q", text, kind)
 		}
@@ -63,5 +67,41 @@ func TestSignNeedsTwoScansAndIsNotRepeated(t *testing.T) {
 	other.observe(signStop, true, start)
 	if _, ok := other.observe(signStop, true, start.Add(30*time.Second)); ok {
 		t.Fatal("readings 30 s apart must not confirm")
+	}
+}
+
+func TestSignReadingCarriesRoomNumberAndDirection(t *testing.T) {
+	cases := []struct {
+		text      string
+		kind      signKind
+		detail    string
+		direction string
+	}{
+		{"EXIT →", signExit, "", "right"},
+		{"← مخرج", signExit, "", "left"},
+		{"مخرج طوارئ لليسار", signEmergencyExit, "", "left"},
+		{"Room 204", signRoom, "204", ""},
+		{"OFFICE 12B ←", signRoom, "12B", "left"},
+		{"غرفة رقم ١٠٥", signRoom, "105", ""},
+		{"EXIT ← →", signExit, "", ""}, // ambiguous: no direction claimed
+		{"STOP →", signStop, "", ""},   // direction only for wayfinding signs
+	}
+	for _, item := range cases {
+		reading, ok := readSign(item.text)
+		if !ok || reading.Kind != item.kind || reading.Detail != item.detail || reading.Direction != item.direction {
+			t.Errorf("%q: got %+v,%v want %s/%s/%s", item.text, reading, ok, item.kind, item.detail, item.direction)
+		}
+	}
+	// Different rooms are confirmed and de-duplicated separately.
+	confirmer := newSignConfirmer(60 * time.Second)
+	start := time.Now()
+	room204, _ := readSign("Room 204")
+	room205, _ := readSign("Room 205")
+	confirmer.observe(room204.key(), true, start)
+	if _, ok := confirmer.observe(room205.key(), true, start.Add(4*time.Second)); ok {
+		t.Fatal("room 205 must not confirm room 204")
+	}
+	if _, ok := confirmer.observe(room204.key(), true, start.Add(8*time.Second)); !ok {
+		t.Fatal("second reading of room 204 should confirm")
 	}
 }

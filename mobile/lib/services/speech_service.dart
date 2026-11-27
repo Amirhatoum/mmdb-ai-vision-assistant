@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
@@ -103,6 +104,21 @@ class SpeechService {
   /// the phone voice is only the fallback when that fails. Call sites do not
   /// choose a voice themselves.
   bool naturalVoicePreferred = false;
+
+  /// On-phone Start/Stop check run on each recorded utterance (questions
+  /// and speech over an answer) before server transcription.
+  set localCommandSpotter(Future<String?> Function(Uint8List wav)? value) {
+    _localCommandSpotter = value;
+    _offlineInput.localCommandSpotter = value;
+  }
+
+  Future<String?> Function(Uint8List wav)? _localCommandSpotter;
+
+  /// Transcribes one short captured command (idle Arabic start phrases).
+  Future<String?> transcribeCommand(
+    Uint8List wav, {
+    required String language,
+  }) => _offlineInput.transcribeWav(wav, language: language, context: 'wake');
 
   /// Number of [speak] calls currently producing audio. A new message stops
   /// the previous one first, so two voices never overlap.
@@ -604,7 +620,15 @@ class SpeechService {
             final pending = _pendingInterruption;
             if (pending == null || pending.isCompleted) return;
             String? transcript;
-            if (wav != null) {
+            final spotter = _localCommandSpotter;
+            if (wav != null && spotter != null) {
+              try {
+                transcript = (await spotter(wav))?.toLowerCase();
+              } catch (_) {
+                transcript = null;
+              }
+            }
+            if (wav != null && transcript == null) {
               try {
                 transcript = await _offlineInput.transcribeWav(
                   wav,

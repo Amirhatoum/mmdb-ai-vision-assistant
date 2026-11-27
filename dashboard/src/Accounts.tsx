@@ -151,7 +151,7 @@ export function LocationMap({ location, label }: { location: SharedLocation; lab
     for (let column = 0; column < 3; column += 1) {
       tiles.push(
         <img key={`${row}-${column}`} alt="" draggable={false} referrerPolicy="no-referrer"
-          src={`https://tile.openstreetmap.org/${ZOOM}/${baseX + column}/${baseY + row}.png`}
+          src={`https://${'abcd'[(baseX + column + baseY + row) % 4]}.basemaps.cartocdn.com/rastertiles/voyager/${ZOOM}/${baseX + column}/${baseY + row}.png`}
           style={{ left: column * TILE - markerLeft, top: row * TILE - markerTop }} />,
       )
     }
@@ -165,7 +165,7 @@ export function LocationMap({ location, label }: { location: SharedLocation; lab
       </div>
       <figcaption>
         <a href={link} target="_blank" rel="noreferrer noopener">Open in OpenStreetMap</a>
-        <span>Map data © OpenStreetMap contributors</span>
+        <span>© OpenStreetMap contributors © CARTO</span>
       </figcaption>
     </figure>
   )
@@ -426,7 +426,7 @@ export function describePermissions(permissions?: LinkPermissions) {
     permissions.showActivity && 'activity',
     permissions.shareMemories && 'saved memories',
     permissions.sharePhotos && 'saved photos',
-    permissions.shareCamera && 'live camera (asks each time)',
+    permissions.shareCamera && 'live camera',
   ].filter(Boolean)
   return items.length === 0 ? 'nothing yet' : items.join(', ')
 }
@@ -436,67 +436,25 @@ export function describePermissions(permissions?: LinkPermissions) {
 // and announces that the camera is shared; either side can stop.
 export function LiveCamera({ user }: { user: LinkedUser }) {
   const [state, setState] = useState<'none' | 'requested' | 'sharing' | 'declined'>('none')
-  const [frame, setFrame] = useState<string | null>(null)
+  const [cameraOn, setCameraOn] = useState(true)
+  const [attempt, setAttempt] = useState(0)
   const [note, setNote] = useState('')
-  const [fps, setFps] = useState(0)
-  const frameRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (state !== 'requested' && state !== 'sharing') return
     let stopped = false
-    const timer = window.setInterval(() => {
-      accountApi.cameraState(user.userId).then((current) => {
-        if (!stopped) setState(current.state)
-      }).catch(() => undefined)
-    }, 2000)
+    const check = () => accountApi.cameraState(user.userId).then((current) => {
+      if (stopped) return
+      setState(current.state)
+      setCameraOn(current.cameraOn)
+    }).catch(() => undefined)
+    void check()
+    const timer = window.setInterval(() => void check(), 2000)
     return () => {
       stopped = true
       window.clearInterval(timer)
     }
   }, [state, user.userId])
-
-  useEffect(() => {
-    if (state !== 'sharing') return
-    let stopped = false
-    let count = 0
-    const started = performance.now()
-    const next = async () => {
-      while (!stopped) {
-        try {
-          const response = await fetch(accountApi.cameraFrameUrl(user.userId), { cache: 'no-store', credentials: 'same-origin' })
-          if (response.ok) {
-            const url = URL.createObjectURL(await response.blob())
-            if (frameRef.current) URL.revokeObjectURL(frameRef.current)
-            frameRef.current = url
-            if (!stopped) {
-              setFrame(url)
-              setNote('')
-              count += 1
-              setFps(Math.round((count / ((performance.now() - started) / 1000)) * 10) / 10)
-            }
-          } else if (response.status === 404) {
-            setNote('The camera is off. The person needs to start the assistant.')
-            await new Promise((resolve) => window.setTimeout(resolve, 1500))
-          } else {
-            setNote('Camera sharing ended.')
-            setState('none')
-            return
-          }
-        } catch {
-          await new Promise((resolve) => window.setTimeout(resolve, 1500))
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 200))
-      }
-    }
-    void next()
-    return () => {
-      stopped = true
-    }
-  }, [state, user.userId])
-
-  useEffect(() => () => {
-    if (frameRef.current) URL.revokeObjectURL(frameRef.current)
-  }, [])
 
   async function request() {
     try {
@@ -513,24 +471,30 @@ export function LiveCamera({ user }: { user: LinkedUser }) {
       await accountApi.stopCamera(user.userId)
     } finally {
       setState('none')
-      setFrame(null)
     }
+  }
+
+  // The stream ends when the camera turns off or the connection drops;
+  // reconnect a moment later while the share is still on.
+  function streamEnded() {
+    window.setTimeout(() => setAttempt((value) => value + 1), 1500)
   }
 
   return (
     <div className="live-camera">
       {state === 'none' || state === 'declined' ? (
-        <>
-          {state === 'declined' && <p className="muted-line" role="status">{user.name} declined camera sharing.</p>}
-          <button className="primary-button" type="button" onClick={() => void request()}>View live camera</button>
-        </>
+        <button className="primary-button" type="button" onClick={() => void request()}>View live camera</button>
       ) : (
         <>
-          {state === 'requested' && <p className="notice-banner" role="status">Waiting for {user.name} to accept on the phone…</p>}
+          {state === 'requested' && <p className="notice-banner" role="status">Connecting to {user.name}'s camera… Their phone announces that you are watching.</p>}
           {state === 'sharing' && (
             <figure>
-              {frame ? <img src={frame} alt={`Live camera of ${user.name}`} /> : <div className="empty-state"><p>Connecting…</p></div>}
-              <figcaption>Live camera, about {fps} frames per second. {user.name} hears that you are watching and can stop at any time.</figcaption>
+              {cameraOn ? (
+                <img key={attempt} src={`${accountApi.cameraStreamUrl(user.userId)}?n=${attempt}`} alt={`Live camera of ${user.name}`} onError={streamEnded} />
+              ) : (
+                <div className="empty-state"><p>The camera is starting on {user.name}'s phone…</p></div>
+              )}
+              <figcaption><span className="live-dot" aria-hidden="true" /> Live. {user.name} heard that you are watching and can stop at any time.</figcaption>
             </figure>
           )}
           <button className="danger-button" type="button" onClick={() => void stop()}>Stop camera</button>
@@ -723,7 +687,7 @@ const permissionLabels: [keyof LinkPermissions, string][] = [
   ['showActivity', 'Activity'],
   ['shareMemories', 'Saved memories'],
   ['sharePhotos', 'Saved photos'],
-  ['shareCamera', 'Live camera (asks on the phone each time)'],
+  ['shareCamera', 'Live camera (the person hears when you watch)'],
 ]
 
 // ---------------------------------------------------------- account page

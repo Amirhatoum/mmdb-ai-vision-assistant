@@ -267,3 +267,5 @@ dd { margin: 0; }
 .live-camera figure { margin: .5rem 0; }
 .live-camera img { width: 100%; max-width: 640px; border-radius: .75rem; background: #000; display: block; }
 .live-camera figcaption { font-size: .9rem; opacity: .8; margin-top: .35rem; }
+.live-dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: #ef4444; margin-right: .3rem; animation: live-pulse 1.2s ease-in-out infinite; }
+@keyframes live-pulse { 50% { opacity: .35; } }

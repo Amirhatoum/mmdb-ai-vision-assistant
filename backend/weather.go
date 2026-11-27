@@ -35,6 +35,8 @@ type weatherReport struct {
 	RainChance    int
 	FetchedAt     time.Time
 	TimezoneLabel string
+	// Stale: the provider did not answer; this is the last report.
+	Stale bool
 }
 
 type weatherCacheEntry struct {
@@ -46,11 +48,14 @@ var (
 	weatherCacheMu   sync.Mutex
 	weatherCache     = map[string]weatherCacheEntry{}
 	weatherCallTimes []time.Time
-	weatherHTTP      = &http.Client{Timeout: 6 * time.Second}
+	weatherHTTP      = &http.Client{Timeout: 4 * time.Second}
 	weatherBaseURL   = "https://api.open-meteo.com/v1/forecast"
 )
 
 const (
+	// weatherStaleLimit: when the provider is slow or unreachable, a report
+	// up to this old is still given, with its time said aloud.
+	weatherStaleLimit      = 3 * time.Hour
 	weatherCacheTTL        = 10 * time.Minute
 	weatherCallsPerMinute  = 20
 	weatherMaxResponseSize = 64 * 1024
@@ -85,7 +90,32 @@ func roundedCoordinate(value float64) float64 {
 	return math.Round(value*100) / 100
 }
 
+// fetchWeather returns a fresh report, retrying once when the provider is
+// slow; if both attempts fail it returns the last report for this place when
+// it is at most weatherStaleLimit old (report.Stale is then true).
 func fetchWeather(ctx context.Context, location AssistantLocation, now time.Time) (weatherReport, error) {
+	report, err := fetchWeatherOnce(ctx, location, now)
+	if err == nil {
+		return report, nil
+	}
+	if ctx.Err() == nil && !strings.Contains(err.Error(), "rate limit") {
+		if report, retryErr := fetchWeatherOnce(ctx, location, now); retryErr == nil {
+			return report, nil
+		}
+	}
+	key := fmt.Sprintf("%.2f,%.2f", roundedCoordinate(location.Latitude), roundedCoordinate(location.Longitude))
+	weatherCacheMu.Lock()
+	entry, ok := weatherCache[key]
+	weatherCacheMu.Unlock()
+	if ok && now.Sub(entry.report.FetchedAt) <= weatherStaleLimit {
+		stale := entry.report
+		stale.Stale = true
+		return stale, nil
+	}
+	return weatherReport{}, err
+}
+
+func fetchWeatherOnce(ctx context.Context, location AssistantLocation, now time.Time) (weatherReport, error) {
 	lat := roundedCoordinate(location.Latitude)
 	lon := roundedCoordinate(location.Longitude)
 	key := fmt.Sprintf("%.2f,%.2f", lat, lon)
@@ -145,7 +175,7 @@ func fetchWeather(ctx context.Context, location AssistantLocation, now time.Time
 	weatherCache[key] = weatherCacheEntry{report: report, expires: now.Add(weatherCacheTTL)}
 	if len(weatherCache) > 256 {
 		for cacheKey, entry := range weatherCache {
-			if now.After(entry.expires) {
+			if now.Sub(entry.report.FetchedAt) > weatherStaleLimit {
 				delete(weatherCache, cacheKey)
 			}
 		}
@@ -258,6 +288,14 @@ func weatherAnswer(report weatherReport, arabic bool) AssistantProviderAnswer {
 		}
 		if report.WindKmh >= 35 {
 			parts = append(parts, "It is windy.")
+		}
+	}
+	if report.Stale {
+		minutes := int(time.Since(report.FetchedAt).Minutes())
+		if arabic {
+			parts = append(parts, fmt.Sprintf("هيدا من قبل %d دقيقة، الخدمة بطيئة هلق.", minutes))
+		} else {
+			parts = append(parts, fmt.Sprintf("This is from %d minutes ago; the weather service is slow right now.", minutes))
 		}
 	}
 	return AssistantProviderAnswer{Answer: strings.Join(parts, " "), Source: "open-meteo"}

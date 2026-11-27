@@ -185,6 +185,7 @@ export const accountApi = {
   stopCamera: (userId: string) =>
     send<{ state: string }>(`/account/caregiver/users/${encodeURIComponent(userId)}/camera`, 'DELETE'),
   cameraFrameUrl: (userId: string) => `${API_ROOT}/account/caregiver/users/${encodeURIComponent(userId)}/camera/frame`,
+  cameraStreamUrl: (userId: string) => `${API_ROOT}/account/caregiver/users/${encodeURIComponent(userId)}/camera/stream`,
   rejectLink: (id: string) => send<{ status: string }>(`/account/links/${encodeURIComponent(id)}/reject`, 'POST'),
   caregiverCode: () => send<{ active: boolean; expiresAt?: string }>('/account/links/caregiver-code'),
   createCaregiverCode: () => send<{ code: string; expiresAt: string }>('/account/links/caregiver-code', 'POST'),

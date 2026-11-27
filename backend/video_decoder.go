@@ -200,7 +200,7 @@ func startVideoDecoder(
 		"-f", "ivf",
 		"-i", "pipe:0",
 		"-an",
-		"-vf", "fps=2",
+		"-vf", "fps=8",
 		"-pix_fmt", "bgr24",
 		"-f", "rawvideo",
 		"pipe:1",

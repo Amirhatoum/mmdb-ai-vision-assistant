@@ -64,8 +64,8 @@ func TestSignNeedsTwoScansAndIsNotRepeated(t *testing.T) {
 	}
 	// Readings far apart are not confirmation.
 	other := newSignConfirmer(60 * time.Second)
-	other.observe(signStop, true, start)
-	if _, ok := other.observe(signStop, true, start.Add(30*time.Second)); ok {
+	other.observe(signEntrance, true, start)
+	if _, ok := other.observe(signEntrance, true, start.Add(30*time.Second)); ok {
 		t.Fatal("readings 30 s apart must not confirm")
 	}
 }
@@ -130,5 +130,23 @@ func TestArabicSignsWithPersianOCRFormsAndArabicDigits(t *testing.T) {
 		if kind, ok := classifySign(text); !ok || kind != want {
 			t.Fatalf("%q -> %v %v, want %v", text, kind, ok, want)
 		}
+	}
+}
+
+func TestUrgentSignsAreAnnouncedAtFirstReadingOnce(t *testing.T) {
+	confirmer := newSignConfirmer(60 * time.Second)
+	start := time.Now()
+	for _, kind := range []signKind{signStop, signNoEntry, signEmergencyExit} {
+		reading := signReading{Kind: kind}
+		if _, ok := confirmer.observe(reading.key(), true, start); !ok {
+			t.Fatalf("%s not announced at first reading", kind)
+		}
+		if _, ok := confirmer.observe(reading.key(), true, start.Add(2*time.Second)); ok {
+			t.Fatalf("%s repeated within the cooldown", kind)
+		}
+	}
+	exit := signReading{Kind: signExit}
+	if _, ok := confirmer.observe(exit.key(), true, start); ok {
+		t.Fatal("plain exit should still need a second reading")
 	}
 }

@@ -119,6 +119,42 @@ func TestWeatherFailureIsReportedNotGuessed(t *testing.T) {
 	}
 }
 
+func TestWeatherRetriesOnceThenUsesRecentReport(t *testing.T) {
+	calls, failing := 0, false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if failing || calls == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(openMeteoSample))
+	}))
+	defer server.Close()
+	previous := weatherBaseURL
+	weatherBaseURL = server.URL
+	weatherCache = map[string]weatherCacheEntry{}
+	weatherCallTimes = nil
+	defer func() { weatherBaseURL = previous }()
+
+	now := time.Now()
+	location := AssistantLocation{Latitude: 33.5, Longitude: 35.4}
+	// First attempt fails, the retry succeeds.
+	report, err := fetchWeather(context.Background(), location, now)
+	if err != nil || calls != 2 || report.Stale {
+		t.Fatalf("retry: calls=%d err=%v stale=%v", calls, err, report.Stale)
+	}
+	// Provider down after the cache expired: the recent report is used and
+	// its age is said.
+	failing = true
+	report, err = fetchWeather(context.Background(), location, now.Add(20*time.Minute))
+	if err != nil || !report.Stale {
+		t.Fatalf("stale fallback: err=%v stale=%v", err, report.Stale)
+	}
+	if !strings.Contains(weatherAnswer(report, true).Answer, "من قبل") {
+		t.Fatal("stale Arabic answer must say how old it is")
+	}
+}
+
 func TestWalkingAnswerNamesObstaclesAndNeverConfirmsSafety(t *testing.T) {
 	chair := detectionGroup{class: "chair", count: 1, confidence: 0.8, box: &BoundingBox{Left: 0.4, Right: 0.6}}
 	person := detectionGroup{class: "person", count: 1, confidence: 0.9, box: &BoundingBox{Left: 0.8, Right: 0.95}}

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
@@ -11,6 +12,7 @@ import '../services/connection_recovery_policy.dart';
 import '../services/hands_free_watchdog.dart';
 import '../services/keyword_activation_service.dart';
 import '../services/location_service.dart';
+import '../services/place_name_service.dart';
 import '../services/memory_gallery_service.dart';
 import '../services/ocr_language.dart';
 import '../services/operation_failure_guidance.dart';
@@ -63,6 +65,7 @@ class _CameraScreenState extends State<CameraScreen>
   final LocationService locationService = LocationService();
   final MemoryGalleryService memoryGalleryService = MemoryGalleryService();
   final SpeechService speechService = SpeechService();
+  final PlaceNameService _placeNames = PlaceNameService();
   final KeywordActivationService keywordActivationService =
       KeywordActivationService();
   late final AssistantPreferencesService assistantPreferencesService;
@@ -347,6 +350,7 @@ class _CameraScreenState extends State<CameraScreen>
         unawaited(_onCameraRequest(request));
     _caregiverLive.onCameraSharingChanged = _onCameraSharingChanged;
     _caregiverLive.start();
+    speechService.localCommandSpotter = keywordActivationService.spotInWav;
     if (AccountService.instance.openLinkAfterSignIn) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_caregiverLive.enabled) return;
@@ -450,19 +454,32 @@ class _CameraScreenState extends State<CameraScreen>
 
   /// Signs are spoken only when no conversation is in progress: never over
   /// an answer, a question being spoken, or a pending reply.
-  Future<void> _announceImportantSign(ImportantSign sign, int session) async {
+  Future<void> _announceImportantSign(
+    ImportantSign sign,
+    int session, {
+    int attempt = 0,
+  }) async {
     final kind = sign.kind;
     if (!mounted ||
         session != _sessionId ||
         !_signAnnouncementsEnabled ||
         _speechMuted ||
-        _isStopping ||
-        _voiceSpeaking ||
+        _isStopping) {
+      return;
+    }
+    if (_voiceSpeaking ||
         _voiceUnderstanding ||
         _voiceState == VoiceInteractionState.transcribing ||
         _liveTranscript.trim().isNotEmpty) {
-      voiceTrace('sign $kind not announced: conversation busy');
-      return;
+      // Say it right after the current answer instead of dropping it; give
+      // up after about 10 s, when the sign may no longer be in front.
+      if (attempt >= 20) {
+        voiceTrace('sign $kind dropped: conversation stayed busy');
+        return;
+      }
+      if (attempt == 0) voiceTrace('sign $kind waiting for the answer');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      return _announceImportantSign(sign, session, attempt: attempt + 1);
     }
     final language = _effectiveInterfaceLanguage;
     final text = importantSignAnnouncement(
@@ -534,13 +551,17 @@ class _CameraScreenState extends State<CameraScreen>
         keywordActivationService.isListening) {
       return;
     }
-    // The bundled GigaSpeech keyword model has an English token vocabulary.
-    // Arabic and automatic bilingual activation therefore use the bounded
-    // private Whisper path, with the installed phone recognizer as fallback.
-    if (_speechLanguage != 'en' || _offlineWakeUnavailable) {
+    // One microphone owner for idle wake: the on-phone keyword model hears
+    // English "Start Assistant" instantly in every language setting, and in
+    // Arabic/automatic mode short utterances from the same stream are
+    // transcribed as Arabic and matched against the start phrases. Long
+    // room conversation is never sent. Whisper-only listening remains the
+    // fallback when the keyword model cannot run.
+    if (_offlineWakeUnavailable) {
       await _listenForStartCommand();
       return;
     }
+    final arabicCommands = _speechLanguage != 'en';
 
     _handsFreeArming = true;
     final session = _sessionId;
@@ -557,6 +578,9 @@ class _CameraScreenState extends State<CameraScreen>
             await _startAssistant();
           }
         },
+        onUtterance: arabicCommands
+            ? (wav) => _onIdleUtterance(wav, session)
+            : null,
         onError: (error) {
           if (!mounted || session != _sessionId) return;
           final guidance = VoiceInputFailureGuidance.from(
@@ -590,6 +614,49 @@ class _CameraScreenState extends State<CameraScreen>
       }
     } finally {
       _handsFreeArming = false;
+    }
+  }
+
+  bool _idleTranscribing = false;
+
+  /// A short utterance heard while idle (Arabic/automatic mode): ask the
+  /// recogniser for Arabic text and start only on a start phrase.
+  Future<void> _onIdleUtterance(Uint8List wav, int session) async {
+    if (_idleTranscribing ||
+        !mounted ||
+        session != _sessionId ||
+        _assistantActive ||
+        _isStarting) {
+      return;
+    }
+    _idleTranscribing = true;
+    final started = DateTime.now();
+    try {
+      final text = await speechService.transcribeCommand(wav, language: 'ar');
+      final action = text == null
+          ? null
+          : VoiceCommandProcessor.controlCommand(text);
+      voiceTrace(
+        'idle utterance ms=${DateTime.now().difference(started).inMilliseconds} '
+        'action=${action?.name ?? 'none'} text="${text ?? ''}"',
+      );
+      if (action == VoiceCommandAction.startAssistant &&
+          mounted &&
+          session == _sessionId &&
+          !_assistantActive &&
+          !_isStarting) {
+        _voiceRetryBudget.reset();
+        setState(() {
+          _voiceStatus = 'Starting assistant...';
+          _liveTranscript = '';
+        });
+        await keywordActivationService.stop();
+        await _startAssistant();
+      }
+    } catch (_) {
+      // Recogniser unavailable for this utterance; keep listening.
+    } finally {
+      _idleTranscribing = false;
     }
   }
 
@@ -1927,15 +1994,23 @@ class _CameraScreenState extends State<CameraScreen>
       if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
       setState(() => _currentLocation = location);
 
-      final answer = language == 'ar'
-          ? 'إحداثيات الجهاز هي ${location.latitude.toStringAsFixed(5)}، '
-                '${location.longitude.toStringAsFixed(5)}، بدقة تقريبية '
-                '${location.accuracyMeters.toStringAsFixed(0)} متر. '
-                'لا تتوفر تسمية للمكان من دون خدمة خرائط خارجية.'
-          : 'The device coordinates are ${location.latitude.toStringAsFixed(5)}, '
-                '${location.longitude.toStringAsFixed(5)}, with estimated accuracy '
-                '${location.accuracyMeters.toStringAsFixed(0)} meters. '
-                'A place name is unavailable without an external map service.';
+      String? place;
+      try {
+        place = await _placeNames.spokenPlace(
+          latitude: location.latitude,
+          longitude: location.longitude,
+          accuracyMeters: location.accuracyMeters,
+          language: language,
+        );
+      } catch (_) {
+        place = null;
+      }
+      if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
+      final answer =
+          place ??
+          (language == 'ar'
+              ? 'عرفت موقعك بس ما قدرت لاقي اسم المكان هلق. جرّب كمان شوي.'
+              : 'I have your position but could not find the place name right now. Try again in a moment.');
       await _speakVoiceAnswer(answer, language, session, turn);
     } catch (error) {
       if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
@@ -4409,106 +4484,33 @@ class _CameraScreenState extends State<CameraScreen>
 
   /// A caregiver asked to talk. Nothing is connected until the user presses
   /// Accept; the microphone is handed over from the assistant and back.
-  /// A caregiver asks to watch the live camera. Nothing is shared unless the
-  /// user presses Allow; the camera starts only through the user's choice.
+  /// A caregiver allowed to view the camera asks to watch: the person hears
+  /// who is watching, the share starts, and the camera turns on if it was
+  /// off (announced, never silent). A red bar with Stop stays on screen.
   Future<void> _onCameraRequest(CameraRequest request) async {
-    if (!mounted ||
-        _cameraRequestOpen ||
-        _incomingCallOpen ||
-        _sosOpen ||
-        _fallPromptOpen) {
-      return;
-    }
+    if (!mounted || _cameraRequestOpen) return;
     _cameraRequestOpen = true;
     final language = _effectiveInterfaceLanguage;
     final arabic = language == 'ar';
     final name = request.caregiverName;
-    voiceTrace('camera share requested');
-    try {
-      await speechService.stopSpeaking();
-    } catch (_) {}
-    await _cuePlayer.play(AssistantCueKind.started);
-    unawaited(
-      _sayNow(
-        arabic
-            ? '$name بدو يشوف الكاميرا تبعك. اضغط اسمح أو ارفض.'
-            : '$name wants to see your camera. Press Allow or Decline.',
-        language,
-      ),
-    );
-    if (!mounted) {
-      _cameraRequestOpen = false;
-      return;
-    }
-    final allowed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => PopScope(
-        canPop: false,
-        child: AlertDialog(
-          backgroundColor: const Color(0xFF1E293B),
-          title: Semantics(
-            liveRegion: true,
-            child: Text(
-              arabic
-                  ? '$name بدو يشوف الكاميرا'
-                  : '$name wants to see your camera',
-              style: const TextStyle(color: Colors.white, fontSize: 24),
-            ),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                arabic
-                    ? 'بيشوف اللي بتشوفه الكاميرا لحد ما توقف. الناس اللي حواليك كمان بيبينوا.'
-                    : 'They see what your camera sees until you stop. People around you are visible too.',
-                style: const TextStyle(color: Colors.white70, fontSize: 18),
-              ),
-              const SizedBox(height: 10),
-              _sosAction(arabic ? 'اسمح' : 'Allow', Icons.videocam, () {
-                Navigator.of(dialogContext).pop(true);
-              }),
-              _sosAction(arabic ? 'ارفض' : 'Decline', Icons.videocam_off, () {
-                Navigator.of(dialogContext).pop(false);
-              }),
-            ],
-          ),
-        ),
-      ),
-    );
-    _cameraRequestOpen = false;
+    voiceTrace('camera share requested (auto-accept)');
     try {
       await AccountService.instance.answerCameraRequest(
         request.caregiverId,
-        allowed == true,
+        true,
       );
     } catch (_) {
-      await _sayNow(
-        arabic
-            ? 'ما قدرت جاوب الطلب. جرب مرة تانية.'
-            : 'I could not answer the request. Try again.',
-        language,
-      );
+      _cameraRequestOpen = false;
       return;
     }
-    voiceTrace('camera share answered allowed=${allowed == true}');
-    if (allowed != true) {
-      await _sayNow(
-        arabic
-            ? 'تمام، ما شاركت الكاميرا.'
-            : 'Okay, the camera was not shared.',
-        language,
-      );
-      return;
-    }
+    await _cuePlayer.play(AssistantCueKind.started);
+    await _sayNow(
+      arabic ? '$name عم يشوف الكاميرا هلق.' : '$name can see your camera now.',
+      language,
+    );
+    _cameraRequestOpen = false;
     unawaited(_caregiverLive.refreshNow());
-    if (!_assistantActive && !_isStarting) {
-      await _sayNow(
-        arabic ? 'عم شغّل الكاميرا.' : 'Starting the camera.',
-        language,
-      );
+    if (mounted && !_assistantActive && !_isStarting && !_inCaregiverCall) {
       await _startAssistant();
     }
   }
@@ -4546,16 +4548,6 @@ class _CameraScreenState extends State<CameraScreen>
           ],
         ),
       );
-      if (before.isEmpty) {
-        unawaited(
-          _sayNow(
-            arabic
-                ? '$who عم يشوف الكاميرا هلق.'
-                : '$who is now watching your camera.',
-            language,
-          ),
-        );
-      }
     } else if (before.isNotEmpty) {
       unawaited(
         _sayNow(
@@ -4574,86 +4566,33 @@ class _CameraScreenState extends State<CameraScreen>
     _onCameraSharingChanged(const []);
   }
 
+  /// A linked caregiver with the calls permission calls: the person hears
+  /// who it is and the call connects by itself (the owner's choice: a blind
+  /// user should not have to find an Accept button). "End call" is a large
+  /// button and the call can be ended by the caregiver too. Calls only come
+  /// from caregivers the person allowed to call.
   Future<void> _onIncomingCall(IncomingCall call) async {
     if (!mounted || _incomingCallOpen || _inCaregiverCall) return;
     _incomingCallOpen = true;
     _handsFreeTimer?.cancel();
     final language = _effectiveInterfaceLanguage;
     final arabic = language == 'ar';
-    final name = call.caregiverName.trim();
-    voiceTrace('caregiver call ringing');
+    final name = call.caregiverName.trim().isEmpty
+        ? (arabic ? 'المرافق' : 'Your caregiver')
+        : call.caregiverName.trim();
+    voiceTrace('caregiver call ringing (auto-connect)');
     try {
       await speechService.stopSpeaking();
       await speechService.stopListening();
     } catch (_) {}
     await _cuePlayer.play(AssistantCueKind.started);
-    unawaited(
-      _sayNow(
-        arabic
-            ? '${name.isEmpty ? 'المسؤول عنك' : name} بدو يحكي معك. اضغط قبول أو رفض.'
-            : '${name.isEmpty ? 'Your caregiver' : name} wants to talk with you. Press Accept or Decline.',
-        language,
-      ),
+    await _sayNow(
+      arabic ? '$name عم يحكيك هلق.' : '$name is talking to you now.',
+      language,
     );
-    if (!mounted) {
-      _incomingCallOpen = false;
-      return;
-    }
-    final session = CaregiverCallSession(call);
-    Timer? watcher;
-    final accepted = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) {
-        // Close by itself if the caregiver gives up or the call times out.
-        watcher ??= Timer.periodic(const Duration(seconds: 3), (timer) async {
-          try {
-            final current = await AccountService.instance.call(call.id);
-            if ((current == null || current.finished) &&
-                dialogContext.mounted) {
-              timer.cancel();
-              Navigator.of(dialogContext).pop(false);
-            }
-          } catch (_) {}
-        });
-        return PopScope(
-          canPop: false,
-          child: AlertDialog(
-            backgroundColor: const Color(0xFF1E293B),
-            title: Semantics(
-              liveRegion: true,
-              child: Text(
-                arabic
-                    ? 'مكالمة من ${name.isEmpty ? 'المسؤول عنك' : name}'
-                    : 'Call from ${name.isEmpty ? 'your caregiver' : name}',
-                style: const TextStyle(color: Colors.white, fontSize: 24),
-              ),
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _sosAction(arabic ? 'قبول' : 'Accept', Icons.call, () {
-                  Navigator.of(dialogContext).pop(true);
-                }),
-                _sosAction(arabic ? 'رفض' : 'Decline', Icons.call_end, () {
-                  Navigator.of(dialogContext).pop(false);
-                }),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-    watcher?.cancel();
     _incomingCallOpen = false;
-    if (accepted != true) {
-      await session.decline();
-      voiceTrace('caregiver call declined');
-      _scheduleHandsFreeListening(const Duration(seconds: 1));
-      return;
-    }
-    await _runCaregiverCall(session, language);
+    if (!mounted) return;
+    await _runCaregiverCall(CaregiverCallSession(call), language);
   }
 
   Future<void> _runCaregiverCall(
@@ -4661,10 +4600,13 @@ class _CameraScreenState extends State<CameraScreen>
     String language,
   ) async {
     final arabic = language == 'ar';
-    final resumeAssistant = _assistantActive;
+    // While a caregiver watches the camera, the camera keeps running during
+    // the call (they see and talk); only listening and speech pause.
+    final keepCamera = _assistantActive && _cameraViewers.isNotEmpty;
+    final resumeAssistant = _assistantActive && !keepCamera;
     _inCaregiverCall = true;
     _caregiverCall = session;
-    if (_assistantActive) {
+    if (_assistantActive && !keepCamera) {
       await _stopAssistant(
         finalStatus: arabic ? 'مكالمة مع المسؤول' : 'Caregiver call',
       );

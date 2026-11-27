@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
@@ -26,6 +27,34 @@ Float32List pcm16LittleEndianToFloat(Uint8List bytes) {
     samples[index] = data.getInt16(index * 2, Endian.little) / 32768.0;
   }
   return samples;
+}
+
+/// A 16 kHz mono 16-bit WAV file around raw PCM.
+Uint8List wavFromPcm16(Uint8List pcm) {
+  final header = ByteData(44);
+  void ascii(int offset, String text) {
+    for (var index = 0; index < text.length; index++) {
+      header.setUint8(offset + index, text.codeUnitAt(index));
+    }
+  }
+
+  ascii(0, 'RIFF');
+  header.setUint32(4, 36 + pcm.length, Endian.little);
+  ascii(8, 'WAVE');
+  ascii(12, 'fmt ');
+  header.setUint32(16, 16, Endian.little);
+  header.setUint16(20, 1, Endian.little);
+  header.setUint16(22, 1, Endian.little);
+  header.setUint32(24, _sampleRate, Endian.little);
+  header.setUint32(28, _sampleRate * 2, Endian.little);
+  header.setUint16(32, 2, Endian.little);
+  header.setUint16(34, 16, Endian.little);
+  ascii(36, 'data');
+  header.setUint32(40, pcm.length, Endian.little);
+  return (BytesBuilder(copy: false)
+        ..add(header.buffer.asUint8List())
+        ..add(pcm))
+      .takeBytes();
 }
 
 /// Foreground-only, local keyword spotting for Start/Stop Assistant.
@@ -106,10 +135,112 @@ class KeywordActivationService {
     return paths;
   }
 
+  /// Finds "START ASSISTANT" / "STOP ASSISTANT" in one recorded utterance
+  /// (16 kHz mono 16-bit WAV). Runs on the phone in a few milliseconds, so
+  /// the English commands work in every language setting without waiting
+  /// for server transcription. Returns null when neither phrase is there.
+  Future<String?> spotInWav(Uint8List wav) async {
+    if (_disposed || wav.length <= 44) return null;
+    if (!await initialize()) return null;
+    final spotter = _spotter!;
+    final stream = spotter.createStream();
+    try {
+      final samples = pcm16LittleEndianToFloat(Uint8List.sublistView(wav, 44));
+      stream.acceptWaveform(samples: samples, sampleRate: _sampleRate);
+      stream.acceptWaveform(
+        samples: Float32List(_sampleRate ~/ 2),
+        sampleRate: _sampleRate,
+      );
+      stream.inputFinished();
+      while (spotter.isReady(stream)) {
+        spotter.decode(stream);
+        final keyword = spotter.getResult(stream).keyword.trim().toUpperCase();
+        if (keyword == 'START ASSISTANT' || keyword == 'STOP ASSISTANT') {
+          return keyword;
+        }
+      }
+      return null;
+    } finally {
+      stream.free();
+    }
+  }
+
+  // Short-utterance capture on the same microphone stream, for Arabic
+  // start commands (the keyword model only knows English sounds). Only
+  // utterances between 0.4 and 3.5 seconds are passed on: commands are
+  // short, and long room conversation is ignored instead of transcribed.
+  static const _speechDb = -42.0;
+  static const _chunkMs = 100;
+  final BytesBuilder _utterance = BytesBuilder(copy: false);
+  final List<Uint8List> _preRoll = [];
+  int _speechChunks = 0;
+  int _silentChunks = 0;
+  bool _inUtterance = false;
+  FutureOr<void> Function(Uint8List wav)? _onUtterance;
+
+  static double _levelDb(Uint8List bytes) {
+    final data = ByteData.sublistView(bytes);
+    final count = bytes.length ~/ 2;
+    if (count == 0) return -120;
+    var sum = 0.0;
+    for (var index = 0; index < count; index++) {
+      final value = data.getInt16(index * 2, Endian.little) / 32768.0;
+      sum += value * value;
+    }
+    final rms = math.sqrt(sum / count);
+    return rms <= 0 ? -120 : 20 * math.log(rms) / math.ln10;
+  }
+
+  void _segment(Uint8List bytes) {
+    final handler = _onUtterance;
+    if (handler == null) return;
+    final speech = _levelDb(bytes) >= _speechDb;
+    if (!_inUtterance) {
+      _preRoll.add(bytes);
+      if (_preRoll.length > 3) _preRoll.removeAt(0);
+      if (!speech) return;
+      _inUtterance = true;
+      _speechChunks = 0;
+      _silentChunks = 0;
+      _utterance.clear();
+      for (final chunk in _preRoll) {
+        _utterance.add(chunk);
+      }
+      _preRoll.clear();
+      return;
+    }
+    _utterance.add(bytes);
+    if (speech) {
+      _speechChunks++;
+      _silentChunks = 0;
+    } else {
+      _silentChunks++;
+    }
+    final lengthMs = _utterance.length ~/ 32;
+    if (lengthMs > 3500 + 800) {
+      // Too long for a command: drop it and wait for quiet.
+      _inUtterance = false;
+      _utterance.clear();
+      return;
+    }
+    if (_silentChunks * _chunkMs >= 700) {
+      _inUtterance = false;
+      final pcm = _utterance.takeBytes();
+      if (_speechChunks * _chunkMs >= 300) {
+        unawaited(Future.sync(() => handler(wavFromPcm16(pcm))));
+      }
+    }
+  }
+
   Future<void> start({
     required FutureOr<void> Function(String keyword) onKeyword,
     void Function(Object error)? onError,
+    FutureOr<void> Function(Uint8List wav)? onUtterance,
   }) async {
+    _onUtterance = onUtterance;
+    _inUtterance = false;
+    _preRoll.clear();
+    _utterance.clear();
     if (_disposed || _recording) return;
     try {
       if (!await initialize()) {
@@ -165,6 +296,7 @@ class KeywordActivationService {
       return;
     }
 
+    _segment(bytes);
     final samples = pcm16LittleEndianToFloat(bytes);
     if (samples.isEmpty) return;
     stream.acceptWaveform(samples: samples, sampleRate: _sampleRate);
@@ -180,6 +312,7 @@ class KeywordActivationService {
 
   Future<void> stop() async {
     _recording = false;
+    _onUtterance = null;
     final subscription = _audioSubscription;
     _audioSubscription = null;
     await subscription?.cancel();

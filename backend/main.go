@@ -89,6 +89,12 @@ func main() {
 		),
 	)
 	mux.Handle("/api/v1/mobile/preflight", protectedMobilePreflight)
+	mux.Handle("/api/v1/location/name", requireSecureTransport(
+		rateLimit(
+			newIPRateLimiter(30, time.Minute),
+			requireAuthentication(http.HandlerFunc(handlePlaceName)),
+		),
+	))
 
 	offerHandler := http.HandlerFunc(webrtcOfferHandler)
 	protectedOffer := requireSecureTransport(

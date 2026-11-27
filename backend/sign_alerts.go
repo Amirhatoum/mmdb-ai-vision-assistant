@@ -197,6 +197,19 @@ func newSignConfirmer(cooldown time.Duration) *signConfirmer {
 	}
 }
 
+// urgentSign: safety signs that are announced at the first clear reading.
+// The synthetic evaluation (tools/evaluate_sign_ocr.py, 198 images) had no
+// false alarm from a single reading, and waiting for a second scan made
+// "stop" and "exit" arrive seconds late. Other signs still need two scans.
+func urgentSign(kind signKind) bool {
+	base := signKind(strings.SplitN(string(kind), "|", 2)[0])
+	switch base {
+	case signStop, signNoEntry, signEmergencyExit, signCaution, signNoPedestrians:
+		return true
+	}
+	return false
+}
+
 // observe records one scan and returns a kind to announce, if any.
 func (c *signConfirmer) observe(kind signKind, found bool, now time.Time) (signKind, bool) {
 	if !found {
@@ -204,7 +217,7 @@ func (c *signConfirmer) observe(kind signKind, found bool, now time.Time) (signK
 	}
 	previous, seen := c.lastSeen[kind]
 	c.lastSeen[kind] = now
-	if !seen || now.Sub(previous) > c.confirmWindow {
+	if !urgentSign(kind) && (!seen || now.Sub(previous) > c.confirmWindow) {
 		return "", false
 	}
 	if announced, ok := c.lastAnnounced[kind]; ok && now.Sub(announced) < c.cooldown {
@@ -214,7 +227,9 @@ func (c *signConfirmer) observe(kind signKind, found bool, now time.Time) (signK
 	return kind, true
 }
 
-const signScanInterval = 4 * time.Second
+// signScanInterval: scans never overlap, so the real rate is also bounded
+// by OCR time.
+const signScanInterval = 1500 * time.Millisecond
 
 func (s *VisionSession) configureSigns(enabled bool, cooldownSeconds int) {
 	if cooldownSeconds <= 0 {

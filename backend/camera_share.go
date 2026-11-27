@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
+	"image/jpeg"
 	"net/http"
 	"strconv"
 	"sync"
@@ -117,6 +121,17 @@ func handleCaregiverCamera(
 		return
 	}
 	now := time.Now().UTC()
+	if len(rest) == 1 && rest[0] == "stream" {
+		if !methodAllowed(w, r, http.MethodGet) {
+			return
+		}
+		if cameraShareState(userID, actor, now) != "sharing" {
+			writeJSONError(w, http.StatusForbidden, "the person has not accepted camera sharing")
+			return
+		}
+		streamCameraFrames(w, r, store, actor, userID)
+		return
+	}
 	if len(rest) == 1 && rest[0] == "frame" {
 		if !methodAllowed(w, r, http.MethodGet) {
 			return
@@ -188,8 +203,9 @@ func handleCaregiverCamera(
 }
 
 // handleUserCamera: the person answers a request or stops sharing.
-//   POST camera/{caregiverId}/accept | decline, DELETE camera (stop all),
-//   DELETE camera/{caregiverId}.
+//
+//	POST camera/{caregiverId}/accept | decline, DELETE camera (stop all),
+//	DELETE camera/{caregiverId}.
 func handleUserCamera(
 	w http.ResponseWriter, r *http.Request, store accountStore, actor, role string, rest []string,
 	fail func(error),
@@ -258,4 +274,89 @@ func handleUserCamera(
 	default:
 		writeJSONError(w, http.StatusNotFound, "API route not found")
 	}
+}
+
+// streamCameraFrames sends the newest camera frame as a motion-JPEG stream
+// (multipart/x-mixed-replace), up to about 8 frames a second, until the
+// viewer leaves, the share ends or the permission is revoked (checked every
+// second). Frames come from the existing vision session.
+func streamCameraFrames(w http.ResponseWriter, r *http.Request, store accountStore, actor, userID string) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSONError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	const boundary = "mmdbframe"
+	w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary="+boundary)
+	w.Header().Set("Cache-Control", "no-store")
+	// Tell the dashboard's nginx not to buffer the stream.
+	w.Header().Set("X-Accel-Buffering", "no")
+	controller := http.NewResponseController(w)
+	_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	ticker := time.NewTicker(125 * time.Millisecond)
+	defer ticker.Stop()
+	var lastSent time.Time
+	lastCheck := time.Now()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+		}
+		now := time.Now().UTC()
+		if now.Sub(lastCheck) >= time.Second {
+			lastCheck = now
+			allowed, err := store.LinkAllows(r.Context(), actor, userID, "camera")
+			if err != nil || !allowed {
+				endCameraShare(userID, actor)
+				return
+			}
+			if cameraShareState(userID, actor, now) != "sharing" {
+				return
+			}
+		}
+		for _, session := range activeVisionSessions(userID) {
+			session.stateMu.RLock()
+			frame, capturedAt := session.latestFrame, session.latestFrameAt
+			session.stateMu.RUnlock()
+			if capturedAt.IsZero() || !capturedAt.After(lastSent) || now.Sub(capturedAt) > cameraFrameMaxAge {
+				continue
+			}
+			data, err := encodeLiveFrame(frame)
+			if err != nil {
+				continue
+			}
+			lastSent = capturedAt
+			// The server-wide 30 s write timeout would end the stream; extend
+			// the deadline frame by frame instead.
+			_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
+			header := fmt.Sprintf("--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", boundary, len(data))
+			if _, err := w.Write([]byte(header)); err != nil {
+				return
+			}
+			if _, err := w.Write(data); err != nil {
+				return
+			}
+			if _, err := w.Write([]byte("\r\n")); err != nil {
+				return
+			}
+			flusher.Flush()
+			break
+		}
+	}
+}
+
+// encodeLiveFrame: lighter JPEG than the analysis frames, for viewing.
+func encodeLiveFrame(frame RawFrame) ([]byte, error) {
+	if frame.Width <= 0 || frame.Height <= 0 || len(frame.Pixels) != frame.Width*frame.Height*3 {
+		return nil, errors.New("invalid raw frame")
+	}
+	var output bytes.Buffer
+	if err := jpeg.Encode(&output, BGRImage{frame: frame}, &jpeg.Options{Quality: 60}); err != nil {
+		return nil, err
+	}
+	return output.Bytes(), nil
 }

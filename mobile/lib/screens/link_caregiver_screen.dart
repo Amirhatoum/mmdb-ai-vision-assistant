@@ -716,8 +716,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
       if (p.shareMemories) t('الذكريات', 'memories'),
       if (p.sharePhotos) t('الصور', 'photos'),
       if (p.showActivity) t('إذا التطبيق شغال', 'activity'),
-      if (p.shareCamera)
-        t('الكاميرا المباشرة (بعد موافقتك)', 'live camera (after you say yes)'),
+      if (p.shareCamera) t('الكاميرا المباشرة', 'live camera'),
     ];
     if (items.isEmpty) {
       return t('ما بيشوف شي حالياً.', 'Sees nothing right now.');
@@ -898,8 +897,8 @@ class _PermissionsPageState extends State<_PermissionsPage> {
             _switch(
               t('مكالمات صوتية', 'Voice calls'),
               t(
-                'بيقدر يطلب مكالمة. إنت بتقبل أو بترفض كل مرة.',
-                'May request a call. You accept or decline each time.',
+                'بيقدر يحكيك. بتسمع مين عم يحكي، والمكالمة بتشتغل لحالها، وفيك تسكّرها.',
+                'They can talk to you. You hear who is calling, the call connects by itself, and you can end it.',
               ),
               _value.allowCalls,
               (v) => setState(() => _value = _value.copyWith(allowCalls: v)),
@@ -940,8 +939,8 @@ class _PermissionsPageState extends State<_PermissionsPage> {
             _switch(
               t('الكاميرا المباشرة', 'Live camera'),
               t(
-                'بيقدر يطلب يشوف الكاميرا. كل مرة بيسألك التلفون، وبتسمع إنو عم يتفرج.',
-                'They may ask to watch your camera. The phone asks you every time and tells you while they watch.',
+                'بيقدر يشوف الكاميرا بلا ما يسألك. بتسمع إنو عم يشوف، وفيك توقّف بأي وقت.',
+                'They can watch your camera without asking. You will hear when they start, and you can stop it at any time.',
               ),
               _value.shareCamera,
               (v) => setState(() => _value = _value.copyWith(shareCamera: v)),

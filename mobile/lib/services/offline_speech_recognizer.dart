@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -49,6 +50,11 @@ class OfflineSpeechRecognizer {
   );
   static const _maximumBytes = 2 * 1024 * 1024;
   static const maximumSpeechDuration = Duration(seconds: 12);
+
+  /// Optional on-phone check run on every captured utterance before it is
+  /// sent for transcription. When it returns a command text, that text is
+  /// the result and the server is not asked (fast English Start/Stop).
+  Future<String?> Function(Uint8List wav)? localCommandSpotter;
 
   final http.Client _client;
   final bool _ownsClient;
@@ -287,8 +293,27 @@ class OfflineSpeechRecognizer {
         onError(noSpeechMessage(language));
         return;
       }
+      final wav = await File(path).readAsBytes();
+      final spotter = localCommandSpotter;
+      if (spotter != null) {
+        String? command;
+        try {
+          command = await spotter(wav);
+        } catch (_) {
+          command = null;
+        }
+        if (generation != _generation) return;
+        if (command != null) {
+          voiceTrace(
+            'spotted locally context=$context command="$command" '
+            'ms=${DateTime.now().difference(finishedAt).inMilliseconds}',
+          );
+          onResult(command.toLowerCase());
+          return;
+        }
+      }
       final transcript = await transcribeWav(
-        await File(path).readAsBytes(),
+        wav,
         language: language,
         context: context,
         onStatus: onStatus,

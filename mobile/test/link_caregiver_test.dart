@@ -139,6 +139,15 @@ void main() {
       final spoken = await pump(tester);
       expect(find.text('Link a caregiver'), findsOneWidget);
       expect(find.text('No caregiver is linked yet.'), findsOneWidget);
+      // The primary path is one button; the caregiver-code box is a
+      // secondary, collapsed option.
+      expect(find.text('Create invitation code'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      final other = find.text("Other option: I have a caregiver's code");
+      await tester.ensureVisible(other);
+      await tester.tap(other);
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
 
       await tester.enterText(find.byType(TextField), 'aaaa-bbbb');
       await tester.ensureVisible(find.text('Link'));
@@ -168,6 +177,7 @@ void main() {
         'shareMemories': false,
         'sharePhotos': false,
         'showActivity': false,
+        'shareCamera': false,
       });
       expect(spoken.last, 'Linked. Maya is now your caregiver.');
       expect(find.text('Can see: emergency alerts'), findsOneWidget);

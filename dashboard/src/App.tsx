@@ -614,7 +614,7 @@ function Console({ token, userId, role, onLogout }: { token: string; userId: str
         {page === 'conversations' && <Conversations api={api} />}
         {page === 'settings' && <SettingsPage api={api} />}
         {page === 'people' && <CaregiverPeople />}
-        {page === 'link' && <LinkPerson />}
+        {page === 'link' && <LinkPerson onOpenPeople={() => setPage('people')} />}
         {page === 'account' && role && <AccountPage role={role} />}
       </main>
     </div>

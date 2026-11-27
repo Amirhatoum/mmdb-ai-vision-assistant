@@ -183,6 +183,42 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
 
   String _friendly(Object error) {
     final text = '$error';
+    if (text.contains('not right')) {
+      return t(
+        'الرمز مش صح. تأكد من الأحرف والأرقام وجرب مرة تانية.',
+        'This code is not right. Check the letters and numbers and try again.',
+      );
+    }
+    if (text.contains('has expired')) {
+      return t(
+        'انتهت صلاحية الرمز. اطلب من المرافق رمز جديد.',
+        'This code has expired. Ask your caregiver for a new code.',
+      );
+    }
+    if (text.contains('already used')) {
+      return t(
+        'هالرمز انستعمل قبل. كل رمز بيشتغل مرة وحدة.',
+        'This code was already used. Each code works once.',
+      );
+    }
+    if (text.contains('your own code')) {
+      return t(
+        'هيدا رمزك إنت. اعطيه لمرافقك ليكتبه باللوحة.',
+        'This is your own code. Give it to your caregiver to type on the dashboard.',
+      );
+    }
+    if (text.contains('other screen')) {
+      return t(
+        'هالرمز لازم ينكتب باللوحة مش هون.',
+        'This code must be typed on the dashboard, not here.',
+      );
+    }
+    if (text.contains('already linked')) {
+      return t(
+        'إنت مربوط بهالمرافق من قبل، أو في طلب ناطر موافقتك.',
+        'You are already linked to this caregiver, or a request is waiting for you.',
+      );
+    }
     if (text.contains('invalid or expired')) {
       return t(
         'الرمز غلط أو انتهت صلاحيته. اطلب رمز جديد.',
@@ -441,9 +477,17 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
                   ),
                 ),
             ],
-            _section(t('اعطي رمزي لمرافق', 'Give my code to a caregiver')),
+            _section(t('ربط مرافق جديد', 'Link a new caregiver')),
+            Text(
+              t(
+                '١. اضغط "اعمل رمز دعوة". ٢. اعطي الرمز لمرافقك، بيكتبه بلوحة المرافقين تحت "Link a person". ٣. بتسمع اسمه هون، وبتوافق أو بترفض.',
+                '1. Press "Create invitation code". 2. Give the code to your caregiver; they type it in the caregiver dashboard under "Link a person". 3. You will hear their name here and approve or reject.',
+              ),
+              style: const TextStyle(fontSize: 17, color: Color(0xFFC9D6E2)),
+            ),
+            const SizedBox(height: 12),
             _bigButton(
-              t('اعمل رمز ربط', 'Generate invitation code'),
+              t('اعمل رمز دعوة', 'Create invitation code'),
               Icons.vpn_key,
               _createCode,
             ),
@@ -520,43 +564,88 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
                 () => widget.speak(spellInvitationCode(invite.code)),
                 outlined: true,
               ),
+              if (pending.isEmpty)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    t(
+                      'ناطر مرافقك يكتب الرمز… بس يكتبه بتسمع اسمه.',
+                      'Waiting for your caregiver to type the code… You will hear their name when they do.',
+                    ),
+                    style: const TextStyle(
+                      fontSize: 17,
+                      color: Color(0xFFFFF7B8),
+                    ),
+                  ),
+                ),
             ],
-            _section(t('عندي رمز من مرافق', 'I have a code from a caregiver')),
-            Semantics(
-              textField: true,
-              label: t('رمز المرافق', 'Caregiver code'),
-              child: TextField(
-                controller: _codeInput,
-                textCapitalization: TextCapitalization.characters,
-                autocorrect: false,
-                enableSuggestions: false,
-                maxLength: 9,
-                style: const TextStyle(
-                  fontSize: 26,
-                  letterSpacing: 3,
-                  color: Colors.white,
-                  fontFamily: 'monospace',
-                ),
-                decoration: InputDecoration(
-                  labelText: t('رمز المرافق', 'Caregiver code'),
-                  hintText: 'XXXX-XXXX',
-                  counterText: '',
-                ),
-                onSubmitted: _redeem,
-              ),
-            ),
             const SizedBox(height: 12),
-            if (widget.listenForCode != null)
-              _bigButton(
-                t('قول الرمز بصوتك', 'Say the code'),
-                Icons.mic,
-                _listenForCode,
-                outlined: true,
+            Theme(
+              // Keyed so the option stays open when a message appears above it.
+              key: const ValueKey('caregiver-code-option'),
+              data: Theme.of(context)
+                  .copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                maintainState: true,
+                tilePadding: EdgeInsets.zero,
+                collapsedIconColor: Colors.white,
+                iconColor: Colors.white,
+                title: Text(
+                  t(
+                    'خيار تاني: عندي رمز من مرافق',
+                    "Other option: I have a caregiver's code",
+                  ),
+                  style: const TextStyle(fontSize: 18, color: Colors.white),
+                ),
+                subtitle: Text(
+                  t(
+                    'بس إذا المرافق عمل رمز من اللوحة وقرالك ياه.',
+                    'Only if your caregiver made a code on the dashboard and read it to you.',
+                  ),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    color: Color(0xFF91A7BA),
+                  ),
+                ),
+                children: [
+                  Semantics(
+                    textField: true,
+                    label: t('رمز المرافق', 'Caregiver code'),
+                    child: TextField(
+                      controller: _codeInput,
+                      textCapitalization: TextCapitalization.characters,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      maxLength: 9,
+                      style: const TextStyle(
+                        fontSize: 26,
+                        letterSpacing: 3,
+                        color: Colors.white,
+                        fontFamily: 'monospace',
+                      ),
+                      decoration: InputDecoration(
+                        labelText: t('رمز المرافق', 'Caregiver code'),
+                        hintText: 'XXXX-XXXX',
+                        counterText: '',
+                      ),
+                      onSubmitted: _redeem,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (widget.listenForCode != null)
+                    _bigButton(
+                      t('قول الرمز بصوتك', 'Say the code'),
+                      Icons.mic,
+                      _listenForCode,
+                      outlined: true,
+                    ),
+                  _bigButton(
+                    t('اربط', 'Link'),
+                    Icons.link,
+                    () => _redeem(_codeInput.text),
+                  ),
+                ],
               ),
-            _bigButton(
-              t('اربط', 'Link'),
-              Icons.link,
-              () => _redeem(_codeInput.text),
             ),
             _section(t('المرافقين المربوطين', 'Linked caregivers')),
             if (_loaded && active.isEmpty)
@@ -627,6 +716,8 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
       if (p.shareMemories) t('الذكريات', 'memories'),
       if (p.sharePhotos) t('الصور', 'photos'),
       if (p.showActivity) t('إذا التطبيق شغال', 'activity'),
+      if (p.shareCamera)
+        t('الكاميرا المباشرة (بعد موافقتك)', 'live camera (after you say yes)'),
     ];
     if (items.isEmpty) {
       return t('ما بيشوف شي حالياً.', 'Sees nothing right now.');
@@ -845,6 +936,15 @@ class _PermissionsPageState extends State<_PermissionsPage> {
               _value.sharePhotos,
               (v) => setState(() => _value = _value.copyWith(sharePhotos: v)),
               enabled: _value.shareMemories,
+            ),
+            _switch(
+              t('الكاميرا المباشرة', 'Live camera'),
+              t(
+                'بيقدر يطلب يشوف الكاميرا. كل مرة بيسألك التلفون، وبتسمع إنو عم يتفرج.',
+                'They may ask to watch your camera. The phone asks you every time and tells you while they watch.',
+              ),
+              _value.shareCamera,
+              (v) => setState(() => _value = _value.copyWith(shareCamera: v)),
             ),
             const SizedBox(height: 18),
             SizedBox(

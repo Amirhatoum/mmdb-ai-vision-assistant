@@ -31,11 +31,12 @@ export type LinkPermissions = {
   shareMemories: boolean
   sharePhotos: boolean
   showActivity: boolean
+  shareCamera: boolean
 }
 
 export const noPermissions: LinkPermissions = {
   shareLocation: false, liveLocation: false, sosAlerts: false, allowCalls: false,
-  shareMemories: false, sharePhotos: false, showActivity: false,
+  shareMemories: false, sharePhotos: false, showActivity: false, shareCamera: false,
 }
 
 export function permissionsOf(value: Partial<LinkPermissions>): LinkPermissions {
@@ -43,7 +44,7 @@ export function permissionsOf(value: Partial<LinkPermissions>): LinkPermissions 
     shareLocation: value.shareLocation === true, liveLocation: value.liveLocation === true,
     sosAlerts: value.sosAlerts === true, allowCalls: value.allowCalls === true,
     shareMemories: value.shareMemories === true, sharePhotos: value.sharePhotos === true,
-    showActivity: value.showActivity === true,
+    showActivity: value.showActivity === true, shareCamera: value.shareCamera === true,
   }
 }
 
@@ -174,6 +175,16 @@ export const accountApi = {
   acceptInvite: (code: string) => send<{ linkId: string }>('/account/links/accept', 'POST', { code }),
   setPermissions: (id: string, permissions: LinkPermissions) =>
     send<{ status: string }>(`/account/links/${encodeURIComponent(id)}/permissions`, 'PUT', permissions),
+  linkStatus: (id: string) =>
+    send<{ linkId: string; status: 'pending' | 'active' | 'declined' | 'removed' }>(`/account/links/${encodeURIComponent(id)}/status`),
+  cameraState: (userId: string) =>
+    send<{ state: 'none' | 'requested' | 'sharing' | 'declined'; cameraOn: boolean }>(
+      `/account/caregiver/users/${encodeURIComponent(userId)}/camera`),
+  requestCamera: (userId: string) =>
+    send<{ state: string }>(`/account/caregiver/users/${encodeURIComponent(userId)}/camera`, 'POST'),
+  stopCamera: (userId: string) =>
+    send<{ state: string }>(`/account/caregiver/users/${encodeURIComponent(userId)}/camera`, 'DELETE'),
+  cameraFrameUrl: (userId: string) => `${API_ROOT}/account/caregiver/users/${encodeURIComponent(userId)}/camera/frame`,
   rejectLink: (id: string) => send<{ status: string }>(`/account/links/${encodeURIComponent(id)}/reject`, 'POST'),
   caregiverCode: () => send<{ active: boolean; expiresAt?: string }>('/account/links/caregiver-code'),
   createCaregiverCode: () => send<{ code: string; expiresAt: string }>('/account/links/caregiver-code', 'POST'),

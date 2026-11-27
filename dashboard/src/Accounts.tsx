@@ -17,6 +17,7 @@ import {
   type SharedLocation,
   type SignInResult,
 } from './accountApi'
+import { ApiError } from './api'
 
 function message(error: unknown) {
   return error instanceof Error ? error.message : 'The request could not be completed.'
@@ -361,7 +362,7 @@ export function CaregiverPeople() {
       <div className="page-heading"><div><p className="eyebrow">Caregiver</p><h2 id="people-title">People you support</h2></div></div>
       {error && <p className="error-banner" role="alert">{error}</p>}
       {loaded && users.length === 0 && (
-        <div className="empty-state"><p>No linked people yet. Ask the person to create an invitation code in the MMDB Vision app (Settings → Caregivers), then enter it under “Link a person”.</p></div>
+        <div className="empty-state"><p>No linked people yet. Ask the person to open More → Link a caregiver (ربط مرافق) in the MMDB Vision app and create an invitation code, then enter it under “Link a person”.</p></div>
       )}
       <div className="card-list">
         {users.map((user) => {
@@ -406,6 +407,7 @@ export function CaregiverPeople() {
                 ) : <p className="muted-line">Location sharing is allowed, but the phone has not sent a location yet.</p>
               ) : <p className="muted-line">This person has not shared their location with you.</p>}
               <CallControl user={user} />
+              {user.permissions?.shareCamera && <LiveCamera user={user} />}
               {user.permissions?.shareMemories && <SharedMemories user={user} />}
             </article>
           )
@@ -424,8 +426,119 @@ export function describePermissions(permissions?: LinkPermissions) {
     permissions.showActivity && 'activity',
     permissions.shareMemories && 'saved memories',
     permissions.sharePhotos && 'saved photos',
+    permissions.shareCamera && 'live camera (asks each time)',
   ].filter(Boolean)
   return items.length === 0 ? 'nothing yet' : items.join(', ')
+}
+
+// Live camera: the caregiver asks, the person says yes on the phone, then
+// the newest camera frame is fetched a few times a second. The phone shows
+// and announces that the camera is shared; either side can stop.
+export function LiveCamera({ user }: { user: LinkedUser }) {
+  const [state, setState] = useState<'none' | 'requested' | 'sharing' | 'declined'>('none')
+  const [frame, setFrame] = useState<string | null>(null)
+  const [note, setNote] = useState('')
+  const [fps, setFps] = useState(0)
+  const frameRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (state !== 'requested' && state !== 'sharing') return
+    let stopped = false
+    const timer = window.setInterval(() => {
+      accountApi.cameraState(user.userId).then((current) => {
+        if (!stopped) setState(current.state)
+      }).catch(() => undefined)
+    }, 2000)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [state, user.userId])
+
+  useEffect(() => {
+    if (state !== 'sharing') return
+    let stopped = false
+    let count = 0
+    const started = performance.now()
+    const next = async () => {
+      while (!stopped) {
+        try {
+          const response = await fetch(accountApi.cameraFrameUrl(user.userId), { cache: 'no-store', credentials: 'same-origin' })
+          if (response.ok) {
+            const url = URL.createObjectURL(await response.blob())
+            if (frameRef.current) URL.revokeObjectURL(frameRef.current)
+            frameRef.current = url
+            if (!stopped) {
+              setFrame(url)
+              setNote('')
+              count += 1
+              setFps(Math.round((count / ((performance.now() - started) / 1000)) * 10) / 10)
+            }
+          } else if (response.status === 404) {
+            setNote('The camera is off. The person needs to start the assistant.')
+            await new Promise((resolve) => window.setTimeout(resolve, 1500))
+          } else {
+            setNote('Camera sharing ended.')
+            setState('none')
+            return
+          }
+        } catch {
+          await new Promise((resolve) => window.setTimeout(resolve, 1500))
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 200))
+      }
+    }
+    void next()
+    return () => {
+      stopped = true
+    }
+  }, [state, user.userId])
+
+  useEffect(() => () => {
+    if (frameRef.current) URL.revokeObjectURL(frameRef.current)
+  }, [])
+
+  async function request() {
+    try {
+      const result = await accountApi.requestCamera(user.userId)
+      setState(result.state as 'requested' | 'sharing')
+      setNote('')
+    } catch (requestError) {
+      setNote(message(requestError))
+    }
+  }
+
+  async function stop() {
+    try {
+      await accountApi.stopCamera(user.userId)
+    } finally {
+      setState('none')
+      setFrame(null)
+    }
+  }
+
+  return (
+    <div className="live-camera">
+      {state === 'none' || state === 'declined' ? (
+        <>
+          {state === 'declined' && <p className="muted-line" role="status">{user.name} declined camera sharing.</p>}
+          <button className="primary-button" type="button" onClick={() => void request()}>View live camera</button>
+        </>
+      ) : (
+        <>
+          {state === 'requested' && <p className="notice-banner" role="status">Waiting for {user.name} to accept on the phone…</p>}
+          {state === 'sharing' && (
+            <figure>
+              {frame ? <img src={frame} alt={`Live camera of ${user.name}`} /> : <div className="empty-state"><p>Connecting…</p></div>}
+              <figcaption>Live camera, about {fps} frames per second. {user.name} hears that you are watching and can stop at any time.</figcaption>
+            </figure>
+          )}
+          <button className="danger-button" type="button" onClick={() => void stop()}>Stop camera</button>
+        </>
+      )}
+      {note && <p className="muted-line" role="status">{note}</p>}
+    </div>
+  )
 }
 
 function SharedMemories({ user }: { user: LinkedUser }) {
@@ -463,41 +576,93 @@ function SharedMemories({ user }: { user: LinkedUser }) {
   )
 }
 
-export function LinkPerson() {
+type RequestState = { linkId: string; status: string; name?: string }
+
+export function LinkPerson({ onOpenPeople }: { onOpenPeople?: () => void } = {}) {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [done, setDone] = useState(false)
+  const [request, setRequest] = useState<RequestState | null>(null)
+
+  // Follow the request until the person approves or declines it on the phone.
+  const pendingId = request?.status === 'pending' ? request.linkId : undefined
+  useEffect(() => {
+    if (!pendingId) return
+    let stopped = false
+    const check = async () => {
+      try {
+        const [status, { links }] = await Promise.all([accountApi.linkStatus(pendingId), accountApi.links()])
+        const name = links.find((link) => link.id === pendingId)?.userName
+        if (!stopped) setRequest((current) => current && current.linkId === pendingId
+          ? { ...current, status: status.status, name: name ?? current.name }
+          : current)
+      } catch {
+        // keep waiting; the next check retries
+      }
+    }
+    void check()
+    const timer = window.setInterval(() => void check(), 4000)
+    return () => {
+      stopped = true
+      window.clearInterval(timer)
+    }
+  }, [pendingId])
 
   async function submit(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
     setError('')
     try {
-      await accountApi.acceptInvite(code)
-      setDone(true)
+      const result = await accountApi.acceptInvite(code)
+      setRequest({ linkId: result.linkId, status: 'pending' })
       setCode('')
     } catch (requestError) {
-      setError(message(requestError))
+      setError(requestError instanceof ApiError && requestError.status === 429
+        ? 'Too many wrong codes. Wait 15 minutes, then try again.'
+        : message(requestError))
     } finally {
       setBusy(false)
     }
   }
 
+  const who = request?.name ?? 'The person'
   return (
     <section aria-labelledby="link-title">
       <div className="page-heading"><div><p className="eyebrow">Caregiver</p><h2 id="link-title">Link a person</h2></div></div>
       <div className="panel narrow-panel">
-        <p>The person creates an 8-character invitation code in the MMDB Vision app. Enter it here. They then approve you on their phone and choose whether you may see their location or call them.</p>
+        <ol className="link-steps">
+          <li>On the person's phone: <strong>More → Link a caregiver (ربط مرافق) → Create invitation code</strong>.</li>
+          <li>Type that code below and press <strong>Link</strong>.</li>
+          <li>The person hears your name and approves you on the phone, choosing what you may see.</li>
+        </ol>
         {error && <p className="error-banner" role="alert">{error}</p>}
-        {done && <p className="success-banner" role="status">Request sent. It becomes active once the person approves it on their phone.</p>}
-        <form onSubmit={submit} className="inline-form">
-          <label htmlFor="invite-code">Invitation code</label>
-          <input id="invite-code" autoComplete="off" spellCheck={false} required value={code} onChange={(event) => setCode(event.target.value)} placeholder="XXXX-XXXX" />
-          <button className="primary-button" disabled={busy} type="submit">{busy ? 'Linking…' : 'Link'}</button>
-        </form>
+        {request?.status === 'pending' && (
+          <p className="notice-banner" role="status">Request sent{request.name ? ` to ${request.name}` : ''}. Waiting for approval on their phone…</p>
+        )}
+        {request?.status === 'active' && (
+          <div className="success-banner" role="status">
+            <p>{who} approved you. You are now linked.</p>
+            {onOpenPeople && <button className="primary-button" type="button" onClick={onOpenPeople}>Open People</button>}
+          </div>
+        )}
+        {request?.status === 'declined' && (
+          <p className="error-banner" role="alert">{who} declined the request. Nothing was shared.</p>
+        )}
+        {request?.status === 'removed' && (
+          <p className="error-banner" role="alert">This link was removed.</p>
+        )}
+        {request?.status !== 'pending' && (
+          <form onSubmit={submit} className="inline-form">
+            <label htmlFor="invite-code">Code from the person's phone</label>
+            <input id="invite-code" autoComplete="off" spellCheck={false} required value={code} onChange={(event) => setCode(event.target.value)} placeholder="XXXX-XXXX" />
+            <button className="primary-button" disabled={busy} type="submit">{busy ? 'Linking…' : 'Link'}</button>
+          </form>
+        )}
       </div>
-      <CaregiverCode />
+      <details className="panel narrow-panel secondary-option">
+        <summary>Other option: the person types your code on the phone</summary>
+        <CaregiverCode />
+      </details>
     </section>
   )
 }
@@ -535,9 +700,8 @@ function CaregiverCode() {
   }
 
   return (
-    <div className="panel narrow-panel">
-      <h3>Or give the person your code</h3>
-      <p>Create a code and read it to the person. They enter it in the MMDB Vision app under “Link a caregiver” (ربط مرافق), then approve you and choose what you may see. The code works once and expires after 30 minutes.</p>
+    <div>
+      <p>Only if the person cannot read their phone's code to you. Create a code here and read it to them. On the phone they open <strong>Link a caregiver (ربط مرافق)</strong> and type it under “I have a caregiver's code”. Do not type this code on this page. It works once and expires after 30 minutes.</p>
       {error && <p className="error-banner" role="alert">{error}</p>}
       {code && (
         <p role="status">Your code: <strong className="recovery-code inline" aria-label={code.code.replace('-', '').split('').join(' ')}>{code.code}</strong> (valid until {when(code.expiresAt)})</p>
@@ -559,6 +723,7 @@ const permissionLabels: [keyof LinkPermissions, string][] = [
   ['showActivity', 'Activity'],
   ['shareMemories', 'Saved memories'],
   ['sharePhotos', 'Saved photos'],
+  ['shareCamera', 'Live camera (asks on the phone each time)'],
 ]
 
 // ---------------------------------------------------------- account page

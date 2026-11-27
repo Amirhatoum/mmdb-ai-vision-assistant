@@ -14,7 +14,9 @@ class CaregiverLiveService {
   CaregiverLiveService({
     AccountService? accounts,
     LocationService? location,
-    this.interval = const Duration(seconds: 30),
+    // Short enough that a call or camera request reaches the phone within a
+    // few seconds; each tick is one small request to the local backend.
+    this.interval = const Duration(seconds: 5),
   }) : _accounts = accounts ?? AccountService.instance,
        _location = location ?? LocationService();
 
@@ -32,6 +34,14 @@ class CaregiverLiveService {
 
   /// Called once per new ringing call.
   void Function(IncomingCall call)? onIncomingCall;
+
+  /// Called once per new camera request from a caregiver.
+  void Function(CameraRequest request)? onCameraRequest;
+
+  /// Called when the list of caregivers watching the camera changes.
+  void Function(List<String> names)? onCameraSharingChanged;
+  String? _announcedCameraRequest;
+  List<String> _cameraSharing = const [];
 
   bool get enabled =>
       _accounts.mode == AuthMode.account &&
@@ -56,6 +66,9 @@ class CaregiverLiveService {
     _locationSentAt = null;
   }
 
+  /// Checks for calls, camera requests and sharing changes right away.
+  Future<void> refreshNow() => tick();
+
   bool _anyLiveLocation = false;
   DateTime? _locationSentAt;
 
@@ -70,6 +83,18 @@ class CaregiverLiveService {
           call.id != _announcedCallId) {
         _announcedCallId = call.id;
         onIncomingCall?.call(call);
+      }
+      final cameraRequest = _accounts.pendingCameraRequest;
+      if (cameraRequest == null) {
+        _announcedCameraRequest = null;
+      } else if (cameraRequest.caregiverId != _announcedCameraRequest) {
+        _announcedCameraRequest = cameraRequest.caregiverId;
+        onCameraRequest?.call(cameraRequest);
+      }
+      final sharing = _accounts.cameraSharingWith;
+      if (sharing.join('|') != _cameraSharing.join('|')) {
+        _cameraSharing = sharing;
+        onCameraSharingChanged?.call(sharing);
       }
       final now = DateTime.now();
       if (_linksCheckedAt == null ||

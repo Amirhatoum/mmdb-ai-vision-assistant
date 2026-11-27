@@ -258,3 +258,12 @@ dd { margin: 0; }
 .memory-list li { display: flex; gap: 12px; align-items: center; }
 .memory-list img { border-radius: 8px; object-fit: cover; }
 .memory-list .no-photo { width: 96px; height: 72px; border-radius: 8px; display: grid; place-items: center; font-size: 12px; opacity: .7; border: 1px dashed currentColor; text-align: center; }
+
+.notice-banner { border: 1px solid #6b6a2a; background: #2f2e10; color: #fff7b8; padding: .85rem 1rem; border-radius: .75rem; margin: .75rem 0; }
+.link-steps { margin: 0 0 1rem 1.25rem; padding: 0; line-height: 1.6; }
+.secondary-option summary { cursor: pointer; font-weight: 600; }
+.secondary-option[open] summary { margin-bottom: .75rem; }
+.live-camera { margin-top: .75rem; }
+.live-camera figure { margin: .5rem 0; }
+.live-camera img { width: 100%; max-width: 640px; border-radius: .75rem; background: #000; display: block; }
+.live-camera figcaption { font-size: .9rem; opacity: .8; margin-top: .35rem; }

@@ -66,3 +66,36 @@ it('describes permissions in plain words', () => {
   expect(describePermissions({ ...noPermissions, liveLocation: true, shareLocation: true, shareMemories: true }))
     .toBe('live location, saved memories')
 })
+
+it('primary flow: code from the phone, waits for approval, then offers People', async () => {
+  let approved = false
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const key = `${init?.method ?? 'GET'} ${String(input)}`
+    if (key === 'GET /api/v1/account/links/caregiver-code') return json({ active: false })
+    if (key === 'POST /api/v1/account/links/accept') {
+      const code = JSON.parse(String(init?.body)).code
+      if (code === 'MINE-2345') {
+        return json({ error: 'This is your own code. Give it to the other person; you cannot link to yourself.', reason: 'own_code' }, 409)
+      }
+      return json({ linkId: 'l9', status: 'pending' })
+    }
+    if (key === 'GET /api/v1/account/links/l9/status') return json({ linkId: 'l9', status: approved ? 'active' : 'pending' })
+    if (key === 'GET /api/v1/account/links') return json({ links: [{ id: 'l9', userId: 'u', userName: 'Rana', status: 'pending', createdAt: '' }] })
+    return json({ error: 'unexpected' }, 404)
+  })
+  const openPeople = vi.fn()
+  render(<LinkPerson onOpenPeople={openPeople} />)
+  const input = screen.getByLabelText("Code from the person's phone")
+  fireEvent.change(input, { target: { value: 'MINE-2345' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('This is your own code')
+
+  fireEvent.change(input, { target: { value: 'ABCD-2345' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+  expect(await screen.findByText(/Request sent to Rana\. Waiting for approval/)).toBeInTheDocument()
+  approved = true
+  fireEvent.click(await screen.findByText(/Request sent to Rana/))
+  expect(await screen.findByText('Rana approved you. You are now linked.', {}, { timeout: 6000 })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Open People' }))
+  expect(openPeople).toHaveBeenCalled()
+}, 10000)

@@ -96,6 +96,10 @@ class LinkPermissions {
   final bool sharePhotos;
   final bool showActivity;
 
+  /// The caregiver may ask to watch the live camera; the user still says
+  /// yes on the phone for every viewing.
+  final bool shareCamera;
+
   const LinkPermissions({
     this.shareLocation = false,
     this.liveLocation = false,
@@ -104,6 +108,7 @@ class LinkPermissions {
     this.shareMemories = false,
     this.sharePhotos = false,
     this.showActivity = false,
+    this.shareCamera = false,
   });
 
   /// What the approval screen suggests: emergency alerts only.
@@ -117,6 +122,7 @@ class LinkPermissions {
     shareMemories: json['shareMemories'] == true,
     sharePhotos: json['sharePhotos'] == true,
     showActivity: json['showActivity'] == true,
+    shareCamera: json['shareCamera'] == true,
   );
 
   Map<String, bool> toJson() => {
@@ -127,6 +133,7 @@ class LinkPermissions {
     'shareMemories': shareMemories,
     'sharePhotos': shareMemories && sharePhotos,
     'showActivity': showActivity,
+    'shareCamera': shareCamera,
   };
 
   LinkPermissions copyWith({
@@ -137,6 +144,7 @@ class LinkPermissions {
     bool? shareMemories,
     bool? sharePhotos,
     bool? showActivity,
+    bool? shareCamera,
   }) => LinkPermissions(
     shareLocation: shareLocation ?? this.shareLocation,
     liveLocation: liveLocation ?? this.liveLocation,
@@ -145,6 +153,7 @@ class LinkPermissions {
     shareMemories: shareMemories ?? this.shareMemories,
     sharePhotos: sharePhotos ?? this.sharePhotos,
     showActivity: showActivity ?? this.showActivity,
+    shareCamera: shareCamera ?? this.shareCamera,
   );
 }
 
@@ -596,14 +605,39 @@ class AccountService {
 
   // ------------------------------------------------- presence and location
 
+  /// From the latest heartbeat: a caregiver asking to see the camera.
+  CameraRequest? pendingCameraRequest;
+
+  /// From the latest heartbeat: caregivers currently watching the camera.
+  List<String> cameraSharingWith = const [];
+
   Future<IncomingCall?> heartbeat({required bool assistantActive}) async {
     final payload = await authorized(
       'POST',
       '/account/presence',
       body: {'assistantActive': assistantActive},
     );
+    pendingCameraRequest = CameraRequest.fromJson(payload['cameraRequest']);
+    final sharing = payload['cameraSharingWith'];
+    cameraSharingWith = sharing is List
+        ? [
+            for (final entry in sharing)
+              if (entry is Map && entry['caregiverName'] is String)
+                entry['caregiverName'] as String,
+          ]
+        : const [];
     return IncomingCall.fromJson(payload['call']);
   }
+
+  Future<void> answerCameraRequest(String caregiverId, bool accept) =>
+      authorized(
+        'POST',
+        '/account/camera/$caregiverId/${accept ? 'accept' : 'decline'}',
+      );
+
+  /// Stops every camera share at once (the user's Stop button, or the
+  /// assistant stopping).
+  Future<void> stopCameraSharing() => authorized('DELETE', '/account/camera');
 
   Future<bool> shareLocation(
     double latitude,
@@ -680,4 +714,23 @@ class AccountService {
 
   Future<void> endCall(String id) =>
       authorized('POST', '/account/calls/$id/end');
+}
+
+/// A linked caregiver asking to watch the live camera.
+class CameraRequest {
+  const CameraRequest({required this.caregiverId, required this.caregiverName});
+
+  final String caregiverId;
+  final String caregiverName;
+
+  static CameraRequest? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final id = value['caregiverId'];
+    final name = value['caregiverName'];
+    if (id is! String || id.isEmpty) return null;
+    return CameraRequest(
+      caregiverId: id,
+      caregiverName: name is String && name.isNotEmpty ? name : 'Caregiver',
+    );
+  }
 }

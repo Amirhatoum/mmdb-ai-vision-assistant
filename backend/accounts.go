@@ -805,6 +805,9 @@ func handleAccountAPI(w http.ResponseWriter, r *http.Request, actor, path string
 		}
 		handleCaregiverOverview(w, r, store, actor, parts[1:], fail)
 
+	case len(parts) >= 1 && parts[0] == "map":
+		handleMapTile(w, r, parts[1:])
+
 	case len(parts) >= 1 && parts[0] == "camera":
 		handleUserCamera(w, r, store, actor, role, parts[1:], fail)
 

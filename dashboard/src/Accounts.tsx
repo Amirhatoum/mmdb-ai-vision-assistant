@@ -142,16 +142,17 @@ const ZOOM = 16
 
 export function LocationMap({ location, label }: { location: SharedLocation; label: string }) {
   const { x, y } = tileFor(location.latitude, location.longitude, ZOOM)
-  const baseX = Math.floor(x) - 1
+  // Five columns so the map fills wide screens; the viewport clips the rest.
+  const baseX = Math.floor(x) - 2
   const baseY = Math.floor(y) - 1
   const markerLeft = (x - baseX) * TILE
   const markerTop = (y - baseY) * TILE
   const tiles = []
   for (let row = 0; row < 3; row += 1) {
-    for (let column = 0; column < 3; column += 1) {
+    for (let column = 0; column < 5; column += 1) {
       tiles.push(
         <img key={`${row}-${column}`} alt="" draggable={false} referrerPolicy="no-referrer"
-          src={`https://${'abcd'[(baseX + column + baseY + row) % 4]}.basemaps.cartocdn.com/rastertiles/voyager/${ZOOM}/${baseX + column}/${baseY + row}.png`}
+          src={`/api/v1/account/map/${ZOOM}/${baseX + column}/${baseY + row}.png`}
           style={{ left: column * TILE - markerLeft, top: row * TILE - markerTop }} />,
       )
     }
@@ -165,7 +166,7 @@ export function LocationMap({ location, label }: { location: SharedLocation; lab
       </div>
       <figcaption>
         <a href={link} target="_blank" rel="noreferrer noopener">Open in OpenStreetMap</a>
-        <span>© OpenStreetMap contributors © CARTO</span>
+        <span>Map data © OpenStreetMap contributors</span>
       </figcaption>
     </figure>
   )
@@ -362,7 +363,7 @@ export function CaregiverPeople() {
       <div className="page-heading"><div><p className="eyebrow">Caregiver</p><h2 id="people-title">People you support</h2></div></div>
       {error && <p className="error-banner" role="alert">{error}</p>}
       {loaded && users.length === 0 && (
-        <div className="empty-state"><p>No linked people yet. Ask the person to open More → Link a caregiver (ربط مرافق) in the MMDB Vision app and create an invitation code, then enter it under “Link a person”.</p></div>
+        <div className="empty-state"><p>No linked people yet. Ask the person to open Settings → Link a caregiver (ربط مرافق) in the MMDB Vision app and create an invitation code, then enter it under “Link a person”.</p></div>
       )}
       <div className="card-list">
         {users.map((user) => {
@@ -406,8 +407,10 @@ export function CaregiverPeople() {
                   </>
                 ) : <p className="muted-line">Location sharing is allowed, but the phone has not sent a location yet.</p>
               ) : <p className="muted-line">This person has not shared their location with you.</p>}
-              <CallControl user={user} />
-              {user.permissions?.shareCamera && <LiveCamera user={user} />}
+              <div className="person-actions">
+                <CallControl user={user} />
+                {user.permissions?.shareCamera && <LiveCamera user={user} />}
+              </div>
               {user.permissions?.shareMemories && <SharedMemories user={user} />}
             </article>
           )
@@ -595,7 +598,7 @@ export function LinkPerson({ onOpenPeople }: { onOpenPeople?: () => void } = {})
       <div className="page-heading"><div><p className="eyebrow">Caregiver</p><h2 id="link-title">Link a person</h2></div></div>
       <div className="panel narrow-panel">
         <ol className="link-steps">
-          <li>On the person's phone: <strong>More → Link a caregiver (ربط مرافق) → Create invitation code</strong>.</li>
+          <li>On the person's phone: <strong>Settings → Link a caregiver (ربط مرافق) → Create invitation code</strong>.</li>
           <li>Type that code below and press <strong>Link</strong>.</li>
           <li>The person hears your name and approves you on the phone, choosing what you may see.</li>
         </ol>

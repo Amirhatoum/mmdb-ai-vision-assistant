@@ -2972,9 +2972,15 @@ class _CameraScreenState extends State<CameraScreen>
     final result = _latestResult;
 
     if (!_assistantActive || result == null) {
-      return const Text(
-        'Waiting for a recent visual analysis...',
-        style: TextStyle(color: Colors.white70),
+      return Text(
+        _ui.arabic
+            ? (_assistantActive
+                  ? 'عم شوف شو قدامك…'
+                  : 'شغّل المساعد لأوصف اللي قدامك.')
+            : (_assistantActive
+                  ? 'Looking at what is in front of you…'
+                  : 'Start the assistant to hear what is in front of you.'),
+        style: const TextStyle(color: Colors.white70, fontSize: 17),
       );
     }
 
@@ -3071,8 +3077,8 @@ class _CameraScreenState extends State<CameraScreen>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'Read signs and labels',
+            Text(
+              _ui.arabic ? 'قراءة اللافتات والنصوص' : 'Read signs and labels',
               style: TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.w600,
@@ -3084,7 +3090,11 @@ class _CameraScreenState extends State<CameraScreen>
                   ? _readText
                   : null,
               icon: const Icon(Icons.document_scanner_outlined),
-              label: Text(_ocrPending ? 'Reading text...' : 'Read text now'),
+              label: Text(
+                _ocrPending
+                    ? (_ui.arabic ? 'عم اقرا…' : 'Reading text...')
+                    : (_ui.arabic ? 'اقرا النص هلق' : 'Read text now'),
+              ),
             ),
             if (_ocrText != null) ...[
               const SizedBox(height: 8),
@@ -3127,8 +3137,10 @@ class _CameraScreenState extends State<CameraScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
-            'Ask about the current camera view',
+          Text(
+            _ui.arabic
+                ? 'اسأل عن اللي قدامك'
+                : 'Ask about what is in front of you',
             style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 6),
@@ -3152,10 +3164,10 @@ class _CameraScreenState extends State<CameraScreen>
               icon: Icon(_voiceListening ? Icons.mic_off : Icons.mic),
               label: Text(
                 _voiceListening
-                    ? 'Cancel listening'
+                    ? (_ui.arabic ? 'وقّف الاستماع' : 'Cancel listening')
                     : _voiceSpeaking
-                    ? 'Interrupt and ask'
-                    : 'Ask a spoken question',
+                    ? (_ui.arabic ? 'قاطع واسأل' : 'Interrupt and ask')
+                    : (_ui.arabic ? 'اسأل بصوتك' : 'Ask a spoken question'),
               ),
             ),
           ),
@@ -3228,7 +3240,7 @@ class _CameraScreenState extends State<CameraScreen>
             onSubmitted: (_) => unawaited(_submitTypedQuestion()),
             style: const TextStyle(color: Colors.white),
             decoration: InputDecoration(
-              labelText: 'Type a question',
+              labelText: _ui.arabic ? 'اكتب سؤالك' : 'Type a question',
               hintText: rightToLeft
                   ? 'مثال: ماذا ترى؟'
                   : 'Example: What can you see?',
@@ -3305,7 +3317,7 @@ class _CameraScreenState extends State<CameraScreen>
               ),
               subtitle: const Text(
                 'Off by default. Requests one fresh location only when you explicitly save a memory; no background tracking.',
-                style: TextStyle(color: Colors.white60, fontSize: 12),
+                style: TextStyle(color: Colors.white60, fontSize: 15),
               ),
               value: _locationMemoryConsent,
               onChanged: _memoryEnabled && !_memoryBusy && !_locationLoading
@@ -3360,7 +3372,7 @@ class _CameraScreenState extends State<CameraScreen>
               _locationMemoryConsent
                   ? 'The displayed point is local. A new point is requested and sent only with an explicit memory save.'
                   : 'Get My Location only displays a point on this device; it is not uploaded or saved.',
-              style: TextStyle(color: Colors.white60, fontSize: 11),
+              style: TextStyle(color: Colors.white60, fontSize: 14),
             ),
           ],
         ),
@@ -3388,14 +3400,14 @@ class _CameraScreenState extends State<CameraScreen>
             const SizedBox(height: 6),
             Text(
               _memoryStatus,
-              style: const TextStyle(color: Colors.white70, fontSize: 12),
+              style: const TextStyle(color: Colors.white70, fontSize: 15),
             ),
             if (_memoryConfiguration != null) ...[
               const SizedBox(height: 4),
               Text(
                 'Backend storage: ${_memoryConfiguration!.storage} · '
                 'semantic server: ${_memoryConfiguration!.semanticServerEnabled ? 'enabled' : 'disabled'}',
-                style: const TextStyle(color: Colors.white54, fontSize: 11),
+                style: const TextStyle(color: Colors.white54, fontSize: 14),
               ),
             ],
             if (_lastSavedMemory != null) ...[
@@ -3403,7 +3415,7 @@ class _CameraScreenState extends State<CameraScreen>
               Text(
                 'Last saved: ${_lastSavedMemory!.summary}\n'
                 '${_lastSavedMemory!.createdAt.toLocal()} · ${_lastSavedMemory!.source}',
-                style: const TextStyle(color: Color(0xFFA7F3D0), fontSize: 11),
+                style: const TextStyle(color: Color(0xFFA7F3D0), fontSize: 14),
               ),
             ],
             if (_lastMemorySearch != null) ...[
@@ -3413,18 +3425,18 @@ class _CameraScreenState extends State<CameraScreen>
                     ? 'Last retrieval: no match (${_lastMemorySearch!.mode}).'
                     : 'Last retrieval (${_lastMemorySearch!.mode}): '
                           '${_lastMemorySearch!.items.first.summary}',
-                style: const TextStyle(color: Color(0xFFBFDBFE), fontSize: 11),
+                style: const TextStyle(color: Color(0xFFBFDBFE), fontSize: 14),
               ),
             ],
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               title: const Text(
                 'Save observation metadata',
-                style: TextStyle(color: Colors.white70, fontSize: 13),
+                style: TextStyle(color: Colors.white70, fontSize: 16),
               ),
               subtitle: const Text(
                 'Saved locally and applied on the next connection. Stores labels, text and timestamps with 30-day retention; raw camera images are not saved.',
-                style: TextStyle(color: Colors.white54, fontSize: 11),
+                style: TextStyle(color: Colors.white54, fontSize: 14),
               ),
               value: _memoryEnabled,
               onChanged: !_memoryBusy
@@ -3445,11 +3457,11 @@ class _CameraScreenState extends State<CameraScreen>
               contentPadding: EdgeInsets.zero,
               title: const Text(
                 'Enable semantic memory',
-                style: TextStyle(color: Colors.white70, fontSize: 13),
+                style: TextStyle(color: Colors.white70, fontSize: 16),
               ),
               subtitle: const Text(
                 'Off by default and saved only after you choose it. Uses the configured local multilingual model when available. Gemini receives only derived text and queries when explicitly configured; camera images are never sent for embeddings.',
-                style: TextStyle(color: Colors.white54, fontSize: 11),
+                style: TextStyle(color: Colors.white54, fontSize: 14),
               ),
               value: _semanticMemoryConsent,
               onChanged: _memoryEnabled && !_memoryBusy
@@ -3468,7 +3480,7 @@ class _CameraScreenState extends State<CameraScreen>
             ),
             const Text(
               'Ask “What did I see earlier?” or “Where did I last see my backpack?” to search.',
-              style: TextStyle(color: Colors.white54, fontSize: 11),
+              style: TextStyle(color: Colors.white54, fontSize: 14),
             ),
           ],
         ),
@@ -3896,19 +3908,37 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   Widget _buildAdvancedDiagnostics() {
-    final wakeDescription = _speechLanguage == 'en' && _offlineWakeReady
-        ? 'English foreground keyword spotting is ready.'
-        : _speechLanguage == 'en'
-        ? 'English foreground control is using the bounded speech-recognition fallback.'
-        : 'Arabic and automatic foreground control use local Whisper first. The bundled keyword model is English-only.';
-    return _buildSettingsCard(
-      title: 'Advanced Diagnostics',
-      description: 'Technical status for troubleshooting. Background activation is not claimed.',
-      children: [
-        Text(wakeDescription, style: const TextStyle(color: Colors.white70)),
-        const SizedBox(height: 12),
-        _buildDetectionPanel(),
-      ],
+    final arabic = _ui.arabic;
+    final wake = _offlineWakeReady
+        ? (arabic
+              ? 'الاستماع لعبارة البدء شغّال: الإنكليزي على التلفون، والعربي جمل قصيرة بتنبعت للتعرّف على الكلام.'
+              : 'Start listening is on: English is recognised on the phone; short Arabic phrases are sent for speech recognition.')
+        : (arabic
+              ? 'الاستماع على التلفون مش متوفر؛ عم استعمل التعرّف على الكلام بس.'
+              : 'On-phone listening is unavailable; using speech recognition only.');
+    return Card(
+      color: const Color(0xFF111827),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          collapsedIconColor: Colors.white70,
+          iconColor: Colors.white70,
+          title: Text(
+            arabic ? 'معلومات تقنية' : 'Technical details',
+            style: const TextStyle(color: Colors.white70, fontSize: 17),
+          ),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          children: [
+            Text(
+              wake,
+              style: const TextStyle(color: Colors.white70, fontSize: 15),
+            ),
+            const SizedBox(height: 12),
+            _buildDetectionPanel(),
+          ],
+        ),
+      ),
     );
   }
 
@@ -3917,12 +3947,12 @@ class _CameraScreenState extends State<CameraScreen>
       child: CustomScrollView(
         key: const Key('memories-destination'),
         slivers: [
-          const SliverAppBar(
+          SliverAppBar(
             pinned: true,
             automaticallyImplyLeading: false,
-            backgroundColor: Color(0xFF0F172A),
+            backgroundColor: const Color(0xFF0F172A),
             foregroundColor: Colors.white,
-            title: Text('My Memories'),
+            title: Text(_ui.memoriesTab),
           ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 104),
@@ -3960,12 +3990,12 @@ class _CameraScreenState extends State<CameraScreen>
         key: const Key('settings-destination'),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: [
-          const SliverAppBar(
+          SliverAppBar(
             pinned: true,
             automaticallyImplyLeading: false,
-            backgroundColor: Color(0xFF0F172A),
+            backgroundColor: const Color(0xFF0F172A),
             foregroundColor: Colors.white,
-            title: Text('Settings'),
+            title: Text(_ui.settingsTab),
           ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 104),
@@ -4854,8 +4884,8 @@ class _CameraScreenState extends State<CameraScreen>
             children: [
               Semantics(
                 header: true,
-                child: const Text(
-                  'Assistant controls and results',
+                child: Text(
+                  _ui.arabic ? 'المزيد' : 'More',
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 18,

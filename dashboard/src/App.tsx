@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, DashboardApi } from './api'
 import { AccountPage, AccountSignIn, CaregiverPeople, LinkPerson } from './Accounts'
-import type { Role } from './accountApi'
+import { accountApi, type Role } from './accountApi'
 import { aiReadinessSummary } from './health'
 import { observationFreshness } from './telemetry'
 import type {
@@ -600,12 +600,19 @@ function Console({ token, userId, role, onLogout }: { token: string; userId: str
   const visiblePages = pagesFor(role)
   const [page, setPage] = useState<Page>(visiblePages[0].id)
   const api = useMemo(() => new DashboardApi(token), [token])
+  // Name and e-mail of the signed-in account (accounts only), instead of
+  // showing a raw account id.
+  const [who, setWho] = useState<{ name: string; email: string } | null>(null)
+  useEffect(() => {
+    if (role !== 'caregiver' && role !== 'user') return
+    accountApi.account().then(({ account }) => setWho({ name: account.displayName, email: account.email })).catch(() => undefined)
+  }, [role])
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand"><div className="brand-mark mini" aria-hidden="true"><span /></div><div><strong>MMDB Vision</strong><small>Secure console</small></div></div>
         <nav aria-label="Dashboard navigation">{visiblePages.map((item) => <button key={item.id} className={page === item.id ? 'active' : ''} onClick={() => setPage(item.id)}><span aria-hidden="true">{item.glyph}</span>{item.label}</button>)}</nav>
-        <div className="sidebar-user"><small>{role === 'caregiver' ? 'Caregiver' : role === 'user' ? 'Signed in' : 'Development session'}</small><code>{userId.slice(0, 8)}…{userId.slice(-4)}</code><button onClick={() => void onLogout()}>Sign out</button></div>
+        <div className="sidebar-user"><small>{role === 'caregiver' ? 'Caregiver' : role === 'user' ? 'Signed in' : 'Development session'}</small>{who ? <><strong className="sidebar-name">{who.name}</strong><span className="sidebar-email">{who.email}</span></> : <code>{userId.slice(0, 8)}…{userId.slice(-4)}</code>}<button onClick={() => void onLogout()}>Sign out</button></div>
       </aside>
       <main className="content">
         {page === 'overview' && <Overview api={api} />}

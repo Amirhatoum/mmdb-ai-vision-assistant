@@ -269,3 +269,10 @@ dd { margin: 0; }
 .live-camera figcaption { font-size: .9rem; opacity: .8; margin-top: .35rem; }
 .live-dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: #ef4444; margin-right: .3rem; animation: live-pulse 1.2s ease-in-out infinite; }
 @keyframes live-pulse { 50% { opacity: .35; } }
+.sidebar-name { display: block; color: #fff; font-size: .95rem; margin-top: .2rem; }
+.sidebar-email { display: block; color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; margin-bottom: .4rem; }
+.person-actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: flex-start; margin-top: .9rem; }
+.person-actions > * { margin-top: 0; }
+.person-actions .live-camera { margin-top: 0; }
+.person-actions .live-camera:has(figure), .person-actions .live-camera:has(.notice-banner) { flex: 1 1 100%; }
+.person-actions .live-camera:has(figure) { order: -1; }

@@ -75,7 +75,7 @@ void main() {
       'Privacy',
       'Dashboard Sharing',
       'Accessibility',
-      'Advanced Diagnostics',
+      'Technical details',
     ]) {
       await tester.scrollUntilVisible(
         find.text(section),
@@ -84,7 +84,7 @@ void main() {
       );
       expect(find.text(section), findsOneWidget);
     }
-    expect(find.text('Advanced Diagnostics'), findsOneWidget);
+    expect(find.text('Technical details'), findsOneWidget);
 
     await tester.tap(find.text('Assistant'));
     await tester.pump();

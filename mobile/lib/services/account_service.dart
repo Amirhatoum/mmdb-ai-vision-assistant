@@ -311,6 +311,10 @@ class AccountService {
   /// Leaves the developer session so the sign-in screen appears (to sign in
   /// or create the account that caregivers link to). Nothing is deleted; the
   /// developer session can be chosen again on that screen.
+  /// Set when the user chose Link a caregiver before signing in, so the
+  /// linking screen opens right after sign-in.
+  bool openLinkAfterSignIn = false;
+
   Future<void> leaveDevelopmentSession() async {
     if (_mode != AuthMode.development) return;
     _mode = AuthMode.none;

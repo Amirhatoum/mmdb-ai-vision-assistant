@@ -347,6 +347,13 @@ class _CameraScreenState extends State<CameraScreen>
         unawaited(_onCameraRequest(request));
     _caregiverLive.onCameraSharingChanged = _onCameraSharingChanged;
     _caregiverLive.start();
+    if (AccountService.instance.openLinkAfterSignIn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_caregiverLive.enabled) return;
+        AccountService.instance.openLinkAfterSignIn = false;
+        _openLinkCaregiver();
+      });
+    }
 
     _freshnessTimer = Timer.periodic(
       const Duration(seconds: 1),
@@ -3906,6 +3913,11 @@ class _CameraScreenState extends State<CameraScreen>
                   ),
                   const SizedBox(height: 12),
                 ],
+                if (_caregiverLive.enabled)
+                  _buildCaregiversButton()
+                else
+                  _buildSignInToLinkButton(),
+                const SizedBox(height: 12),
                 _buildVoiceLanguageSettings(),
                 const SizedBox(height: 12),
                 _buildMemoryPanel(),
@@ -4257,8 +4269,11 @@ class _CameraScreenState extends State<CameraScreen>
 
   /// Developer session: caregivers link to a real account, so this button
   /// explains that and opens the sign-in screen.
-  Widget _buildSignInToLinkButton(BuildContext sheetContext) {
+  Widget _buildSignInToLinkButton({BuildContext? sheetContext}) {
     final arabic = _effectiveInterfaceLanguage == 'ar';
+    final caregiverAccount =
+        AccountService.instance.mode == AuthMode.account &&
+        !(AccountService.instance.account?.isUser ?? false);
     return SizedBox(
       width: double.infinity,
       height: 60,
@@ -4270,13 +4285,23 @@ class _CameraScreenState extends State<CameraScreen>
         ),
         onPressed: () async {
           final go = await showDialog<bool>(
-            context: sheetContext,
+            context: sheetContext ?? context,
             builder: (dialogContext) => AlertDialog(
-              title: Text(arabic ? 'لازم تفوت على حسابك' : 'Sign in first'),
+              title: Text(
+                caregiverAccount
+                    ? (arabic
+                          ? 'هيدا حساب مرافق'
+                          : 'This is a caregiver account')
+                    : (arabic ? 'لازم تفوت على حسابك' : 'Sign in first'),
+              ),
               content: Text(
-                arabic
-                    ? 'المرافق بينربط بحسابك. رح تطلع من جلسة المطوّر وتفتح صفحة الدخول. فيك ترجع لجلسة المطوّر من نفس الصفحة.'
-                    : 'Caregivers link to your account. This leaves the developer session and opens the sign-in screen. You can go back to the developer session from that screen.',
+                caregiverAccount
+                    ? (arabic
+                          ? 'التلفون مفتوح بحساب مرافق. المرافق بيستعمل اللوحة عالكمبيوتر. على هالتلفون فوت أو اعمل حساب الشخص اللي بيستعمل المساعد (نوع "مستخدم").'
+                          : 'This phone is signed in with a caregiver account. Caregivers use the dashboard on the computer. On this phone, sign in or create the account of the person who uses the assistant (type "user").')
+                    : (arabic
+                          ? 'المرافق بينربط بحسابك. رح تطلع من جلسة المطوّر وتفتح صفحة الدخول. فيك ترجع لجلسة المطوّر من نفس الصفحة.'
+                          : 'Caregivers link to your account. This leaves the developer session and opens the sign-in screen. You can go back to the developer session from that screen.'),
               ),
               actions: [
                 TextButton(
@@ -4291,12 +4316,35 @@ class _CameraScreenState extends State<CameraScreen>
             ),
           );
           if (go != true || !mounted) return;
-          if (sheetContext.mounted) Navigator.of(sheetContext).pop();
+          if (sheetContext != null && sheetContext.mounted) {
+            Navigator.of(sheetContext).pop();
+          }
           if (_assistantActive) {
             await _stopAssistant();
           }
-          await AccountService.instance.leaveDevelopmentSession();
+          AccountService.instance.openLinkAfterSignIn = true;
+          if (caregiverAccount) {
+            await AccountService.instance.signOut();
+          } else {
+            await AccountService.instance.leaveDevelopmentSession();
+          }
         },
+      ),
+    );
+  }
+
+  void _openLinkCaregiver() {
+    final arabic = _effectiveInterfaceLanguage == 'ar';
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => LinkCaregiverScreen(
+            arabic: arabic,
+            speak: (message) => _sayNow(message, arabic ? 'ar' : 'en'),
+            onLinksChanged: _caregiverLive.linksChanged,
+            listenForCode: _listenForInvitationCode,
+          ),
+        ),
       ),
     );
   }
@@ -4879,9 +4927,8 @@ class _CameraScreenState extends State<CameraScreen>
               if (_caregiverLive.enabled) ...[
                 _buildCaregiversButton(),
                 const SizedBox(height: 8),
-              ] else if (AccountService.instance.mode ==
-                  AuthMode.development) ...[
-                _buildSignInToLinkButton(sheetContext),
+              ] else ...[
+                _buildSignInToLinkButton(sheetContext: sheetContext),
                 const SizedBox(height: 8),
               ],
               Expanded(child: _buildAssistantControls()),

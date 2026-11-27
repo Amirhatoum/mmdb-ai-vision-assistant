@@ -308,6 +308,15 @@ class AccountService {
     await _persist();
   }
 
+  /// Leaves the developer session so the sign-in screen appears (to sign in
+  /// or create the account that caregivers link to). Nothing is deleted; the
+  /// developer session can be chosen again on that screen.
+  Future<void> leaveDevelopmentSession() async {
+    if (_mode != AuthMode.development) return;
+    _mode = AuthMode.none;
+    await _persist();
+  }
+
   Future<Uri> serverBase() async {
     final override = serverBaseOverride;
     if (override != null) return override();

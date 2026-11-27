@@ -4255,6 +4255,52 @@ class _CameraScreenState extends State<CameraScreen>
     }
   }
 
+  /// Developer session: caregivers link to a real account, so this button
+  /// explains that and opens the sign-in screen.
+  Widget _buildSignInToLinkButton(BuildContext sheetContext) {
+    final arabic = _effectiveInterfaceLanguage == 'ar';
+    return SizedBox(
+      width: double.infinity,
+      height: 60,
+      child: FilledButton.icon(
+        icon: const Icon(Icons.group_add),
+        label: Text(
+          arabic ? 'ربط مرافق' : 'Link a caregiver',
+          style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+        ),
+        onPressed: () async {
+          final go = await showDialog<bool>(
+            context: sheetContext,
+            builder: (dialogContext) => AlertDialog(
+              title: Text(arabic ? 'لازم تفوت على حسابك' : 'Sign in first'),
+              content: Text(
+                arabic
+                    ? 'المرافق بينربط بحسابك. رح تطلع من جلسة المطوّر وتفتح صفحة الدخول. فيك ترجع لجلسة المطوّر من نفس الصفحة.'
+                    : 'Caregivers link to your account. This leaves the developer session and opens the sign-in screen. You can go back to the developer session from that screen.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: Text(arabic ? 'لا' : 'Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  child: Text(arabic ? 'افتح الدخول' : 'Open sign-in'),
+                ),
+              ],
+            ),
+          );
+          if (go != true || !mounted) return;
+          if (sheetContext.mounted) Navigator.of(sheetContext).pop();
+          if (_assistantActive) {
+            await _stopAssistant();
+          }
+          await AccountService.instance.leaveDevelopmentSession();
+        },
+      ),
+    );
+  }
+
   Widget _buildCaregiversButton() {
     final arabic = _effectiveInterfaceLanguage == 'ar';
     final style = OutlinedButton.styleFrom(
@@ -4832,6 +4878,10 @@ class _CameraScreenState extends State<CameraScreen>
               const SizedBox(height: 8),
               if (_caregiverLive.enabled) ...[
                 _buildCaregiversButton(),
+                const SizedBox(height: 8),
+              ] else if (AccountService.instance.mode ==
+                  AuthMode.development) ...[
+                _buildSignInToLinkButton(sheetContext),
                 const SizedBox(height: 8),
               ],
               Expanded(child: _buildAssistantControls()),

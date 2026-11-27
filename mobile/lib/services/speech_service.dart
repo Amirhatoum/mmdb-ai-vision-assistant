@@ -638,7 +638,9 @@ class SpeechService {
           }
         }
         if (generation == _outputGeneration && !_closed) {
-          voiceTrace('voice phone fallback=$useNatural chars=${message.length}');
+          voiceTrace(
+            'voice phone fallback=$useNatural chars=${message.length}',
+          );
           await _output.speak(message, language: language);
         }
       }

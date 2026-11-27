@@ -31,6 +31,21 @@ String _validToken() {
 }
 
 void main() {
+  test('long answers are split at sentence ends, never over the limit', () {
+    final sentence = 'هيدا جملة طويلة شوي عن الشي اللي قدامك. ';
+    final long = List.filled(40, sentence).join();
+    final chunks = ElevenLabsSpeechOutputProvider.chunksForSpeech(long);
+    expect(chunks.length, greaterThan(1));
+    for (final chunk in chunks) {
+      expect(chunk.runes.length, lessThanOrEqualTo(600));
+      expect(chunk.endsWith('.'), isTrue);
+    }
+    expect(chunks.join(' ').replaceAll(' ', ''), long.replaceAll(' ', ''));
+    expect(ElevenLabsSpeechOutputProvider.chunksForSpeech('Short.'), [
+      'Short.',
+    ]);
+  });
+
   test('derives the protected speech API from the signaling URL', () {
     expect(
       ElevenLabsSpeechOutputProvider.endpointFromSignaling(

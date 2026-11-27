@@ -8,6 +8,7 @@ import 'package:record/record.dart';
 
 import 'auth_service.dart';
 import 'development_config_service.dart';
+import 'hands_free_watchdog.dart' show voiceTrace;
 import 'speech_turn_filter.dart';
 
 class OfflineRecognitionUnavailable implements Exception {
@@ -280,6 +281,8 @@ class OfflineSpeechRecognizer {
     try {
       final path = await _recorder?.stop();
       if (generation != _generation) return;
+      final finishedAt = DateTime.now();
+      voiceTrace('utterance end context=$context noSpeech=$noSpeech');
       if (noSpeech || path == null) {
         onError(noSpeechMessage(language));
         return;
@@ -289,6 +292,11 @@ class OfflineSpeechRecognizer {
         language: language,
         context: context,
         onStatus: onStatus,
+      );
+      voiceTrace(
+        'transcribed context=$context language=$language '
+        'ms=${DateTime.now().difference(finishedAt).inMilliseconds} '
+        'text="${transcript ?? ''}"',
       );
       if (transcript == null) {
         onError(noSpeechMessage(language));

@@ -137,6 +137,50 @@ class _StopTrackingRecognizer extends OfflineSpeechRecognizer {
 }
 
 void main() {
+  test('one voice setting covers every message, not only answers', () async {
+    final local = _FakeOutputProvider();
+    final natural = _FakeOutputProvider();
+    final service = SpeechService(
+      outputProvider: local,
+      naturalOutputProvider: natural,
+      offlineSpeechRecognizer: _StopTrackingRecognizer(),
+      bargeInCapture: _FakeBargeInCapture(),
+    )..naturalVoicePreferred = true;
+
+    // Weather, status and sign messages call speak() without choosing a
+    // voice; they must use the same natural voice as answers.
+    for (final message in [
+      'الطقس اليوم مشمس، ٢٤ درجة.',
+      'Assistant started.',
+      'مخرج طوارئ',
+    ]) {
+      await service.speak(message, language: 'ar');
+      expect(natural.text, message);
+    }
+    expect(local.text, isNull);
+  });
+
+  test('a new message stops the one still playing (no two voices)', () async {
+    final local = _BlockingOutputProvider();
+    final natural = _BlockingOutputProvider();
+    final service = SpeechService(
+      outputProvider: local,
+      naturalOutputProvider: natural,
+      offlineSpeechRecognizer: _StopTrackingRecognizer(),
+      bargeInCapture: _FakeBargeInCapture(),
+    )..naturalVoicePreferred = true;
+
+    final first = service.speak('first answer', language: 'en');
+    await Future<void>.delayed(Duration.zero);
+    expect(natural.text, 'first answer');
+    final second = service.speak('second answer', language: 'en');
+    await first;
+    expect(natural.stops, greaterThanOrEqualTo(1));
+    expect(local.text, isNull, reason: 'the phone voice never joined');
+    await service.stopSpeaking();
+    await second;
+  });
+
   test('automatic phone fallback never selects an unrelated locale', () {
     expect(SpeechService.isAutomaticLocaleCandidate('ar_LB'), isTrue);
     expect(SpeechService.isAutomaticLocaleCandidate('en-US'), isTrue);

@@ -97,6 +97,16 @@ class SpeechService {
   bool _closed = false;
   int _recognitionGeneration = 0;
   int _outputGeneration = 0;
+
+  /// The one voice setting for the whole app: when true every message
+  /// (answers, weather, signs, status, alerts) uses the natural voice and
+  /// the phone voice is only the fallback when that fails. Call sites do not
+  /// choose a voice themselves.
+  bool naturalVoicePreferred = false;
+
+  /// Number of [speak] calls currently producing audio. A new message stops
+  /// the previous one first, so two voices never overlap.
+  int _activeSpeech = 0;
   int? _interruptibleOutputGeneration;
   DateTime? _recognitionStartedAt;
   String _recognitionLanguage = 'en';
@@ -530,12 +540,44 @@ class SpeechService {
   Future<void> speak(
     String message, {
     String language = 'en',
-    bool preferNatural = false,
+    bool? preferNatural,
     FutureOr<void> Function(String transcript)? onInterruption,
     void Function()? onSpeechDetected,
   }) async {
+    final useNatural = preferNatural ?? naturalVoicePreferred;
     final generation = ++_outputGeneration;
     _cancelPendingInterruption();
+    if (_activeSpeech > 0) {
+      // Newest message wins: silence whatever is still playing (either
+      // voice) before this one starts.
+      await runBestEffortCleanup([
+        () => _output.stop(),
+        () => _naturalOutput.stop(),
+      ]);
+    }
+    _activeSpeech++;
+    try {
+      await _speakInternal(
+        message,
+        generation: generation,
+        language: language,
+        useNatural: useNatural,
+        onInterruption: onInterruption,
+        onSpeechDetected: onSpeechDetected,
+      );
+    } finally {
+      _activeSpeech--;
+    }
+  }
+
+  Future<void> _speakInternal(
+    String message, {
+    required int generation,
+    required String language,
+    required bool useNatural,
+    FutureOr<void> Function(String transcript)? onInterruption,
+    void Function()? onSpeechDetected,
+  }) async {
     await stopListening();
     if (onInterruption != null && !_output.muted && !_closed) {
       _interruptibleOutputGeneration = generation;
@@ -583,17 +625,20 @@ class SpeechService {
     }
     try {
       if (generation == _outputGeneration && !_closed) {
-        if (preferNatural) {
+        if (useNatural) {
           try {
+            voiceTrace('voice natural chars=${message.length}');
             await _naturalOutput.speak(message, language: language);
             return;
-          } catch (_) {
+          } catch (error) {
+            voiceTrace('voice natural failed: ${error.runtimeType}');
             if (generation != _outputGeneration || _closed) return;
             // Natural voice is optional and paid. A missing key, budget
             // limit, or network failure must degrade to the phone TTS.
           }
         }
         if (generation == _outputGeneration && !_closed) {
+          voiceTrace('voice phone fallback=$useNatural chars=${message.length}');
           await _output.speak(message, language: language);
         }
       }

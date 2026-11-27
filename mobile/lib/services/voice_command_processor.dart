@@ -44,6 +44,11 @@ class VoiceCommandProcessor {
       return const VoiceCommandResult(VoiceCommandAction.stopSpeaking);
     }
 
+    // Start/stop the assistant are control commands: matched first and
+    // tolerant of how Whisper writes short Lebanese or standard Arabic.
+    final control = controlCommand(question);
+    if (control != null) return VoiceCommandResult(control);
+
     if (normalized == 'sos' ||
         _containsAny(normalized, const [
           'emergency',
@@ -277,6 +282,117 @@ class VoiceCommandProcessor {
 
     return const VoiceCommandResult(VoiceCommandAction.askVision);
   }
+
+  static final RegExp _assistantWord = RegExp(
+    r'^(و|ف)?(يا|ل|ال|لل|بال)?مساعد(ه|ي|تي|نا|ك)?$',
+  );
+  static final RegExp _cameraWord = RegExp(r'^(و|ف)?(ال|بال)?كاميرا$');
+  static const Set<String> _assistantTransliterations = {
+    'اسيستنت',
+    'اسستنت',
+    'اسيستانت',
+    'اسستانت',
+    'اسيستينت',
+    'assistant',
+  };
+  static const Set<String> _startVerbs = {
+    'بلش',
+    'بلشي',
+    'بلّش',
+    'ابدا',
+    'ابدي',
+    'ابدء',
+    'بدا',
+    'ابدئي',
+    'شغل',
+    'شغلي',
+    'تشغيل',
+    'شغلو',
+    'افتح',
+    'افتحي',
+    'فعل',
+    'فعلي',
+    'تفعيل',
+    'قوم',
+    'قومي',
+    'ستارت',
+    'start',
+  };
+  static const Set<String> _stopVerbs = {
+    'وقف',
+    'وقفي',
+    'اوقف',
+    'اوقفي',
+    'توقف',
+    'توقفي',
+    'ايقاف',
+    'وقفو',
+    'طفي',
+    'طفيه',
+    'طفيلي',
+    'اطفي',
+    'اطفا',
+    'اطفء',
+    'اطفئ',
+    'سكر',
+    'سكري',
+    'سكرو',
+    'اسكر',
+    'اغلق',
+    'اقفل',
+    'قفل',
+    'سكير',
+    'ستوب',
+    'stop',
+  };
+
+  /// Start or stop for short utterances such as "بلّش المساعد",
+  /// "شغلي المساعدة", "وقّف المساعد", "طفي المساعد", "سكّر المساعد", "أوقف
+  /// الكاميرا", also when Whisper writes Persian letter forms or the English
+  /// words in Arabic letters. Returns null for anything else (including
+  /// longer questions that merely mention the assistant).
+  static VoiceCommandAction? controlCommand(String utterance) {
+    final tokens = _normalizeLoose(utterance).split(' ')
+      ..removeWhere(
+        (token) => token.isEmpty || token == 'يا' || token == 'please',
+      );
+    if (tokens.isEmpty || tokens.length > 5) return null;
+    final hasTarget = tokens.any(
+      (token) =>
+          _assistantWord.hasMatch(token) ||
+          _cameraWord.hasMatch(token) ||
+          _assistantTransliterations.contains(token),
+    );
+    if (!hasTarget) return null;
+    for (final token in tokens) {
+      final bare = token.startsWith('و') && token.length > 3
+          ? token.substring(1)
+          : token;
+      if (_stopVerbs.contains(token) || _stopVerbs.contains(bare)) {
+        return VoiceCommandAction.stopAssistant;
+      }
+      if (_startVerbs.contains(token) || _startVerbs.contains(bare)) {
+        // The camera alone never starts the session by voice ("افتح
+        // الكاميرا" is ambiguous); the assistant word is required.
+        final names = tokens.any(
+          (t) =>
+              _assistantWord.hasMatch(t) ||
+              _assistantTransliterations.contains(t),
+        );
+        return names ? VoiceCommandAction.startAssistant : null;
+      }
+    }
+    return null;
+  }
+
+  static String _normalizeLoose(String value) => _normalize(
+    value
+        .replaceAll('ک', 'ك')
+        .replaceAll('ی', 'ي')
+        .replaceAll('ۀ', 'ه')
+        .replaceAll('ہ', 'ه')
+        .replaceAll('\u0651', ''),
+  ).replaceAll('ة', 'ه');
 
   static bool _containsAny(String value, List<String> candidates) {
     final padded = ' $value ';

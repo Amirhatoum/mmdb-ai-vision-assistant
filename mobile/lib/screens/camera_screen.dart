@@ -121,6 +121,10 @@ class _CameraScreenState extends State<CameraScreen>
   CaregiverCallSession? _caregiverCall;
   bool _inCaregiverCall = false;
   bool _incomingCallOpen = false;
+  bool _cameraRequestOpen = false;
+
+  /// Caregivers currently watching the live camera (from the heartbeat).
+  List<String> _cameraViewers = const [];
   final EmergencyService _emergencyService = EmergencyService();
   final AssistantCuePlayer _cuePlayer = AssistantCuePlayer();
   late final TextEditingController _caregiverPhoneController =
@@ -290,6 +294,7 @@ class _CameraScreenState extends State<CameraScreen>
         _dashboardLiveConsent = preferences.dashboardLiveConsent;
         _cloudImageConsent = preferences.cloudImageConsent;
         _naturalVoiceEnabled = preferences.naturalVoiceEnabled;
+        speechService.naturalVoicePreferred = _naturalVoiceEnabled;
         _handsFreeEnabled = preferences.handsFreeEnabled;
         _signAnnouncementsEnabled = preferences.signAnnouncementsEnabled;
         _signRepeatSeconds = preferences.signRepeatSeconds;
@@ -338,6 +343,9 @@ class _CameraScreenState extends State<CameraScreen>
     _preferencesReady = _loadAssistantPreferences();
     _initializeRenderer();
     _caregiverLive.onIncomingCall = (call) => unawaited(_onIncomingCall(call));
+    _caregiverLive.onCameraRequest = (request) =>
+        unawaited(_onCameraRequest(request));
+    _caregiverLive.onCameraSharingChanged = _onCameraSharingChanged;
     _caregiverLive.start();
 
     _freshnessTimer = Timer.periodic(
@@ -616,6 +624,7 @@ class _CameraScreenState extends State<CameraScreen>
             question: question,
             language: language,
           );
+          voiceTrace('wake heard action=${command.action.name}');
           if (command.action == VoiceCommandAction.startAssistant) {
             setState(() {
               _voiceStatus = 'Starting assistant...';
@@ -1136,6 +1145,7 @@ class _CameraScreenState extends State<CameraScreen>
       question: question,
       language: language,
     );
+    voiceTrace('route action=${command.action.name} language=$language');
     alertCoordinator.setLanguage(language);
 
     switch (command.action) {
@@ -2369,6 +2379,7 @@ class _CameraScreenState extends State<CameraScreen>
 
   Future<void> _setNaturalVoiceEnabled(bool value) async {
     setState(() => _naturalVoiceEnabled = value);
+    speechService.naturalVoicePreferred = value;
     await _persistAssistantPreferences();
   }
 
@@ -2706,6 +2717,10 @@ class _CameraScreenState extends State<CameraScreen>
     _cancelConnectionRecovery();
     final stopSession = ++_sessionId;
     voiceTrace('assistant stopping session=$stopSession');
+    if (_cameraViewers.isNotEmpty) {
+      // The camera turns off with the assistant; end every share too.
+      unawaited(AccountService.instance.stopCameraSharing().catchError((_) {}));
+    }
     _caregiverLive.assistantActive = false;
     ++_voiceTurnId;
     _ocrTimeout?.cancel();
@@ -2758,6 +2773,7 @@ class _CameraScreenState extends State<CameraScreen>
         _status = finalStatus;
         _errorMessage = finalError;
       });
+      voiceTrace('assistant stopped session=$stopSession');
       if (stoppedCue) {
         await _playAssistantCue(AssistantCueKind.stopped, stopSession);
       } else if (finalAnnouncement != null) {
@@ -4299,6 +4315,171 @@ class _CameraScreenState extends State<CameraScreen>
 
   /// A caregiver asked to talk. Nothing is connected until the user presses
   /// Accept; the microphone is handed over from the assistant and back.
+  /// A caregiver asks to watch the live camera. Nothing is shared unless the
+  /// user presses Allow; the camera starts only through the user's choice.
+  Future<void> _onCameraRequest(CameraRequest request) async {
+    if (!mounted ||
+        _cameraRequestOpen ||
+        _incomingCallOpen ||
+        _sosOpen ||
+        _fallPromptOpen) {
+      return;
+    }
+    _cameraRequestOpen = true;
+    final language = _effectiveInterfaceLanguage;
+    final arabic = language == 'ar';
+    final name = request.caregiverName;
+    voiceTrace('camera share requested');
+    try {
+      await speechService.stopSpeaking();
+    } catch (_) {}
+    await _cuePlayer.play(AssistantCueKind.started);
+    unawaited(
+      _sayNow(
+        arabic
+            ? '$name بدو يشوف الكاميرا تبعك. اضغط اسمح أو ارفض.'
+            : '$name wants to see your camera. Press Allow or Decline.',
+        language,
+      ),
+    );
+    if (!mounted) {
+      _cameraRequestOpen = false;
+      return;
+    }
+    final allowed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: const Color(0xFF1E293B),
+          title: Semantics(
+            liveRegion: true,
+            child: Text(
+              arabic
+                  ? '$name بدو يشوف الكاميرا'
+                  : '$name wants to see your camera',
+              style: const TextStyle(color: Colors.white, fontSize: 24),
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                arabic
+                    ? 'بيشوف اللي بتشوفه الكاميرا لحد ما توقف. الناس اللي حواليك كمان بيبينوا.'
+                    : 'They see what your camera sees until you stop. People around you are visible too.',
+                style: const TextStyle(color: Colors.white70, fontSize: 18),
+              ),
+              const SizedBox(height: 10),
+              _sosAction(arabic ? 'اسمح' : 'Allow', Icons.videocam, () {
+                Navigator.of(dialogContext).pop(true);
+              }),
+              _sosAction(arabic ? 'ارفض' : 'Decline', Icons.videocam_off, () {
+                Navigator.of(dialogContext).pop(false);
+              }),
+            ],
+          ),
+        ),
+      ),
+    );
+    _cameraRequestOpen = false;
+    try {
+      await AccountService.instance.answerCameraRequest(
+        request.caregiverId,
+        allowed == true,
+      );
+    } catch (_) {
+      await _sayNow(
+        arabic
+            ? 'ما قدرت جاوب الطلب. جرب مرة تانية.'
+            : 'I could not answer the request. Try again.',
+        language,
+      );
+      return;
+    }
+    voiceTrace('camera share answered allowed=${allowed == true}');
+    if (allowed != true) {
+      await _sayNow(
+        arabic
+            ? 'تمام، ما شاركت الكاميرا.'
+            : 'Okay, the camera was not shared.',
+        language,
+      );
+      return;
+    }
+    unawaited(_caregiverLive.refreshNow());
+    if (!_assistantActive && !_isStarting) {
+      await _sayNow(
+        arabic ? 'عم شغّل الكاميرا.' : 'Starting the camera.',
+        language,
+      );
+      await _startAssistant();
+    }
+  }
+
+  void _onCameraSharingChanged(List<String> names) {
+    if (!mounted) return;
+    final before = _cameraViewers;
+    setState(() => _cameraViewers = names);
+    final language = _effectiveInterfaceLanguage;
+    final arabic = language == 'ar';
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentMaterialBanner();
+    if (names.isNotEmpty) {
+      final who = names.join(arabic ? ' و' : ' and ');
+      voiceTrace('camera shared viewers=${names.length}');
+      messenger.showMaterialBanner(
+        MaterialBanner(
+          backgroundColor: const Color(0xFF7A1F1F),
+          leading: const Icon(Icons.videocam, color: Colors.white),
+          content: Semantics(
+            liveRegion: true,
+            child: Text(
+              arabic ? 'الكاميرا مشتركة مع $who' : 'Camera shared with $who',
+              style: const TextStyle(color: Colors.white, fontSize: 19),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => unawaited(_stopCameraSharing()),
+              child: Text(
+                arabic ? 'وقّف المشاركة' : 'Stop sharing',
+                style: const TextStyle(color: Colors.white, fontSize: 18),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (before.isEmpty) {
+        unawaited(
+          _sayNow(
+            arabic
+                ? '$who عم يشوف الكاميرا هلق.'
+                : '$who is now watching your camera.',
+            language,
+          ),
+        );
+      }
+    } else if (before.isNotEmpty) {
+      unawaited(
+        _sayNow(
+          arabic ? 'وقفت مشاركة الكاميرا.' : 'Camera sharing stopped.',
+          language,
+        ),
+      );
+    }
+  }
+
+  Future<void> _stopCameraSharing() async {
+    try {
+      await AccountService.instance.stopCameraSharing();
+    } catch (_) {}
+    unawaited(_caregiverLive.refreshNow());
+    _onCameraSharingChanged(const []);
+  }
+
   Future<void> _onIncomingCall(IncomingCall call) async {
     if (!mounted || _incomingCallOpen || _inCaregiverCall) return;
     _incomingCallOpen = true;

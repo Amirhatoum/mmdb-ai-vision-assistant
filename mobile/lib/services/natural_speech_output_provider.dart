@@ -148,18 +148,68 @@ class ElevenLabsSpeechOutputProvider implements SpeechOutputProvider {
     }
   }
 
+  /// Splits a long answer at sentence ends so every part fits one natural
+  /// speech request. Long answers keep the same voice instead of falling
+  /// back to the phone voice.
+  static List<String> chunksForSpeech(String text, {int limit = 600}) {
+    final clean = text.trim();
+    if (clean.runes.length <= limit) return [clean];
+    final sentences = RegExp(r'[^.!?؟\n]+[.!?؟]*\s*')
+        .allMatches(clean)
+        .map((m) => m.group(0)!)
+        .toList();
+    final chunks = <String>[];
+    var current = StringBuffer();
+    void flush() {
+      final value = current.toString().trim();
+      if (value.isNotEmpty) chunks.add(value);
+      current = StringBuffer();
+    }
+
+    for (var sentence in sentences) {
+      while (sentence.runes.length > limit) {
+        flush();
+        final runes = sentence.runes.toList();
+        var cut = limit;
+        final space = String.fromCharCodes(runes.take(limit)).lastIndexOf(' ');
+        if (space > limit ~/ 2) cut = space;
+        chunks.add(String.fromCharCodes(runes.take(cut)).trim());
+        sentence = String.fromCharCodes(runes.skip(cut));
+      }
+      if (current.toString().runes.length + sentence.runes.length > limit) {
+        flush();
+      }
+      current.write(sentence);
+    }
+    flush();
+    return chunks;
+  }
+
   @override
   Future<void> speak(String message, {String language = 'en'}) async {
     final text = message.trim();
     if (text.isEmpty || _muted) return;
     if (_closed) throw StateError('Natural speech output has been closed.');
-    if (text.runes.length > 600) {
-      throw StateError('The answer is too long for natural speech.');
+    final generation = ++_generation;
+    final chunks = chunksForSpeech(text);
+    for (var index = 0; index < chunks.length; index++) {
+      if (_closed || _muted || generation != _generation) return;
+      try {
+        await _speakChunk(chunks[index], language, generation);
+      } catch (_) {
+        // Only the first part may fall back to the phone voice; after the
+        // person heard part of the answer in this voice, stop instead of
+        // switching voices mid-answer.
+        if (index == 0) rethrow;
+        return;
+      }
     }
+  }
+
+  Future<void> _speakChunk(String text, String language, int generation) async {
     final normalizedLanguage = language.toLowerCase().startsWith('ar')
         ? 'ar'
         : 'en';
-    final generation = ++_generation;
     final endpoint = await _resolveEndpoint();
     _validateEndpoint(endpoint);
     final authorization = await _authService.authorizationHeaderAsync();

@@ -278,6 +278,20 @@ class _AccountScreenState extends State<AccountScreen> {
                       ),
                     ),
                   ),
+                if (_mode == _Mode.signUp)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      t(
+                        'هيدا حساب الشخص اللي بيستعمل المساعد على هالتلفون. استعمل إيميل غير إيميل المرافق.',
+                        'This is the account of the person who uses the assistant on this phone. Use a different email from the caregiver\'s.',
+                      ),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        color: Color(0xFFFFF7B8),
+                      ),
+                    ),
+                  ),
                 _field(
                   _email,
                   t('البريد الإلكتروني', 'Email'),
@@ -420,6 +434,95 @@ class _AccountGateState extends State<AccountGate> {
         onSignedIn: () => setState(() {}),
       );
     }
+    final account = _accounts.account;
+    if (_accounts.mode == AuthMode.account &&
+        account != null &&
+        !account.isUser) {
+      return _CaregiverAccountOnPhone(
+        accounts: _accounts,
+        email: account.email,
+      );
+    }
     return widget.assistant();
+  }
+}
+
+/// The phone is for the person who uses the assistant. A caregiver account
+/// signed in here could not create codes or share anything, so explain that
+/// instead of silently showing an assistant that cannot link.
+class _CaregiverAccountOnPhone extends StatelessWidget {
+  const _CaregiverAccountOnPhone({required this.accounts, required this.email});
+
+  final AccountService accounts;
+  final String email;
+
+  @override
+  Widget build(BuildContext context) {
+    const text = TextStyle(fontSize: 18, color: Colors.white, height: 1.4);
+    return Scaffold(
+      backgroundColor: const Color(0xFF07111F),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(22),
+          children: [
+            Semantics(
+              header: true,
+              liveRegion: true,
+              child: const Text(
+                'This is a caregiver account\nهيدا حساب مرافق',
+                style: TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Signed in as $email (caregiver). Caregivers use the dashboard on the computer.\n\n'
+              'On this phone, create the account of the person who uses the assistant, with a DIFFERENT email. Then press Link a caregiver to get the code, and type it on the dashboard with the caregiver account.',
+              style: text,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'التلفون مفتوح بحساب مرافق. المرافق بيستعمل اللوحة عالكمبيوتر. على هالتلفون اعمل حساب الشخص اللي بيستعمل المساعد، بإيميل تاني، وبعدين اضغط ربط مرافق لتاخد الرمز.',
+              style: text,
+              textDirection: TextDirection.rtl,
+            ),
+            const SizedBox(height: 24),
+            SizedBox(
+              height: 62,
+              child: FilledButton.icon(
+                icon: const Icon(Icons.person_add),
+                label: const Text(
+                  'Sign out and create the user account',
+                  style: TextStyle(fontSize: 18),
+                ),
+                onPressed: () async {
+                  accounts.openLinkAfterSignIn = true;
+                  await accounts.signOut();
+                },
+              ),
+            ),
+            if (localDevelopmentBuild) ...[
+              const SizedBox(height: 12),
+              SizedBox(
+                height: 56,
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () async {
+                    await accounts.signOut();
+                    await accounts.useDevelopmentSession();
+                  },
+                  child: const Text('Developer session (testing only)'),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 }

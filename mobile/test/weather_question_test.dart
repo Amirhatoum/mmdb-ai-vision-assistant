@@ -6,6 +6,10 @@ void main() {
   test('weather questions are detected in Arabic and English only', () {
     expect(isWeatherQuestion('كيف الطقس اليوم؟'), isTrue);
     expect(isWeatherQuestion('بتشتي اليوم؟'), isTrue);
+    // Whisper misspellings heard on the phone.
+    expect(isWeatherQuestion('ما هو التقس اليوم؟'), isTrue);
+    expect(isWeatherQuestion('كيف الطئس'), isTrue);
+    expect(isWeatherQuestion('شو التقسيط'), isFalse);
     expect(isWeatherQuestion("What's the weather like?"), isTrue);
     expect(isWeatherQuestion('What is in front of me?'), isFalse);
     expect(isWeatherQuestion('Is there a train?'), isFalse);

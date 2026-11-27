@@ -28,6 +28,9 @@ var (
 		"will it rain", "is it hot", "is it cold", "degrees outside",
 		"طقس", "الطقس", "الجو", "حرارة", "الحرارة", "درجة الحرارة", "شتي",
 		"بتشتي", "مطر", "تمطر", "عم تشتي", "برد برا", "شوب",
+		// Whisper often writes طقس as تقس / طئس / طقص; whole words only
+		// so "التقسيط" never counts.
+		" تقس ", " التقس ", " طئس ", " الطئس ", " طأس ", " الطأس ", " طقص ", " الطقص ",
 	}
 	timeCues = []string{
 		"what time", "time is it", "the time", "what day", "which day",

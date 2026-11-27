@@ -1053,6 +1053,16 @@ func TestCaregiverCameraNeedsPermissionAndPhoneConsent(t *testing.T) {
 		t.Fatalf("request without permission: %d", status)
 	}
 	server.call(http.MethodPut, "/api/v1/account/links/"+link+"/permissions", userToken, map[string]bool{"sosAlerts": true, "shareCamera": true})
+	// Camera off: the caregiver is told so; viewing never turns it on.
+	_, body = server.call(http.MethodPost, base, carerToken, nil)
+	if body["state"] != "camera_off" {
+		t.Fatalf("request while camera off: %v", body)
+	}
+	if _, body = server.call(http.MethodGet, base, carerToken, nil); body["state"] != "none" {
+		t.Fatalf("camera off must not leave a request: %v", body)
+	}
+	session := newVisionSession(userID)
+	defer unregisterVisionSession(session)
 	_, body = server.call(http.MethodPost, base, carerToken, nil)
 	if body["state"] != "requested" {
 		t.Fatalf("request: %v", body)

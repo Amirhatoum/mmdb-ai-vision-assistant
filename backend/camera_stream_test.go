@@ -21,11 +21,10 @@ func TestCaregiverCameraStreamSendsFramesAndStopsOnRevoke(t *testing.T) {
 	link := body["linkId"].(string)
 	server.call(http.MethodPut, "/api/v1/account/links/"+link+"/permissions", userToken, map[string]bool{"shareCamera": true})
 	base := "/api/v1/account/caregiver/users/" + userID + "/camera"
-	server.call(http.MethodPost, base, carerToken, nil)
-	server.call(http.MethodPost, "/api/v1/account/camera/"+carerID+"/accept", userToken, nil)
-
 	session := newVisionSession(userID)
 	defer unregisterVisionSession(session)
+	server.call(http.MethodPost, base, carerToken, nil)
+	server.call(http.MethodPost, "/api/v1/account/camera/"+carerID+"/accept", userToken, nil)
 	frame := RawFrame{Width: 64, Height: 48, Pixels: bytes.Repeat([]byte{40, 90, 160}, 64*48)}
 	stop := make(chan struct{})
 	go func() {

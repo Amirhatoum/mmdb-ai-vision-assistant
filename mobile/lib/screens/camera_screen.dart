@@ -909,8 +909,8 @@ class _CameraScreenState extends State<CameraScreen>
   Future<({double latitude, double longitude})?>
   _approximateLocationForWeather() async {
     try {
-      final location = await locationService.getCurrentLocation().timeout(
-        const Duration(seconds: 6),
+      final location = await locationService.getApproximateLocation().timeout(
+        const Duration(seconds: 12),
       );
       return (
         latitude: approximateCoordinate(location.latitude),
@@ -1990,7 +1990,7 @@ class _CameraScreenState extends State<CameraScreen>
     int turn,
   ) async {
     try {
-      final location = await locationService.getCurrentLocation();
+      final location = await locationService.getApproximateLocation();
       if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
       setState(() => _currentLocation = location);
 
@@ -2020,9 +2020,16 @@ class _CameraScreenState extends State<CameraScreen>
         language: language,
       );
       setState(() => _locationError = guidance.displayMessage);
-      final answer = language == 'ar'
-          ? 'تعذر تحديد الموقع. تحقق من إذن الموقع وخدمة تحديد الموقع.'
-          : 'Location is unavailable. Check location permission and the device location service.';
+      voiceTrace('location failed error=${error.runtimeType}');
+      // Only blame permissions when permissions are the problem.
+      final noSignal = error is LocationFixTimeout;
+      final answer = noSignal
+          ? (language == 'ar'
+                ? 'ما قدرت لاقي إشارة الموقع هلق. جرّب قريب من شبّاك أو برّا.'
+                : 'I cannot get a location signal right now. Try near a window or outside.')
+          : (language == 'ar'
+                ? 'تعذر تحديد الموقع. تحقق من إذن الموقع وخدمة تحديد الموقع.'
+                : 'Location is unavailable. Check location permission and the device location service.');
       await _speakVoiceAnswer(
         answer,
         language,
@@ -4515,10 +4522,20 @@ class _CameraScreenState extends State<CameraScreen>
   /// A caregiver asked to talk. Nothing is connected until the user presses
   /// Accept; the microphone is handed over from the assistant and back.
   /// A caregiver allowed to view the camera asks to watch: the person hears
-  /// who is watching, the share starts, and the camera turns on if it was
-  /// off (announced, never silent). A red bar with Stop stays on screen.
+  /// who is watching and the share starts. Viewing never turns the camera
+  /// on: when the assistant is off the request is declined and the
+  /// dashboard says the camera is off. A red bar with Stop stays on screen.
   Future<void> _onCameraRequest(CameraRequest request) async {
     if (!mounted || _cameraRequestOpen) return;
+    if (!_assistantActive) {
+      voiceTrace('camera share requested while camera off (declined)');
+      unawaited(
+        AccountService.instance
+            .answerCameraRequest(request.caregiverId, false)
+            .catchError((_) {}),
+      );
+      return;
+    }
     _cameraRequestOpen = true;
     final language = _effectiveInterfaceLanguage;
     final arabic = language == 'ar';
@@ -4540,9 +4557,6 @@ class _CameraScreenState extends State<CameraScreen>
     );
     _cameraRequestOpen = false;
     unawaited(_caregiverLive.refreshNow());
-    if (mounted && !_assistantActive && !_isStarting && !_inCaregiverCall) {
-      await _startAssistant();
-    }
   }
 
   void _onCameraSharingChanged(List<String> names) {

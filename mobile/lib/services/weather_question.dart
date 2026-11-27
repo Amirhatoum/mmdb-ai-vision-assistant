@@ -14,8 +14,20 @@ bool isWeatherQuestion(String question) {
     'is it cold',
   ];
   const arabic = ['طقس', 'الجو', 'حرارة', 'شتي', 'بتشتي', 'مطر', 'تمطر', 'شوب'];
+  // Whisper misspellings of طقس, matched as whole words only.
+  const misheard = [
+    'تقس',
+    'التقس',
+    'طئس',
+    'الطئس',
+    'طأس',
+    'الطأس',
+    'طقص',
+    'الطقص',
+  ];
   return latin.any((cue) => text.contains(' $cue')) ||
-      arabic.any(text.contains);
+      arabic.any(text.contains) ||
+      misheard.any((cue) => text.contains(' $cue '));
 }
 
 /// About 1 km precision: enough for a forecast, not a precise position.

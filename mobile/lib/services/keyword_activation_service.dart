@@ -8,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
+import 'hands_free_watchdog.dart';
+
 const _modelDirectory =
     'assets/models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01';
 const _encoder = 'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx';
@@ -104,8 +106,10 @@ class KeywordActivationService {
             debug: false,
           ),
           keywordsFile: paths[_keywords]!,
-          keywordsScore: 1.5,
-          keywordsThreshold: 0.25,
+          // Tuned on the TECNO: the defaults (1.5 / 0.25) needed a raised
+          // voice; with the input gain below a normal voice is enough.
+          keywordsScore: 2.0,
+          keywordsThreshold: 0.2,
           numTrailingBlanks: 2,
         ),
       );
@@ -169,8 +173,47 @@ class KeywordActivationService {
   // start commands (the keyword model only knows English sounds). Only
   // utterances between 0.4 and 3.5 seconds are passed on: commands are
   // short, and long room conversation is ignored instead of transcribed.
-  static const _speechDb = -42.0;
+  // Speech is anything clearly above the room's own noise floor, within
+  // fixed limits; a fixed -42 dB needed a raised voice on the TECNO.
+  static const _minSpeechDb = -58.0;
+  static const _maxSpeechDb = -38.0;
   static const _chunkMs = 100;
+  double _noiseFloorDb = -60;
+  double _speechLevelDb = -30;
+  double _peakSinceTraceDb = -120;
+  int _chunksSinceTrace = 0;
+
+  double get _speechThresholdDb =>
+      (_noiseFloorDb + 12).clamp(_minSpeechDb, _maxSpeechDb).toDouble();
+
+  /// Gain that brings a normal speaking voice to about -20 dBFS for the
+  /// keyword model, at most 6x (+15.6 dB) so room noise is not blown up.
+  double get _inputGain {
+    final gain = math.pow(10, (-20 - _speechLevelDb) / 20).toDouble();
+    return gain.clamp(1.0, 6.0).toDouble();
+  }
+
+  void _trackLevel(double level) {
+    if (level < _speechThresholdDb) {
+      _noiseFloorDb = _noiseFloorDb * 0.95 + level * 0.05;
+    } else {
+      // Steady loud noise slowly becomes the new floor.
+      _noiseFloorDb += 0.002 * (level - _noiseFloorDb);
+      _speechLevelDb = _speechLevelDb * 0.9 + level * 0.1;
+    }
+    if (level > _peakSinceTraceDb) _peakSinceTraceDb = level;
+    if (++_chunksSinceTrace >= 100) {
+      voiceTrace(
+        'wake level floor=${_noiseFloorDb.toStringAsFixed(1)} '
+        'threshold=${_speechThresholdDb.toStringAsFixed(1)} '
+        'peak=${_peakSinceTraceDb.toStringAsFixed(1)} '
+        'gain=${_inputGain.toStringAsFixed(1)}',
+      );
+      _chunksSinceTrace = 0;
+      _peakSinceTraceDb = -120;
+    }
+  }
+
   final BytesBuilder _utterance = BytesBuilder(copy: false);
   final List<Uint8List> _preRoll = [];
   int _speechChunks = 0;
@@ -191,10 +234,10 @@ class KeywordActivationService {
     return rms <= 0 ? -120 : 20 * math.log(rms) / math.ln10;
   }
 
-  void _segment(Uint8List bytes) {
+  void _segment(Uint8List bytes, double level) {
     final handler = _onUtterance;
     if (handler == null) return;
-    final speech = _levelDb(bytes) >= _speechDb;
+    final speech = level >= _speechThresholdDb;
     if (!_inUtterance) {
       _preRoll.add(bytes);
       if (_preRoll.length > 3) _preRoll.removeAt(0);
@@ -296,9 +339,17 @@ class KeywordActivationService {
       return;
     }
 
-    _segment(bytes);
+    final level = _levelDb(bytes);
+    _segment(bytes, level);
+    _trackLevel(level);
     final samples = pcm16LittleEndianToFloat(bytes);
     if (samples.isEmpty) return;
+    final gain = _inputGain;
+    if (gain > 1.01) {
+      for (var index = 0; index < samples.length; index++) {
+        samples[index] = (samples[index] * gain).clamp(-1.0, 1.0).toDouble();
+      }
+    }
     stream.acceptWaveform(samples: samples, sampleRate: _sampleRate);
     while (spotter.isReady(stream)) {
       spotter.decode(stream);

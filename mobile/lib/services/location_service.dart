@@ -16,11 +16,70 @@ class DeviceLocation {
   });
 }
 
+/// No position could be found in time (typically indoors, far from a
+/// window). Permission and the location service are fine.
+class LocationFixTimeout implements Exception {
+  const LocationFixTimeout();
+
+  @override
+  String toString() =>
+      'No location signal right now. Move near a window or outside and try again.';
+}
+
 class LocationService {
   static const maximumMemoryLocationAge = Duration(seconds: 30);
   static const clockSkewTolerance = Duration(seconds: 2);
 
+  /// Oldest last-known position accepted for spoken "where am I" and
+  /// weather answers.
+  static const maximumApproximateAge = Duration(minutes: 10);
+
+  /// For spoken place names and weather, a quick answer matters more than
+  /// GPS precision: try GPS briefly, then the network position, then a
+  /// recent last-known fix. Throws [LocationFixTimeout] when none exists.
+  Future<DeviceLocation> getApproximateLocation() async {
+    await _ensureLocationAllowed();
+    for (final accuracy in const [
+      LocationAccuracy.high,
+      LocationAccuracy.medium,
+    ]) {
+      try {
+        final position = await Geolocator.getCurrentPosition(
+          locationSettings: LocationSettings(
+            accuracy: accuracy,
+            timeLimit: const Duration(seconds: 5),
+          ),
+        );
+        return _fromPosition(position, maximumApproximateAge);
+      } on TimeoutException {
+        continue;
+      } on StateError {
+        continue;
+      }
+    }
+    final last = await Geolocator.getLastKnownPosition();
+    if (last != null) {
+      try {
+        return _fromPosition(last, maximumApproximateAge);
+      } on StateError {
+        // Too old to describe where the user is now.
+      }
+    }
+    throw const LocationFixTimeout();
+  }
+
   Future<DeviceLocation> getCurrentLocation() async {
+    await _ensureLocationAllowed();
+    final position = await Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        timeLimit: Duration(seconds: 15),
+      ),
+    );
+    return _fromPosition(position, maximumMemoryLocationAge);
+  }
+
+  Future<void> _ensureLocationAllowed() async {
     final enabled = await Geolocator.isLocationServiceEnabled();
 
     if (!enabled) {
@@ -45,14 +104,9 @@ class LocationService {
         'Enable it in the app settings.',
       );
     }
+  }
 
-    final position = await Geolocator.getCurrentPosition(
-      locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.high,
-        timeLimit: Duration(seconds: 15),
-      ),
-    );
-
+  DeviceLocation _fromPosition(Position position, Duration maximumAge) {
     if (!position.latitude.isFinite ||
         !position.longitude.isFinite ||
         position.latitude < -90 ||
@@ -66,7 +120,7 @@ class LocationService {
 
     final recordedAt = position.timestamp.toUtc();
     final age = DateTime.now().toUtc().difference(recordedAt);
-    if (age > maximumMemoryLocationAge || age < -clockSkewTolerance) {
+    if (age > maximumAge || age < -clockSkewTolerance) {
       throw StateError(
         'The device returned an old location. Move to an open area and try again.',
       );

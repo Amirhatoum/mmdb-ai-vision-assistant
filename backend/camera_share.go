@@ -171,6 +171,12 @@ func handleCaregiverCamera(
 	}
 	switch r.Method {
 	case http.MethodPost:
+		// Viewing never turns the person's camera on: when it is off the
+		// caregiver is told so and no request reaches the phone.
+		if !cameraIsOn(userID, now) {
+			writeDashboardJSON(w, http.StatusOK, map[string]any{"state": "camera_off", "cameraOn": false})
+			return
+		}
 		name := "Your caregiver"
 		if links, err := store.Links(ctx, actor); err == nil {
 			for _, link := range links {
@@ -195,11 +201,16 @@ func handleCaregiverCamera(
 		endCameraShare(userID, actor)
 		writeDashboardJSON(w, http.StatusOK, map[string]any{"state": "none"})
 	default:
-		_, active, _ := presenceOf(userID, now)
 		writeDashboardJSON(w, http.StatusOK, map[string]any{
-			"state": cameraShareState(userID, actor, now), "cameraOn": active && len(activeVisionSessions(userID)) > 0,
+			"state": cameraShareState(userID, actor, now), "cameraOn": cameraIsOn(userID, now),
 		})
 	}
+}
+
+// cameraIsOn: the person's assistant is running with a live camera session.
+func cameraIsOn(userID string, now time.Time) bool {
+	_, active, _ := presenceOf(userID, now)
+	return active && len(activeVisionSessions(userID)) > 0
 }
 
 // handleUserCamera: the person answers a request or stops sharing.

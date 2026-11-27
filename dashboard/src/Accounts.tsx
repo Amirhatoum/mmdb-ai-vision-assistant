@@ -438,7 +438,7 @@ export function describePermissions(permissions?: LinkPermissions) {
 // the newest camera frame is fetched a few times a second. The phone shows
 // and announces that the camera is shared; either side can stop.
 export function LiveCamera({ user }: { user: LinkedUser }) {
-  const [state, setState] = useState<'none' | 'requested' | 'sharing' | 'declined'>('none')
+  const [state, setState] = useState<'none' | 'requested' | 'sharing' | 'declined' | 'camera_off'>('none')
   const [cameraOn, setCameraOn] = useState(true)
   const [attempt, setAttempt] = useState(0)
   const [note, setNote] = useState('')
@@ -448,7 +448,8 @@ export function LiveCamera({ user }: { user: LinkedUser }) {
     let stopped = false
     const check = () => accountApi.cameraState(user.userId).then((current) => {
       if (stopped) return
-      setState(current.state)
+      // Declined while connecting means the phone's camera was off.
+      setState(current.state === 'declined' || (!current.cameraOn && current.state !== 'sharing') ? 'camera_off' : current.state)
       setCameraOn(current.cameraOn)
     }).catch(() => undefined)
     void check()
@@ -462,7 +463,7 @@ export function LiveCamera({ user }: { user: LinkedUser }) {
   async function request() {
     try {
       const result = await accountApi.requestCamera(user.userId)
-      setState(result.state as 'requested' | 'sharing')
+      setState(result.state as 'requested' | 'sharing' | 'camera_off')
       setNote('')
     } catch (requestError) {
       setNote(message(requestError))
@@ -485,8 +486,11 @@ export function LiveCamera({ user }: { user: LinkedUser }) {
 
   return (
     <div className="live-camera">
-      {state === 'none' || state === 'declined' ? (
-        <button className="primary-button" type="button" onClick={() => void request()}>View live camera</button>
+      {state === 'none' || state === 'declined' || state === 'camera_off' ? (
+        <>
+          {state === 'camera_off' && <p className="notice-banner" role="status">{user.name}'s camera is off right now. You can view it while their assistant is running.</p>}
+          <button className="primary-button" type="button" onClick={() => void request()}>{state === 'camera_off' ? 'Try again' : 'View live camera'}</button>
+        </>
       ) : (
         <>
           {state === 'requested' && <p className="notice-banner" role="status">Connecting to {user.name}'s camera… Their phone announces that you are watching.</p>}
@@ -495,7 +499,7 @@ export function LiveCamera({ user }: { user: LinkedUser }) {
               {cameraOn ? (
                 <img key={attempt} src={`${accountApi.cameraStreamUrl(user.userId)}?n=${attempt}`} alt={`Live camera of ${user.name}`} onError={streamEnded} />
               ) : (
-                <div className="empty-state"><p>The camera is starting on {user.name}'s phone…</p></div>
+                <div className="empty-state"><p>{user.name}'s camera is off right now.</p></div>
               )}
               <figcaption><span className="live-dot" aria-hidden="true" /> Live. {user.name} heard that you are watching and can stop at any time.</figcaption>
             </figure>

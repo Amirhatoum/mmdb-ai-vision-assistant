@@ -57,11 +57,7 @@ void main() {
       'شو في قدامي',
       'و نقوم بعمل',
     ]) {
-      expect(
-        VoiceCommandProcessor.controlCommand(text),
-        isNull,
-        reason: text,
-      );
+      expect(VoiceCommandProcessor.controlCommand(text), isNull, reason: text);
     }
   });
 }

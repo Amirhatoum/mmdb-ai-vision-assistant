@@ -93,6 +93,9 @@ type linkPermissions struct {
 	ShareMemories bool `json:"shareMemories"` // saved observations (text)
 	SharePhotos   bool `json:"sharePhotos"`   // saved photographs; needs ShareMemories
 	ShowActivity  bool `json:"showActivity"`  // online and assistant-active state
+	// ShareCamera lets the caregiver ask to watch the live camera; the
+	// person still says yes on the phone for every viewing.
+	ShareCamera bool `json:"shareCamera"`
 }
 
 type caregiverLink struct {
@@ -158,6 +161,12 @@ type accountStore interface {
 	CancelCaregiverInvite(ctx context.Context, actor string) error
 	CaregiverInviteStatus(ctx context.Context, actor string) (*time.Time, error)
 	RedeemCaregiverInvite(ctx context.Context, actor, inviteHash string) (string, error)
+	// LinkCodeProblem explains a refused code: own_code, wrong_direction,
+	// expired, used, already_linked or invalid.
+	LinkCodeProblem(ctx context.Context, actor, inviteHash, expected string) (string, error)
+	// LinkRequestStatus is pending, active, declined, removed or "" (not
+	// a link of this account).
+	LinkRequestStatus(ctx context.Context, actor, linkID string) (string, error)
 	RevokeLink(ctx context.Context, actor, linkID string) (bool, error)
 	Links(ctx context.Context, actor string) ([]caregiverLink, error)
 	LinkAllows(ctx context.Context, actor, userID, permission string) (bool, error)
@@ -796,6 +805,9 @@ func handleAccountAPI(w http.ResponseWriter, r *http.Request, actor, path string
 		}
 		handleCaregiverOverview(w, r, store, actor, parts[1:], fail)
 
+	case len(parts) >= 1 && parts[0] == "camera":
+		handleUserCamera(w, r, store, actor, role, parts[1:], fail)
+
 	case len(parts) >= 1 && parts[0] == "calls":
 		handleAccountCalls(w, r, store, actor, role, parts[1:], fail)
 
@@ -858,7 +870,7 @@ func handleAccountLinks(
 			return
 		}
 		if linkID == "" {
-			writeJSONError(w, http.StatusNotFound, "invitation code is invalid or expired")
+			writeLinkCodeProblem(ctx, w, store, actor, request.Code, "user")
 			return
 		}
 		writeDashboardJSON(w, http.StatusOK, map[string]any{"linkId": linkID, "status": "pending"})
@@ -913,10 +925,26 @@ func handleAccountLinks(
 			return
 		}
 		if linkID == "" {
-			writeJSONError(w, http.StatusNotFound, "invitation code is invalid or expired")
+			writeLinkCodeProblem(ctx, w, store, actor, request.Code, "caregiver")
 			return
 		}
 		writeDashboardJSON(w, http.StatusOK, map[string]any{"linkId": linkID, "status": "pending"})
+	case len(parts) == 2 && validUUID(parts[0]) && parts[1] == "status":
+		// Lets the caregiver's dashboard follow a request it sent: pending,
+		// active, declined or removed.
+		if !methodAllowed(w, r, http.MethodGet) {
+			return
+		}
+		status, err := store.LinkRequestStatus(ctx, actor, parts[0])
+		if err != nil {
+			fail(err)
+			return
+		}
+		if status == "" {
+			writeJSONError(w, http.StatusNotFound, "request not found")
+			return
+		}
+		writeDashboardJSON(w, http.StatusOK, map[string]any{"linkId": parts[0], "status": status})
 	case len(parts) == 2 && validUUID(parts[0]) && parts[1] == "reject":
 		if !requireRole(accountRoleUser) || !methodAllowed(w, r, http.MethodPost) {
 			return

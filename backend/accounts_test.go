@@ -21,6 +21,7 @@ type fakeAccountStore struct {
 	links     map[string]*caregiverLink
 	invites   map[string]string // hash -> link id
 	carerCode map[string]string // hash -> caregiver id
+	used      map[string]string // hash of a redeemed code -> its owner
 	locations map[string]sharedLocation
 	alerts    map[string]*sosAlert
 }
@@ -218,6 +219,10 @@ func (f *fakeAccountStore) AcceptInvite(_ context.Context, actor, hash string) (
 		return "", nil
 	}
 	delete(f.invites, hash)
+	if f.used == nil {
+		f.used = map[string]string{}
+	}
+	f.used[hash] = f.links[id].UserID
 	caregiver := actor
 	name := f.accounts[actor].DisplayName
 	f.links[id].CaregiverID, f.links[id].CaregiverName, f.links[id].Status = &caregiver, &name, "pending"
@@ -287,6 +292,52 @@ func (f *fakeAccountStore) CaregiverInviteStatus(_ context.Context, actor string
 	return nil, nil
 }
 
+func (f *fakeAccountStore) LinkCodeProblem(_ context.Context, actor, hash, expected string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id, ok := f.invites[hash]; ok {
+		if f.links[id].UserID == actor {
+			return "own_code", nil
+		}
+		if expected != "user" {
+			return "wrong_direction", nil
+		}
+		return "invalid", nil
+	}
+	if carer, ok := f.carerCode[hash]; ok {
+		if carer == actor {
+			return "own_code", nil
+		}
+		if expected != "caregiver" {
+			return "wrong_direction", nil
+		}
+		return "invalid", nil
+	}
+	if owner, ok := f.used[hash]; ok {
+		if owner == actor {
+			return "own_code", nil
+		}
+		return "used", nil
+	}
+	return "invalid", nil
+}
+
+func (f *fakeAccountStore) LinkRequestStatus(_ context.Context, actor, id string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	link := f.links[id]
+	if link == nil || (link.UserID != actor && (link.CaregiverID == nil || *link.CaregiverID != actor)) {
+		return "", nil
+	}
+	if link.Status == "revoked" {
+		if link.ApprovedAt == nil {
+			return "declined", nil
+		}
+		return "removed", nil
+	}
+	return link.Status, nil
+}
+
 func (f *fakeAccountStore) RedeemCaregiverInvite(_ context.Context, actor, hash string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -298,6 +349,10 @@ func (f *fakeAccountStore) RedeemCaregiverInvite(_ context.Context, actor, hash 
 		return "", nil
 	}
 	delete(f.carerCode, hash)
+	if f.used == nil {
+		f.used = map[string]string{}
+	}
+	f.used[hash] = carer
 	id := randomUUID()
 	name := f.accounts[carer].DisplayName
 	email := f.accounts[carer].Email
@@ -343,7 +398,8 @@ func (f *fakeAccountStore) allows(user, caregiver, permission string) bool {
 				(permission == "sos" && link.SOSAlerts) ||
 				(permission == "memories" && link.ShareMemories) ||
 				(permission == "photos" && link.ShareMemories && link.SharePhotos) ||
-				(permission == "activity" && link.ShowActivity)) {
+				(permission == "activity" && link.ShowActivity) ||
+				(permission == "camera" && link.ShareCamera)) {
 			return true
 		}
 	}
@@ -692,7 +748,7 @@ func TestCaregiverLinkLocationSOSAndIsolation(t *testing.T) {
 		t.Fatalf("accept: %d %v", status, body)
 	}
 	linkID := body["linkId"].(string)
-	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/accept", strangerToken, map[string]string{"code": code}); status != http.StatusNotFound {
+	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/accept", strangerToken, map[string]string{"code": code}); status != http.StatusConflict {
 		t.Fatalf("invite reused: %d", status)
 	}
 
@@ -861,8 +917,8 @@ func TestCaregiverCodeReverseLinkRejectAndPermissions(t *testing.T) {
 		t.Fatalf("redeem: %d %v", status, body)
 	}
 	linkID := body["linkId"].(string)
-	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/redeem", userToken, map[string]string{"code": code}); status != http.StatusNotFound {
-		t.Fatalf("code reused: %d", status)
+	if status, body := server.call(http.MethodPost, "/api/v1/account/links/redeem", userToken, map[string]string{"code": code}); status != http.StatusConflict || body["reason"] != "used" {
+		t.Fatalf("code reused: %d %v", status, body)
 	}
 
 	// The user sees who is asking before approving; the caregiver sees nothing.
@@ -935,5 +991,113 @@ func TestCaregiverCodeReverseLinkRejectAndPermissions(t *testing.T) {
 	server.call(http.MethodDelete, "/api/v1/account/links/caregiver-code", otherCarerToken, nil)
 	if status, _ := server.call(http.MethodPost, "/api/v1/account/links/redeem", userToken, map[string]string{"code": cancelled}); status != http.StatusNotFound {
 		t.Fatalf("cancelled code worked: %d", status)
+	}
+}
+
+func TestLinkCodeProblemsAreSpecific(t *testing.T) {
+	server := newAccountTestServer(t)
+	userToken, _, _ := server.signup("why-user@example.com", "user", "Rana")
+	carerToken, _, _ := server.signup("why-carer@example.com", "caregiver", "Maya")
+
+	// The screenshot case: a caregiver types their own code on the dashboard.
+	_, body := server.call(http.MethodPost, "/api/v1/account/links/caregiver-code", carerToken, nil)
+	own := body["code"].(string)
+	status, body := server.call(http.MethodPost, "/api/v1/account/links/accept", carerToken, map[string]string{"code": own})
+	if status != http.StatusConflict || body["reason"] != "own_code" {
+		t.Fatalf("own code: %d %v", status, body)
+	}
+	// The person types their own phone code on the phone's caregiver-code box.
+	_, body = server.call(http.MethodPost, "/api/v1/account/links/invite", userToken, nil)
+	phoneCode := body["code"].(string)
+	status, body = server.call(http.MethodPost, "/api/v1/account/links/redeem", userToken, map[string]string{"code": phoneCode})
+	if status != http.StatusConflict || body["reason"] != "own_code" {
+		t.Fatalf("own phone code: %d %v", status, body)
+	}
+	status, body = server.call(http.MethodPost, "/api/v1/account/links/accept", carerToken, map[string]string{"code": "QQQQ-RRRR"})
+	if status != http.StatusNotFound || body["reason"] != "invalid" || !strings.Contains(body["error"].(string), "not right") {
+		t.Fatalf("invalid: %d %v", status, body)
+	}
+	// Primary flow, then the request status the dashboard follows.
+	status, body = server.call(http.MethodPost, "/api/v1/account/links/accept", carerToken, map[string]string{"code": phoneCode})
+	if status != http.StatusOK {
+		t.Fatalf("accept: %d %v", status, body)
+	}
+	link := body["linkId"].(string)
+	_, body = server.call(http.MethodGet, "/api/v1/account/links/"+link+"/status", carerToken, nil)
+	if body["status"] != "pending" {
+		t.Fatalf("pending status: %v", body)
+	}
+	status, body = server.call(http.MethodPost, "/api/v1/account/links/accept", carerToken, map[string]string{"code": phoneCode})
+	if status != http.StatusConflict || body["reason"] != "used" {
+		t.Fatalf("used: %d %v", status, body)
+	}
+	server.call(http.MethodPost, "/api/v1/account/links/"+link+"/reject", userToken, nil)
+	_, body = server.call(http.MethodGet, "/api/v1/account/links/"+link+"/status", carerToken, nil)
+	if body["status"] != "declined" {
+		t.Fatalf("declined status: %v", body)
+	}
+}
+
+func TestCaregiverCameraNeedsPermissionAndPhoneConsent(t *testing.T) {
+	server := newAccountTestServer(t)
+	userToken, userID, _ := server.signup("cam-user@example.com", "user", "Rana")
+	carerToken, carerID, _ := server.signup("cam-carer@example.com", "caregiver", "Maya")
+	_, body := server.call(http.MethodPost, "/api/v1/account/links/invite", userToken, nil)
+	_, body = server.call(http.MethodPost, "/api/v1/account/links/accept", carerToken, map[string]string{"code": body["code"].(string)})
+	link := body["linkId"].(string)
+	base := "/api/v1/account/caregiver/users/" + userID + "/camera"
+
+	// Approved without the camera permission: no request possible.
+	server.call(http.MethodPut, "/api/v1/account/links/"+link+"/permissions", userToken, map[string]bool{"sosAlerts": true})
+	if status, _ := server.call(http.MethodPost, base, carerToken, nil); status != http.StatusForbidden {
+		t.Fatalf("request without permission: %d", status)
+	}
+	server.call(http.MethodPut, "/api/v1/account/links/"+link+"/permissions", userToken, map[string]bool{"sosAlerts": true, "shareCamera": true})
+	_, body = server.call(http.MethodPost, base, carerToken, nil)
+	if body["state"] != "requested" {
+		t.Fatalf("request: %v", body)
+	}
+	// Not accepted yet: no frames.
+	if status, _ := server.call(http.MethodGet, base+"/frame", carerToken, nil); status != http.StatusForbidden {
+		t.Fatalf("frame before consent: %d", status)
+	}
+	// The phone hears about it in its heartbeat and the person says yes.
+	_, body = server.call(http.MethodPost, "/api/v1/account/presence", userToken, map[string]bool{"assistantActive": true})
+	request, _ := body["cameraRequest"].(map[string]any)
+	if request["caregiverId"] != carerID || request["caregiverName"] != "Maya" {
+		t.Fatalf("heartbeat request: %v", body)
+	}
+	if status, _ := server.call(http.MethodPost, "/api/v1/account/camera/"+carerID+"/accept", carerToken, nil); status != http.StatusForbidden {
+		t.Fatalf("caregiver accepted for the user: %d", status)
+	}
+	_, body = server.call(http.MethodPost, "/api/v1/account/camera/"+carerID+"/accept", userToken, nil)
+	if body["state"] != "sharing" {
+		t.Fatalf("accept: %v", body)
+	}
+	_, body = server.call(http.MethodPost, "/api/v1/account/presence", userToken, map[string]bool{"assistantActive": true})
+	if names, _ := body["cameraSharingWith"].([]any); len(names) != 1 {
+		t.Fatalf("sharing indicator: %v", body)
+	}
+	// No vision session in this test, so the camera is reported off.
+	if status, _ := server.call(http.MethodGet, base+"/frame", carerToken, nil); status != http.StatusNotFound {
+		t.Fatalf("frame with camera off: %d", status)
+	}
+	// Revoking the permission ends the view immediately.
+	server.call(http.MethodPut, "/api/v1/account/links/"+link+"/permissions", userToken, map[string]bool{"sosAlerts": true})
+	if status, _ := server.call(http.MethodGet, base+"/frame", carerToken, nil); status != http.StatusForbidden {
+		t.Fatalf("frame after revoke: %d", status)
+	}
+	server.call(http.MethodPut, "/api/v1/account/links/"+link+"/permissions", userToken, map[string]bool{"sosAlerts": true, "shareCamera": true})
+	_, body = server.call(http.MethodGet, base, carerToken, nil)
+	if body["state"] != "none" {
+		t.Fatalf("share survived revoke: %v", body)
+	}
+	// The person can stop a share at any time.
+	server.call(http.MethodPost, base, carerToken, nil)
+	server.call(http.MethodPost, "/api/v1/account/camera/"+carerID+"/accept", userToken, nil)
+	server.call(http.MethodDelete, "/api/v1/account/camera", userToken, nil)
+	_, body = server.call(http.MethodGet, base, carerToken, nil)
+	if body["state"] != "none" {
+		t.Fatalf("stop: %v", body)
 	}
 }

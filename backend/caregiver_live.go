@@ -163,12 +163,20 @@ func handleAccountPresence(
 	if call := ringingCallFor(actor, now); call != nil {
 		response["call"] = call
 	}
+	if request := pendingCameraRequest(actor, now); request != nil {
+		response["cameraRequest"] = request
+	}
+	response["cameraSharingWith"] = cameraSharingNames(actor, now)
 	writeDashboardJSON(w, http.StatusOK, response)
 }
 
 func handleCaregiverOverview(
 	w http.ResponseWriter, r *http.Request, store accountStore, actor string, parts []string, fail func(error),
 ) {
+	if len(parts) >= 3 && parts[0] == "users" && validUUID(parts[1]) && parts[2] == "camera" {
+		handleCaregiverCamera(w, r, store, actor, parts[1], parts[3:], fail)
+		return
+	}
 	if len(parts) >= 3 && parts[0] == "users" && validUUID(parts[1]) && parts[2] == "memories" {
 		handleCaregiverMemories(w, r, store, actor, parts[1], parts[3:], fail)
 		return

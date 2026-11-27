@@ -126,8 +126,12 @@ def main():
     check("12 rejected caregiver sees nothing", overview(stranger) == [])
 
     # ---- Codes
-    status, _ = call(base, "POST", "/account/links/redeem", user, {"code": carer_code})
-    check("13 reused code refused", status == 404)
+    status, body = call(base, "POST", "/account/links/redeem", user, {"code": carer_code})
+    check("13 reused code refused with 'already used'", status == 409 and body.get("reason") == "used", (status, body))
+    status, body = call(base, "POST", "/account/links/caregiver-code", stranger)
+    own = body.get("code")
+    status, body = call(base, "POST", "/account/links/accept", stranger, {"code": own})
+    check("13 own code on the dashboard explains itself", status == 409 and body.get("reason") == "own_code", (status, body))
     status, _ = call(base, "POST", "/account/links/redeem", other_user, {"code": "ZZZZ-9999"})
     check("13 wrong code refused", status == 404)
     status, _ = call(base, "POST", "/account/links/redeem", other_user, {"code": "ZZ"})
@@ -138,6 +142,27 @@ def main():
     status, _ = call(base, "POST", "/account/links/redeem", other_user, {"code": cancelled})
     check("13 cancelled code refused", status == 404)
     print("     (expired codes: covered by db/tests/link_permissions_test.sql; codes live 30 min)")
+
+    # ---- Live camera: permission + the person's yes on the phone
+    cam = f"/account/caregiver/users/{user_id}/camera"
+    status, _ = call(base, "POST", cam, carer)
+    check("camera request refused without permission", status == 403, status)
+    call(base, "PUT", f"/account/links/{link_b}/permissions", user, {"sosAlerts": True, "allowCalls": True, "shareCamera": True})
+    status, body = call(base, "POST", cam, carer)
+    check("camera request pending", body.get("state") == "requested", body)
+    status, _ = call(base, "GET", cam + "/frame", carer)
+    check("no frame before the person accepts", status == 403, status)
+    _, body = call(base, "POST", "/account/presence", user, {"assistantActive": False})
+    request = body.get("cameraRequest") or {}
+    check("phone heartbeat carries the request with the caregiver's name", request.get("caregiverName") == "Maya Test", body)
+    carer_id = request.get("caregiverId", "")
+    status, body = call(base, "POST", f"/account/camera/{carer_id}/accept", user)
+    check("person accepts", body.get("state") == "sharing", body)
+    status, _ = call(base, "GET", cam + "/frame", carer)
+    check("camera off (no vision session) -> 404, never a stale image", status == 404, status)
+    call(base, "PUT", f"/account/links/{link_b}/permissions", user, {"sosAlerts": True, "allowCalls": True})
+    status, _ = call(base, "GET", cam + "/frame", carer)
+    check("revoking camera permission stops frames at once", status == 403, status)
 
     # ---- Cross-account
     status, body = call(base, "GET", f"/account/caregiver/users/{user_id}/memories", stranger)

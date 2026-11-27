@@ -233,8 +233,15 @@ func (postgresAccountStore) AcceptInvite(ctx context.Context, actor, inviteHash 
 }
 
 func (postgresAccountStore) SetLinkPermissions(ctx context.Context, actor, linkID string, p linkPermissions) (bool, error) {
-	ok, err := actorBool(ctx, actor, "SELECT link_set_permissions($1::uuid,$2,$3,$4,$5,$6,$7,$8)", linkID,
-		p.ShareLocation, p.LiveLocation, p.SOSAlerts, p.AllowCalls, p.ShareMemories, p.SharePhotos, p.ShowActivity)
+	var ok bool
+	err := withUserTransaction(ctx, actor, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, "SELECT link_set_permissions($1::uuid,$2,$3,$4,$5,$6,$7,$8)", linkID,
+			p.ShareLocation, p.LiveLocation, p.SOSAlerts, p.AllowCalls, p.ShareMemories, p.SharePhotos,
+			p.ShowActivity).Scan(&ok); err != nil || !ok {
+			return err
+		}
+		return tx.QueryRow(ctx, "SELECT link_set_camera($1::uuid,$2)", linkID, p.ShareCamera).Scan(&ok)
+	})
 	return ok, translateAccountError(err)
 }
 
@@ -273,6 +280,25 @@ func (postgresAccountStore) RedeemCaregiverInvite(ctx context.Context, actor, in
 	return *id, nil
 }
 
+func (postgresAccountStore) LinkCodeProblem(ctx context.Context, actor, inviteHash, expected string) (string, error) {
+	var reason string
+	err := withUserTransaction(ctx, actor, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, "SELECT link_code_problem($1,$2)", inviteHash, expected).Scan(&reason)
+	})
+	return reason, translateAccountError(err)
+}
+
+func (postgresAccountStore) LinkRequestStatus(ctx context.Context, actor, linkID string) (string, error) {
+	var status *string
+	err := withUserTransaction(ctx, actor, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, "SELECT link_request_status($1::uuid)", linkID).Scan(&status)
+	})
+	if err != nil || status == nil {
+		return "", translateAccountError(err)
+	}
+	return *status, nil
+}
+
 func (postgresAccountStore) RevokeLink(ctx context.Context, actor, linkID string) (bool, error) {
 	return actorBool(ctx, actor, "SELECT link_revoke($1::uuid)", linkID)
 }
@@ -283,7 +309,7 @@ func (postgresAccountStore) Links(ctx context.Context, actor string) ([]caregive
 		rows, err := tx.Query(ctx, `SELECT id::text, user_id::text, user_name, user_email,
 			caregiver_id::text, caregiver_name, caregiver_email, status, initiated_by,
 			share_location, live_location, sos_alerts, allow_calls, share_memories, share_photos,
-			show_activity, created_at, approved_at, invite_expires_at FROM links_list()`)
+			show_activity, created_at, approved_at, invite_expires_at, share_camera FROM links_list()`)
 		if err != nil {
 			return err
 		}
@@ -294,7 +320,7 @@ func (postgresAccountStore) Links(ctx context.Context, actor string) ([]caregive
 				&item.CaregiverID, &item.CaregiverName, &item.CaregiverEmail, &item.Status, &item.InitiatedBy,
 				&item.ShareLocation, &item.LiveLocation, &item.SOSAlerts, &item.AllowCalls,
 				&item.ShareMemories, &item.SharePhotos, &item.ShowActivity,
-				&item.CreatedAt, &item.ApprovedAt, &item.InviteExpiresAt); err != nil {
+				&item.CreatedAt, &item.ApprovedAt, &item.InviteExpiresAt, &item.ShareCamera); err != nil {
 				return err
 			}
 			links = append(links, item)

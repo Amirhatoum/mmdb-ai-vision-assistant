@@ -3,8 +3,9 @@
 MMDB Vision is a voice assistant for blind and visually impaired people. The
 phone streams its camera to a local server; the user asks a question out loud
 (English or Lebanese Arabic) and hears a short spoken answer about what the
-camera sees. It also warns about walls and obstacles ahead, remembers what it
-saw ("where did I leave my keys?"), and lets a trusted caregiver help.
+camera sees. It warns about walls and obstacles ahead without being asked,
+remembers what it saw ("where did I leave my keys?"), reads text, checks on
+the user after a fall, and lets a trusted caregiver help.
 
 Multimedia Databases and Image Processing project, Fall 2026/2027, Group 9
 (Ameer Hatoum). Academic prototype: it is not a certified navigation or safety
@@ -14,16 +15,18 @@ aid, and it never tells the user that something is "safe".
 
 | Area | What the user gets |
 |---|---|
-| Live video | The phone camera streams over WebRTC (VP8, 540x960) to the Go server, which decodes it and picks frames for analysis. |
-| Useful frames only | Frames are kept when they are sharp, bright enough and new (scene change); blurred and repeated frames are dropped. |
-| Seeing | YOLO object detection with direction and distance (monocular depth), open-vocabulary search for things like keys, wallet, door or stairs, and OCR for signs (PaddleOCR, Arabic and English). |
-| Questions | Gemini (vision-language model) is the primary engine for visual questions: it gets the current frame plus the local detections and sign text as evidence, and answers in one short sentence. Faces are blurred before any picture leaves the server. Uncertain answers start with "I'm not sure" / «مش متأكد». Without cloud consent, or if Gemini is unavailable, the local detectors answer and say that the answer is limited. |
-| Two languages | English and Lebanese Arabic for questions, answers, warnings, the dashboard and the phone. Natural Lebanese voices (ElevenLabs), phone voice as fallback. |
-| Memory | Frames are stored in PostgreSQL with their objects, text, time, place and a multilingual text embedding (pgvector). "Where did I see the spoon?" finds the latest sighting by meaning; memories expire after 30 days. |
-| Warnings without asking | "Careful, a wall ahead, about 1 meter", chairs, people, closed doors, objects too close to the camera. |
-| Your voice only | A voiceprint on the phone: only the owner can start the assistant, ask questions or interrupt an answer. Other voices are ignored on the phone and never sent anywhere. |
-| Caregivers | Linked caregiver accounts, shared location, a fall check ("are you okay?") that alerts caregivers, and live camera viewing only after the user says yes. |
-| Dashboard | Live status, live camera (with consent, faces blurred), a timeline of stored frames, memory search, past questions and answers, Gemini usage, accounts and caregivers. Arabic and English. |
+| Live video | The phone camera streams over WebRTC (VP8, 540x960) directly to the Go server, which decodes it with FFmpeg. |
+| Seeing | YOLO11n object detection with direction and distance (Depth Anything V2 metric depth), open-vocabulary search for things like keys, wallet, door or stairs (YOLOE), and Arabic/English text (PaddleOCR). |
+| Questions | Gemini is the primary engine for visual questions: it gets the current frame (faces blurred) plus the local detections and sign text as evidence and answers in one short sentence. Uncertain answers start with "I'm not sure" / «مش متأكد». Without cloud consent, or if Gemini fails, the local detectors answer and say so out loud. |
+| Good frames only | Before a camera answer the frame is checked: very dark → "it's too dark, try a light"; dim → the answer starts "It's dim, so I may miss things"; shaky → a sharper frame from the next second is used, or "hold the phone still". |
+| Warnings without asking | Walls and closed doors from about 2 m, chairs, people and other obstacles within 2 m, and a camera that is covered or too close. Close warnings are spoken at once in the phone's own voice, even while someone is talking. |
+| Memory | Frames are stored in PostgreSQL with their objects, text, time, place and a multilingual embedding (pgvector). "Where did I see the mouse?" first checks this session (the last 15 minutes, including what Gemini said about the object, e.g. "on a paper, with a bottle nearby"), then searches the stored memories by meaning. Memories expire after 30 days. |
+| Reading | "Read this" reads text aloud (Arabic or English); the owner can interrupt the reading like any answer. |
+| Two languages | English and Lebanese Arabic for questions, answers, warnings, the dashboard and the phone. Natural ElevenLabs voices (including Lebanese voices); the voice picked in Settings speaks every answer. |
+| Your voice only | A voiceprint on the phone: only the owner can start the assistant, ask questions or interrupt. Other voices are ignored on the phone and never sent anywhere. |
+| Fall check | Optional (Settings → Fall check). A drop with impact, or a fall to the floor, makes the assistant ask "are you okay?". "I'm okay" ends it; "help" or no answer within about 30 s alerts the linked caregivers. Emergency services are never called automatically. |
+| Caregivers | Linked caregiver accounts, shared location, SOS, fall alerts, and live camera viewing only after the user says yes. |
+| Dashboard | Live status, live camera (with consent, faces blurred), timeline of stored frames, memory search with a photo viewer, past questions and answers, Gemini usage, accounts and caregivers. Arabic and English. |
 
 ## How it works
 
@@ -35,28 +38,41 @@ aid, and it never tells the user that something is "safe".
 | YOLO11n + Depth Anything V2 | Fast local detection, positions and distances: evidence for Gemini, proactive obstacle and wall warnings |
 | YOLOE | Open-vocabulary search ("is there a dumbbell?", keys, wallet, door, stairs) |
 | PaddleOCR | Arabic and English text and important signs (also given to Gemini as evidence) |
+| YuNet | Face detection for blurring (stored photos, live view, everything sent to Gemini) |
 | PostgreSQL + pgvector | Memory: stored frames, objects, text, time, place, meaning search |
-| Go server | Intent routing, orchestration, sessions, concurrency, safety rules, Gemini usage limits |
-| ElevenLabs | One natural spoken answer per response in the selected (Lebanese) voice; Scribe speech-to-text |
-| whisper.cpp | Local speech-to-text when ElevenLabs is off or fails, and for idle room sound |
+| Go server | Intent routing, orchestration, sessions, frame checks, warnings, safety rules, usage limits |
+| ElevenLabs | Natural spoken answers (one voice per answer) and Scribe speech-to-text for questions, interruptions and prompt answers |
+| whisper.cpp | Local speech-to-text: idle Arabic start phrases, rechecking a misheard start, and fallback when ElevenLabs is off or fails |
+| sherpa-onnx (on the phone) | Start/stop keyword spotting (108 phrases) and the CAM++ voiceprint |
 
-Routing: time, weather, emergencies, memory questions, walking questions and
+### Routing and safety rules
+
+Time, weather, emergencies, memory questions, walking questions and
 start/stop commands never go to Gemini. Visual and scene questions do, when
-the user allowed cloud image questions. Safety rules around Gemini:
+the user allowed cloud image questions.
 
 - A confirmed obstacle within 1 m ahead (detection plus depth) is said before
-  Gemini's description, so the description never replaces a hazard.
+  Gemini's description; the description never replaces a hazard.
 - An answer that claims something is safe is rejected and the local answer is
   used; walking questions are answered locally and never say "safe".
-- If Gemini fails, times out or the usage limit is reached, the local answer
-  says out loud that it comes from the quick detector only.
+- If Gemini fails, times out or the usage limit is reached, the answer says
+  out loud that it comes from the quick detector only.
 - Gemini usage stays under the key's limits (`MMDB_VLM_PER_MINUTE`,
-  `MMDB_VLM_PER_DAY`); general-knowledge questions count toward them too.
-- Before any camera answer the frame is checked, not repaired: a very dark
-  frame gets "it's too dark, try a light", a dim one is answered with "I may
-  miss things", and a shaky one is swapped for a sharper frame from the next
-  second, or the user is asked to hold the phone still
-  (benchmarks: `docs/VISION_BENCHMARKS_2026-12-01.md`).
+  `MMDB_VLM_PER_DAY`, 12 and 450 by default); general-knowledge questions
+  count too. ElevenLabs has a daily character cap
+  (`MMDB_ELEVENLABS_DAILY_CHARACTER_LIMIT`); above it the phone voice speaks.
+- Dark or shaky frames are checked, not "enhanced": the benchmark showed that
+  brightening or sharpening barely helps detection, while asking for light or
+  a steady phone does.
+
+### Walls and obstacles
+
+Every frame that changes the scene, and at least one frame every 0.7 s, goes
+to detection and depth (the queue keeps only the newest frame). A wall is a
+flat surface ahead: the depth model checks the whole view ahead and, from
+farther away, only its upper part (with the phone at chest height the lower
+part is floor in front of the wall). Two consistent readings confirm a wall
+before it is announced, which avoids warnings from single noisy frames.
 
 ### Data flow
 
@@ -64,8 +80,8 @@ the user allowed cloud image questions. Safety rules around Gemini:
  Phone (Flutter, Android)                     Laptop (Docker Compose "mmdb-vision")
  ─────────────────────────                    ─────────────────────────────────────────────
  camera ──WebRTC VP8──────────────────────▶  backend (Go, :8080)
- voice: keyword spotter (start/stop,            ├─ frame selection, sessions, warnings
-        on the phone), voiceprint check,        ├─ questions: local answer or Gemini
+ voice: keyword spotter (start/stop,            ├─ frame checks, sessions, warnings
+        on the phone), voiceprint check,        ├─ questions: Gemini or local answer
         question recorder                       ├─ memory (PostgreSQL + pgvector)
  question audio ──HTTPS──────────────────▶      ├─ speech-to-text: ElevenLabs Scribe or Whisper
  ◀── answer text + natural voice audio ──       └─ natural voice: ElevenLabs (cached phrases)
@@ -84,27 +100,27 @@ A question, step by step:
 1. The phone hears speech and checks the voiceprint (about 0.25 s, on the
    phone). Not the owner: the clip is dropped.
 2. While the user is still talking, the server already sends the current
-   frame (faces blurred) with the local detections to Gemini ("what is in
-   front of me?"): the answer is often ready when the question is.
+   frame (faces blurred, only if it is not dark or shaky) with the local
+   detections to Gemini: the answer is often ready when the question is.
 3. The recording is transcribed (ElevenLabs Scribe, or the local Whisper).
 4. The question is routed: time, weather, memory, walking, reading, object
-   search, or a visual question for Gemini or the local detectors.
-5. Visual questions get Gemini's grounded answer (a confirmed close obstacle
-   first); others get the local answer. One spoken answer, in one voice;
-   urgent warnings can interrupt it.
+   search, or a visual question.
+5. The frame is checked (dark, dim, shaky), then Gemini answers (a confirmed
+   close obstacle first) or the local detectors do. One spoken answer, in one
+   voice; urgent warnings can interrupt it, and so can the owner.
 
 ## Technology
 
 - **Phone:** Flutter / Dart (Android), flutter_webrtc, sherpa-onnx (keyword
-  spotting with 108 start/stop phrases, 3D-Speaker CAM++ voiceprint),
-  audioplayers, flutter_tts, geolocator.
+  spotting, 3D-Speaker CAM++ voiceprint), audioplayers, flutter_tts,
+  geolocator, accelerometer fall check.
 - **Server:** Go, Pion WebRTC, FFmpeg (VP8 decoding), PostgreSQL 17 with
   pgvector and row-level security.
-- **AI:** Python, FastAPI, Ultralytics YOLO11n, YOLOE open-vocabulary search,
-  Depth Anything V2 (metric depth), YuNet faces, PaddleOCR PP-OCRv5,
-  multilingual-e5-small embeddings, whisper.cpp (small Q8_0).
+- **AI:** Python, FastAPI, Ultralytics YOLO11n, YOLOE, Depth Anything V2
+  (metric depth), YuNet, PaddleOCR PP-OCRv5, multilingual-e5-small
+  embeddings, whisper.cpp (small Q8_0).
 - **Cloud (optional, user-consented):** Gemini 3.5 Flash Lite (image
-  questions), ElevenLabs (Lebanese voices, Scribe speech-to-text).
+  questions), ElevenLabs (voices, Scribe speech-to-text).
 - **Dashboard:** React 19, TypeScript, Vite.
 
 ## Repository
@@ -116,7 +132,7 @@ dashboard/    React dashboard
 mobile/       Flutter app
 db/           PostgreSQL init scripts and database tests
 tools/        model downloads, phone launcher, keyword list generator, evaluation scripts
-docs/         speech recognition benchmark, sign photo set for OCR evaluation
+docs/         speech and vision benchmarks, sign photo set for OCR evaluation
 compose.yml   the Docker Compose stack
 mmdb.ps1      start / stop / status / logs / test
 ```
@@ -162,6 +178,10 @@ developer options and wireless debugging.
    ELEVENLABS_API_KEY=...
    ```
 
+   Useful limits: `MMDB_VLM_PER_MINUTE`, `MMDB_VLM_PER_DAY`,
+   `MMDB_ELEVENLABS_DAILY_CHARACTER_LIMIT`, `MMDB_ELEVENLABS_STT_DAILY_SECONDS`,
+   `MMDB_FACE_SCORE_THRESHOLD`.
+
 3. **Start the server stack and the dashboard:**
 
    ```powershell
@@ -188,38 +208,38 @@ Other commands: `.\mmdb.ps1 status`, `.\mmdb.ps1 logs -Service backend -Follow`,
 
 - **Start / stop:** "start assistant", "stop assistant" or one of 108 phrases
   in English and Arabic (for example «شغل المساعد», «طفي المساعد»). Spotted on
-  the phone, no internet needed.
-- **Ask:** "What is in front of me?", "What does the sign say?", "Where did I
-  leave my keys?", "Where am I?", "What's the weather?", «شو في قدامي؟»,
+  the phone, no internet needed. If a "start" is misheard as "stop" while the
+  assistant is off, the same audio is rechecked locally and it still starts.
+- **Ask:** "What is in front of me?", "Can you read this?", "Where did we see
+  the mouse?", "Where am I?", "What's the weather?", «شو في قدامي؟»,
   «وين حطيت المفاتيح؟».
-- **Interrupt:** start talking (for example "stop assistant"). The answer is
+- **Interrupt:** start talking while an answer or a text is being read. It is
   turned down for a second while the voice is checked, then stops for the
   owner and continues for anyone else.
 - **Your voice:** record the voiceprint once in Settings (three short
   recordings).
 - **Settings on the phone** (cloud features are off until switched on):
   "Allow on-demand cloud image questions" (Gemini), "Better speech
-  recognition (ElevenLabs)", natural voice and voice choice (Lebanese voices
-  for Arabic), memory (text, photos, location), obstacle warnings, fall check,
-  dashboard live view.
+  recognition (ElevenLabs)", natural voice and voice choice (with a sample),
+  memory (text, photos, location), obstacle warnings, fall check, dashboard
+  live view.
 
 ## Privacy and safety
 
 - Faces are blurred in stored photos, in the dashboard live view and before
   any picture is sent to Gemini; if face detection fails, nothing is sent.
   YuNet blurs at confidence 0.5 (`MMDB_FACE_SCORE_THRESHOLD`), chosen on
-  WIDER FACE: it finds more faces than 0.75, MTCNN or MediaPipe.
-  There is no face recognition.
+  WIDER FACE: it finds more faces than at 0.75, and more than MTCNN or
+  MediaPipe. There is no face recognition.
 - Cloud features (Gemini, ElevenLabs speech-to-text, natural voice) are off
-  by default and need the user's switch; voiceprints stay on the phone.
+  by default and need the user's switch; voiceprints stay on the phone, and
+  sound heard while the assistant is off is only processed locally.
 - Memories expire after 30 days; every user sees only their own data
   (PostgreSQL row-level security).
 - A caregiver can see the camera only after the user says yes (by voice or
-  on screen); a fall alert never calls emergency services by itself.
+  on screen); a fall alert asks the user first and never calls emergency
+  services by itself.
 - Answers never claim that a path or object is safe.
-- Gemini usage stays under the key's limits (12 per minute, 450 per day by
-  default); above them, or after a "too many requests" reply, the local
-  detectors answer. The dashboard shows today's usage.
 
 ## Tests
 
@@ -231,12 +251,15 @@ cd ai-service; python -m unittest
 .\mmdb.ps1 test        # everything, plus the isolated fallback integration
 ```
 
-On 2026-12-01: backend all passing, phone 265 tests, dashboard 22 tests.
+On 2026-12-02: backend all passing, phone 267 tests, dashboard 22 tests,
+AI service 78 tests.
 
-## Measured results (TECNO KF8, 2026-12-01)
+## Measured results
+
+On the TECNO KF8 phone and the project laptop, 2026-12-01/02.
 
 - **Speech recognition** (20 assistant questions, Lebanese Arabic and
-  English, clean and with room noise; see
+  English, clean and with room noise;
   [docs/SPEECH_RECOGNITION_BENCHMARK_2026-12-01.md](docs/SPEECH_RECOGNITION_BENCHMARK_2026-12-01.md)):
   Arabic word error 29% (Scribe) vs 49% (Whisper), with noise 30% vs 72%;
   English 0% for both; about 1 s either way.
@@ -245,8 +268,21 @@ On 2026-12-01: backend all passing, phone 265 tests, dashboard 22 tests.
   user spoke). Gemini on its own: 0.9 to 2 s.
 - **Voice check:** the owner's questions scored 0.45 to 0.67, other voices
   -0.05 to 0.21 (threshold 0.35).
-- **Warm start:** the first question after starting took 1.8 s to transcribe
-  instead of 11.3 s once models were warmed up at start.
+- **Vision choices**
+  ([docs/VISION_BENCHMARKS_2026-12-01.md](docs/VISION_BENCHMARKS_2026-12-01.md)):
+  - Face blurring on 400 WIDER FACE photos: YuNet finds 78% of faces at
+    confidence 0.5 (66% at 0.75) in 8–12 ms; MTCNN 66% in 144 ms; MediaPipe
+    8–22% (made for close-up selfie faces).
+  - Dark and blurry frames: the histogram detects darkness (AUC 0.99) but not
+    blur (0.51); the Laplacian detects blur (AUC 0.94–1.0). Brightening or
+    sharpening barely changes YOLO11n recall; motion blur costs the most
+    (51% → 15%).
+  - LiveKit would add about 42 ms per frame and a media server to our direct
+    WebRTC link, with no gain for one phone and one laptop, so it is not used.
+- **On the phone:** the fall check caught real drops and the "I need help"
+  answer alerted the caregiver; walls were announced at 0.7–0.8 m before the
+  upper-view check was added (the earlier 2 m warning still needs a walk
+  test).
 
 ## Known limits
 
@@ -256,4 +292,5 @@ On 2026-12-01: backend all passing, phone 265 tests, dashboard 22 tests.
   checked and are ignored.
 - Without the cloud switches, answers come from the local detectors and
   Arabic recognition uses the local Whisper, which is weaker.
+- The fall check is experimental and not validated on real falls of a person.
 - Tested on one Android phone (TECNO KF8) and one Windows laptop.

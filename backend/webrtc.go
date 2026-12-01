@@ -61,6 +61,7 @@ type VisionSession struct {
 
 	sightingMu        sync.Mutex
 	sightings         map[string]objectSighting
+	vlmMentions       map[string]vlmMention // object class -> latest Gemini sentence naming it
 	lastAutoMemoryAt  time.Time
 	lastAutoMemoryKey string
 	locationHint      *memoryLocationInput

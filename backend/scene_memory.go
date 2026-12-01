@@ -259,15 +259,74 @@ func (s *VisionSession) recentSightingAnswer(question string, arabic bool, snaps
 				return answer + ".", true
 			}
 		}
+		mention, described := s.vlmMention(class, now)
 		if sighting, ok := s.sighting(class, now); ok {
 			ago := spokenAgo(sighting.At, now, arabic)
+			var answer string
 			if arabic {
-				return name + " كان " + sideFor(sighting.Box, true) + " " + ago + "، بس مش ظاهر بالكاميرا هلق.", true
+				answer = name + " كان " + sideFor(sighting.Box, true) + " " + ago + "، بس مش ظاهر بالكاميرا هلق."
+			} else {
+				answer = capitalizeFirst(name) + " was " + sideFor(sighting.Box, false) + " " + ago + ", but it is not in the camera view now."
 			}
-			return capitalizeFirst(name) + " was " + sideFor(sighting.Box, false) + " " + ago + ", but it is not in the camera view now.", true
+			if described {
+				answer += describedThen(mention, arabic)
+			}
+			return answer, true
+		}
+		// Seen only by Gemini (the detector has no class for it or missed
+		// it): what Gemini said, and when.
+		if described {
+			ago := spokenAgo(mention.At, now, arabic)
+			if arabic {
+				return "شفت " + name + " " + ago + ". وصفتو وقتها: " + mention.Sentence, true
+			}
+			return "I saw the " + name + " " + ago + ". I described it then: " + mention.Sentence, true
 		}
 	}
 	return "", false
+}
+
+// vlmMention is the latest Gemini sentence that named an object, kept for
+// the session: the detector only knows left/right, Gemini says what the
+// object was on or next to ("a mouse on a paper, with a bottle nearby").
+type vlmMention struct {
+	Sentence string
+	At       time.Time
+}
+
+func (s *VisionSession) noteVLMMentions(answer string, at time.Time) {
+	if vlmAnswerIsUnsure(answer) {
+		return
+	}
+	classes := objectsNamedIn(answer)
+	if len(classes) == 0 {
+		return
+	}
+	s.sightingMu.Lock()
+	defer s.sightingMu.Unlock()
+	if s.vlmMentions == nil {
+		s.vlmMentions = map[string]vlmMention{}
+	}
+	for _, class := range classes {
+		s.vlmMentions[class] = vlmMention{Sentence: strings.TrimSpace(answer), At: at}
+	}
+}
+
+func (s *VisionSession) vlmMention(class string, now time.Time) (vlmMention, bool) {
+	s.sightingMu.Lock()
+	defer s.sightingMu.Unlock()
+	mention, ok := s.vlmMentions[class]
+	if !ok || now.Sub(mention.At) > sightingMaximumAge || mention.At.After(now.Add(2*time.Second)) {
+		return vlmMention{}, false
+	}
+	return mention, true
+}
+
+func describedThen(mention vlmMention, arabic bool) string {
+	if arabic {
+		return " وصفتو وقتها: " + mention.Sentence
+	}
+	return " I described it then: " + mention.Sentence
 }
 
 func capitalizeFirst(value string) string {

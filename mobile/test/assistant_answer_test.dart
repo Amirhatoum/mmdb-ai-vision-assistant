@@ -53,6 +53,20 @@ void main() {
     expect(result.items.single.objectLabels, contains('backpack'));
   });
 
+  test('accepts a recent-sighting answer (no stored items)', () {
+    // The server answers "where was the mouse?" from this session's
+    // sightings with mode "recent"; it used to be rejected and the phone
+    // stayed silent (TECNO, 2026-12-02).
+    final result = VisualMemorySearchResult.fromJson({
+      'requestId': 'memory-2',
+      'mode': 'recent',
+      'answer': 'The computer mouse was on your left 2 minutes ago.',
+      'items': <dynamic>[],
+    });
+    expect(result.mode, 'recent');
+    expect(result.items, isEmpty);
+  });
+
   test('parses acknowledged memory configuration and saved observation', () {
     final configuration = VisualMemoryConfiguration.fromJson({
       'requestId': 'memory-config-1',

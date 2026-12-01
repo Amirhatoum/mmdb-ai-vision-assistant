@@ -517,6 +517,10 @@ func (s *VisionSession) runMemorySearch(
 			"requestId": requestID, "mode": "recent",
 			"answer": recent, "items": []map[string]any{},
 		})
+		saveConversationTurn(s.ctx, ConversationTurn{
+			OwnerID: s.userID, Question: query, Answer: recent,
+			Language: map[bool]string{true: "ar", false: "en"}[arabicQuery], Source: "memory:recent",
+		})
 		return
 	}
 	// The English class names ("وين الصحن" -> plate) let the text search

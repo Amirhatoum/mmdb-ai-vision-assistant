@@ -623,7 +623,7 @@ class VisualMemorySearchResult {
     final answer = json['answer'];
     final items = json['items'];
     if (requestId is! String ||
-        !const {'text', 'semantic'}.contains(mode) ||
+        !const {'text', 'semantic', 'recent'}.contains(mode) ||
         answer is! String ||
         answer.isEmpty ||
         answer.length > 3000 ||

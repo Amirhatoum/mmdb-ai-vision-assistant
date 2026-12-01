@@ -489,6 +489,7 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 			answer = providerAnswer
 			usedCloud = true
 			go s.rememberVLMAnswer(providerAnswer.Answer, snapshot, now)
+			s.noteVLMMentions(providerAnswer.Answer, snapshot.frameAt)
 			// A confirmed obstacle close ahead is said first.
 			if hazard, ok := immediateHazard(s.assistantSnapshot(), time.Now().UTC()); ok {
 				answer.Answer = withHazardFirst(answer.Answer, hazard, query.Language == "ar")

@@ -33,6 +33,22 @@ class MetricDepthTests(unittest.TestCase):
         summary = path_summary(floor_then_far_wall())
         self.assertGreater(summary["aheadM"], 2.0, summary)
 
+    def test_wall_two_meters_ahead_is_seen_above_the_floor(self):
+        # Floor in the lower half, a wall at 2 m above: the main check sees
+        # the floor, the upper-view check sees the wall.
+        summary = path_summary(floor_then_far_wall(wall=2.0))
+        self.assertTrue(summary["wallVertical"], summary)
+        self.assertEqual(summary["wallM"], 2.0)
+        self.assertGreater(summary["wallSurface"], 0.9)
+
+    def test_open_room_upper_view_finds_only_the_far_wall(self):
+        depth = np.full((100, 60), 5.0, dtype=np.float32)
+        depth[20:60, 25:35] = 1.2  # a chair in the middle
+        summary = path_summary(depth)
+        # The far wall (5 m) is beyond the 2 m warning range; the chair is
+        # an object, not a wall.
+        self.assertEqual(summary["wallM"], 5.0, summary)
+
     def test_looking_down_at_the_floor_is_not_vertical(self):
         rows = 100
         depth = np.zeros((rows, 60), dtype=np.float32)

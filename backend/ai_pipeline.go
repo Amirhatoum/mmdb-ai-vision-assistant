@@ -42,9 +42,14 @@ type DepthSummary struct {
 	AheadSurface float64 `json:"aheadSurface"`
 	// AheadVertical: the surface keeps its depth from top to bottom (a wall
 	// or door), unlike floor, which gets farther towards the top.
-	AheadVertical bool     `json:"aheadVertical"`
-	LeftM         *float64 `json:"leftM"`
-	RightM        *float64 `json:"rightM"`
+	AheadVertical bool `json:"aheadVertical"`
+	// Wall*: the same test on the upper view only, which sees a wall from
+	// about 2 m while the floor still fills the lower view.
+	WallM        float64  `json:"wallM"`
+	WallSurface  float64  `json:"wallSurface"`
+	WallVertical bool     `json:"wallVertical"`
+	LeftM        *float64 `json:"leftM"`
+	RightM       *float64 `json:"rightM"`
 }
 
 type BoundingBox struct {
@@ -467,6 +472,12 @@ func (p *AIPipeline) run() {
 				result.ProcessingMS,
 				result.Profile,
 			)
+			if depth := result.Depth; depth != nil && (depth.AheadM <= 2.5 || depth.WallM <= 2.5) {
+				// Wall calibration on the phone: what the depth model saw ahead.
+				fmt.Printf("  depth ahead=%.2fm surface=%.2f vertical=%t | upper wall=%.2fm surface=%.2f vertical=%t\n",
+					depth.AheadM, depth.AheadSurface, depth.AheadVertical,
+					depth.WallM, depth.WallSurface, depth.WallVertical)
+			}
 
 			for _, object := range result.Objects {
 				fmt.Printf(

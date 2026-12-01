@@ -18,7 +18,7 @@ import (
 // is repeated only when it got clearly closer or after obstacleRepeatAfter.
 
 const (
-	obstacleObjectRange  = 2.0 // meters: objects closer than this ahead
+	obstacleObjectRange = 2.0 // meters: objects closer than this ahead
 	// Meters: a wall or closed door. Depth comes every 1-1.5 s, so walking
 	// fast towards a wall gave only one reading inside 0.6-1.5 m and the
 	// two-reading check never passed (TECNO, 2026-12-01); 2 m leaves room
@@ -30,12 +30,13 @@ const (
 	// ...unless the user is walking into it: a surface down to this
 	// distance is announced when the previous reading was farther.
 	obstacleSurfaceApproachMinimum = 0.4
-	obstacleSurfaceShare   = 0.75 // share of the ahead view that is one surface
-	obstacleGlobalGap      = 4 * time.Second
-	obstacleRepeatAfter    = 10 * time.Second
-	wallRepeatAfter        = 20 * time.Second
-	obstacleCloserBy       = 0.5 // meters
-	doorStateMaxAge        = 10 * time.Second
+	obstacleSurfaceShare           = 0.75 // share of the ahead view that is one surface
+	obstacleUpperWallShare         = 0.7  // share of the upper view that is one surface
+	obstacleGlobalGap              = 4 * time.Second
+	obstacleRepeatAfter            = 10 * time.Second
+	wallRepeatAfter                = 20 * time.Second
+	obstacleCloserBy               = 0.5 // meters
+	doorStateMaxAge                = 10 * time.Second
 	// A wall must be seen on two depth frames in a row before it is
 	// announced: at about the same distance, or nearer by no more than a
 	// fast walk covers in the time between them (depth noise jumps more).
@@ -124,6 +125,16 @@ func nearestObstacle(result DetectionResult, doorState string) (obstacle, bool) 
 			kind = "door"
 		}
 		best = obstacle{Key: kind, Kind: kind, DistanceM: depth.AheadM, Side: "center"}
+	} else if depth := result.Depth; depth != nil && depth.WallVertical &&
+		depth.WallM >= obstacleSurfaceMinimum && depth.WallM <= obstacleSurfaceRange &&
+		depth.WallSurface >= obstacleUpperWallShare && !centerOccupied(result) &&
+		depth.WallM < best.DistanceM-0.2 {
+		// Seen from farther away in the upper view (floor below it).
+		kind := "wall"
+		if doorState == "closed" {
+			kind = "door"
+		}
+		best = obstacle{Key: kind, Kind: kind, DistanceM: depth.WallM, Side: "center"}
 	}
 	if best.Key == "" {
 		return obstacle{}, false

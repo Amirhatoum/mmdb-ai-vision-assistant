@@ -583,7 +583,11 @@ class _CameraScreenState extends State<CameraScreen>
     voiceTrace(
       'alert ${alert.kind} distance=${alert.distanceM ?? '-'} urgent=$urgent',
     );
-    await _speakAlertAndRearm(alert.textFor(language), language);
+    await _speakAlertAndRearm(
+      alert.textFor(language),
+      language,
+      instant: urgent,
+    );
   }
 
   /// Every minute, while memory location is allowed, the approximate
@@ -820,7 +824,14 @@ class _CameraScreenState extends State<CameraScreen>
     );
   }
 
-  Future<void> _speakAlertAndRearm(String text, String language) async {
+  /// [instant]: the phone's own voice, which starts at once; the natural
+  /// voice needs a network round trip (about 0.5 s, half a meter at walking
+  /// pace) before the first word.
+  Future<void> _speakAlertAndRearm(
+    String text,
+    String language, {
+    bool instant = false,
+  }) async {
     _handsFreeTimer?.cancel();
     if (_voiceListening && mounted) {
       // speak() stops the question recogniser without a callback; close the
@@ -832,7 +843,12 @@ class _CameraScreenState extends State<CameraScreen>
         _liveTranscript = '';
       });
     }
-    await speechService.speak(text, language: language, cacheable: true);
+    await speechService.speak(
+      text,
+      language: language,
+      cacheable: true,
+      preferNatural: instant ? false : null,
+    );
     _scheduleHandsFreeListening(const Duration(milliseconds: 500));
   }
 

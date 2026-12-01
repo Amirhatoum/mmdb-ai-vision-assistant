@@ -25,6 +25,11 @@ _SURFACE_TOP = 0.10
 _SURFACE_BOTTOM = 0.65
 _BAND = 0.05
 _SIDE_ROWS = (0.10, 0.65)
+# Wall check at a distance: only the upper view (above the horizon with the
+# phone at chest height). From 2 m the lower rows of the main region show
+# floor in front of the wall, which is closer, so the main check accepted a
+# wall only when it filled the view at about 0.8 m (TECNO, 2026-12-02).
+_WALL_ROWS = (0.10, 0.45)
 
 
 def depth_scale() -> float:
@@ -106,6 +111,7 @@ def path_summary(depth: np.ndarray) -> dict | None:
     vertical = spread <= max(0.25, 0.2 * nearest)
     ahead = _region(depth, _AHEAD_COLUMNS, (_SURFACE_TOP, _SURFACE_BOTTOM))
     surface = float(np.mean(np.abs(ahead - nearest) <= 0.3)) if ahead.size else 0.0
+    wall = _upper_wall(depth)
     left = _region(depth, (0.0, _AHEAD_COLUMNS[0]), _SIDE_ROWS)
     right = _region(depth, (_AHEAD_COLUMNS[1], 1.0), _SIDE_ROWS)
     return {
@@ -113,6 +119,7 @@ def path_summary(depth: np.ndarray) -> dict | None:
         "aheadM": _rounded(nearest),
         "aheadSurface": round(surface, 2),
         "aheadVertical": bool(vertical),
+        **wall,
         "leftM": _rounded(np.percentile(left, 10)) if left.size >= 16 else None,
         "rightM": _rounded(np.percentile(right, 10)) if right.size >= 16 else None,
     }
@@ -126,3 +133,27 @@ def proximity_rank(distance: float | None) -> str:
     if distance < 3.5:
         return "mid"
     return "far"
+
+
+def _upper_wall(depth: np.ndarray) -> dict:
+    """The same flat-surface test on the upper view only, with a tolerance
+    that grows with distance (depth estimates get coarser farther away)."""
+    bands = []
+    top = _WALL_ROWS[0]
+    while top < _WALL_ROWS[1] - 1e-9:
+        values = _region(depth, _AHEAD_COLUMNS, (top, top + _BAND))
+        if values.size >= 4:
+            bands.append(float(np.median(values)))
+        top += _BAND
+    if len(bands) < 4:
+        return {}
+    nearest = min(bands)
+    tolerance = max(0.3, 0.15 * nearest)
+    region = _region(depth, _AHEAD_COLUMNS, _WALL_ROWS)
+    surface = float(np.mean(np.abs(region - nearest) <= tolerance)) if region.size else 0.0
+    return {
+        "wallM": _rounded(nearest),
+        "wallSurface": round(surface, 2),
+        "wallVertical": bool(max(bands) - nearest <= tolerance),
+    }
+

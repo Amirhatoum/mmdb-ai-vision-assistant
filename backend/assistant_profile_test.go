@@ -187,19 +187,18 @@ func TestLebaneseVoicesSpeakArabicAndTheChoiceFollowsTheLanguage(t *testing.T) {
 			t.Errorf("%s profile %s: got %q want %q", c.gender, c.language, got, c.want)
 		}
 	}
-	// A saved Lebanese voice speaks Arabic only; a saved English voice
-	// leaves Arabic to the Lebanese default.
+	// A picked voice speaks both languages.
 	profile := defaultAssistantProfile()
 	profile.GenderPreference = "male"
 	profile.VoiceID = "fadi"
 	if got := resolveNaturalVoice(profile, "", "ar"); got != "fadi" {
 		t.Fatalf("saved Lebanese voice for Arabic: %q", got)
 	}
-	if got := resolveNaturalVoice(profile, "", "en"); got != "femaleVoice1" {
+	if got := resolveNaturalVoice(profile, "", "en"); got != "fadi" {
 		t.Fatalf("English with a saved Lebanese voice: %q", got)
 	}
 	profile.VoiceID = "maleVoice2"
-	if got := resolveNaturalVoice(profile, "", "ar"); got != "mimi" {
+	if got := resolveNaturalVoice(profile, "", "ar"); got != "maleVoice2" {
 		t.Fatalf("Arabic with a saved English voice: %q", got)
 	}
 	if got := resolveNaturalVoice(profile, "", "en"); got != "maleVoice2" {

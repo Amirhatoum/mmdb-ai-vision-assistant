@@ -300,10 +300,11 @@ func resolveNaturalVoice(profile AssistantProfile, requested, language string) s
 	if requested != "" && naturalVoiceInCatalog(requested) {
 		return requested
 	}
-	// The saved choice is used for the language it suits: a Lebanese voice
-	// speaks the Arabic answers, English keeps an English voice.
-	if voice, ok := catalogVoice(profile.VoiceID); ok && voice.fits(language) &&
-		(voice.Language != "" || !hasNativeVoices(language)) {
+	// A voice the user picked speaks every answer, in both languages (the
+	// multilingual model speaks both). Before, a Lebanese pick spoke only the
+	// Arabic answers, so with English answers the choice seemed to do
+	// nothing on the TECNO. "Automatic" still picks per language below.
+	if _, ok := catalogVoice(profile.VoiceID); ok {
 		return profile.VoiceID
 	}
 	return defaultVoiceForProfile(profile, language)

@@ -2713,14 +2713,48 @@ class _CameraScreenState extends State<CameraScreen>
     String? language,
     int? explicitResponseLease,
   }) async {
+    // Read-out text can be long, so it listens for the owner like an answer
+    // does: speaking ducks the reading, a question or "stop" replaces it.
+    final turn = ++_voiceTurnId;
+    voiceTrace('speak read text turn=$turn chars=${text.length}');
     try {
-      await _speakText(text, language: language);
+      await speechService.speak(
+        text,
+        language: language ?? _speechLanguage,
+        preferNatural: _naturalVoiceEnabled,
+        onInterruption: (transcript) =>
+            _handleSpokenInterruption(transcript, session, turn),
+        onSpeechDetected: () {
+          voiceTrace('bargein reading stopped for user speech');
+          if (_isCurrentVoiceTurn(session, turn)) {
+            setState(() {
+              _voiceState = VoiceInteractionState.transcribing;
+              _voiceStatus = 'Listening to you...';
+            });
+          }
+        },
+      );
+    } catch (error) {
+      debugPrint('Speech playback unavailable.');
+      if (mounted) {
+        final guidance = OperationFailureGuidance.from(
+          UserOperation.speechPlayback,
+          error,
+          language: language ?? _speechLanguage,
+        );
+        setState(() {
+          _ocrError = guidance.displayMessage;
+        });
+      }
     } finally {
       if (mounted && session == _sessionId) {
         if (explicitResponseLease != null) {
           alertCoordinator.endExplicitResponse(explicitResponseLease);
         }
-        _scheduleHandsFreeListening();
+        // An interruption already moved on to the next question.
+        if (_isCurrentVoiceTurn(session, turn)) {
+          _scheduleHandsFreeListening();
+        }
       }
     }
   }

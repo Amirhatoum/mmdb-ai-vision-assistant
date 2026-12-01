@@ -4,5 +4,5 @@ numpy>=2,<3
 opencv-python-headless>=4.10,<5
 Pillow>=13,<14
 psutil>=5.9,<8
-ruff>=0.14,<1
+ruff>=0.17.6,<1
 truststore>=0.10,<1; sys_platform == "win32"

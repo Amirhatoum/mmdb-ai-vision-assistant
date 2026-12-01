@@ -2,4 +2,4 @@
 paddlepaddle==3.3.1
 paddleocr==3.7.0
 # Used only by the deterministic Arabic validation-fixture generator.
-arabic-reshaper==3.0.0
+arabic-reshaper==3.1.0

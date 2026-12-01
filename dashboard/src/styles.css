@@ -265,7 +265,7 @@ dd { margin: 0; }
 .shared-memories summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
 .memory-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 10px; }
 .memory-list li { display: flex; gap: 12px; align-items: center; }
-.memory-list img { border-radius: 8px; object-fit: cover; }
+.memory-list img { border-radius: 8px; object-fit: contain; background: #02060b; }
 .memory-list .no-photo { width: 176px; height: 132px; border-radius: 8px; display: grid; place-items: center; font-size: 12px; opacity: .7; border: 1px dashed currentColor; text-align: center; }
 
 .notice-banner { border: 1px solid #6b6a2a; background: #2f2e10; color: #fff7b8; padding: .85rem 1rem; border-radius: .75rem; margin: .75rem 0; }

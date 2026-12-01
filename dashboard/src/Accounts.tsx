@@ -519,6 +519,9 @@ export function LiveCamera({ user }: { user: LinkedUser }) {
 
 function SharedMemories({ user }: { user: LinkedUser }) {
   const [items, setItems] = useState<SharedMemory[] | null>(null)
+  // Photos open in a centred viewer on the page: a new tab showed the raw
+  // file small in the top-left corner.
+  const [viewing, setViewing] = useState<SharedMemory | null>(null)
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
   const [searched, setSearched] = useState('')
@@ -582,7 +585,7 @@ function SharedMemories({ user }: { user: LinkedUser }) {
         {(items ?? []).map((item) => (
           <li key={item.id}>
             {item.mediaPath
-              ? <a href={item.mediaPath} target="_blank" rel="noreferrer"><img src={item.mediaPath} alt={t(item.summary || 'Saved photo', item.summaryAr || item.summary || 'صورة محفوظة')} width={176} height={132} loading="lazy" /></a>
+              ? <button className="memory-image-button" type="button" onClick={() => setViewing(item)} aria-label={t('Open photo', 'افتح الصورة')}><img src={item.mediaPath} alt={t(item.summary || 'Saved photo', item.summaryAr || item.summary || 'صورة محفوظة')} width={176} height={132} loading="lazy" /></button>
               : <span className="no-photo" aria-hidden="true">{item.mediaAvailable ? t('photo not shared', 'الصورة مش مشاركة') : t('no photo', 'بلا صورة')}</span>}
             <span>
               <strong>{t(item.summary, item.summaryAr ?? item.summary) || item.sceneDescription || (item.objectLabels ?? []).join(', ') || t('Observation', 'مشاهدة')}</strong>
@@ -591,6 +594,15 @@ function SharedMemories({ user }: { user: LinkedUser }) {
           </li>
         ))}
       </ul>
+      {viewing?.mediaPath && <div className="memory-viewer-backdrop" role="presentation" onClick={() => setViewing(null)}>
+        <section className="memory-viewer" role="dialog" aria-modal="true" aria-label={t('Saved photo', 'صورة محفوظة')} onClick={(event) => event.stopPropagation()}>
+          <img src={viewing.mediaPath} alt={t(viewing.summary || 'Saved photo', viewing.summaryAr || viewing.summary || 'صورة محفوظة')} />
+          <p>{t(viewing.summary, viewing.summaryAr ?? viewing.summary) || viewing.sceneDescription}<br /><small>{when(viewing.createdAt)}</small></p>
+          <div className="memory-viewer-actions">
+            <button className="ghost-button" type="button" onClick={() => setViewing(null)}>{t('Close', 'سكّر')}</button>
+          </div>
+        </section>
+      </div>}
     </details>
   )
 }

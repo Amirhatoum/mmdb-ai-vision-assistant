@@ -10,7 +10,12 @@ const (
 	sampleHeight = 64
 
 	minSelectionInterval = 500 * time.Millisecond
-	maxSelectionInterval = 5 * time.Second
+	// A frame goes to detection and depth at least this often, changed or
+	// not. At 5 s a plain wall (little scene change) was measured about once
+	// per approach, never twice, so the wall warning (two readings within
+	// 4 s) never fired on the TECNO while textured chairs did. The detector
+	// queue keeps only the newest frame, so a slow model is never flooded.
+	maxSelectionInterval = 700 * time.Millisecond
 
 	minSharpness  = 20.0
 	minBrightness = 35.0

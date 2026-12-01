@@ -7,7 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import torch
+try:
+    import torch
+except ImportError:  # the CI test environment does not install torch
+    torch = None
 
 from embedding_service import (
     EMBEDDING_DIMENSIONS,
@@ -52,6 +55,7 @@ class _Model:
         return SimpleNamespace(last_hidden_state=hidden)
 
 
+@unittest.skipIf(torch is None, "torch is not installed")
 class EmbeddingServiceTests(unittest.TestCase):
     def test_requires_explicit_enablement(self):
         with patch.dict(os.environ, {"MMDB_EMBEDDINGS_ENABLED": "false"}, clear=False):

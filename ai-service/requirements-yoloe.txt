@@ -3,4 +3,4 @@ clip @ https://github.com/ultralytics/CLIP/archive/7ffa84b3bfa40c42ecc1c77147a85
 ftfy==6.3.1
 regex==2026.11.19
 tqdm==4.70.1
-wcwidth==0.9.4
+wcwidth==0.9.5

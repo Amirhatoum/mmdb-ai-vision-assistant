@@ -27,7 +27,18 @@ jobs:
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
+      # Code scanning (the Security tab) needs GitHub Advanced Security on a
+      # private repository, so the report is kept as a downloadable file.
       - uses: github/codeql-action/analyze@v4
+        with:
+          upload: never
+          output: codeql-results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: codeql-${{ matrix.language }}
+          path: codeql-results
+          if-no-files-found: ignore
 
   dependencies:
     runs-on: ubuntu-latest
@@ -76,19 +87,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # v0.33.1 installs Trivy 0.65.0, which can no longer be downloaded.
+      # The findings are printed in the log (code scanning is not available
+      # on this private repository); HIGH or CRITICAL ones fail the check.
       - name: Scan repository and IaC
-        uses: aquasecurity/trivy-action@v0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
-          format: sarif
-          output: trivy-results.sarif
+          format: table
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
-      - name: Upload scan results
-        if: always()
-        uses: github/codeql-action/upload-sarif@v4
-        with:
-          sarif_file: trivy-results.sarif
 

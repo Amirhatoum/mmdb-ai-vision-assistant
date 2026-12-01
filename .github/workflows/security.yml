@@ -23,7 +23,7 @@ jobs:
       matrix:
         language: [go, python]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
@@ -43,7 +43,7 @@ jobs:
   dependencies:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v7
         with:
@@ -86,7 +86,7 @@ jobs:
   filesystem:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # v0.33.1 installs Trivy 0.65.0, which can no longer be downloaded.
       # The findings are printed in the log (code scanning is not available
       # on this private repository); HIGH or CRITICAL ones fail the check.

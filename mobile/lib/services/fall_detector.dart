@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'command_lexicon.dart';
+import 'hands_free_watchdog.dart' show voiceTrace;
 
 import 'package:flutter/services.dart';
 
@@ -249,6 +250,7 @@ class FallMonitor {
   final FallDetector _detector;
   final FloorLoweringDetector _floorDetector;
   StreamSubscription<dynamic>? _subscription;
+  DateTime? _lastJoltTrace;
 
   bool get running => _subscription != null;
 
@@ -259,6 +261,17 @@ class FallMonitor {
       final sample = accelerationSample(value);
       if (sample == null) return;
       final now = DateTime.now();
+      // A jolt or a free fall in the log shows whether a drop was sensed,
+      // even when it did not count as a fall (at most one line per 2 s).
+      if ((sample.magnitude >= 2.0 || sample.magnitude < 0.3) &&
+          (_lastJoltTrace == null ||
+              now.difference(_lastJoltTrace!) > const Duration(seconds: 2))) {
+        _lastJoltTrace = now;
+        voiceTrace(
+          'fall sensor ${sample.magnitude < 0.3 ? 'free fall' : 'jolt'} '
+          'g=${sample.magnitude.toStringAsFixed(2)}',
+        );
+      }
       if (_detector.add(sample.magnitude, now)) {
         onSuspectedFall('impact');
         return;

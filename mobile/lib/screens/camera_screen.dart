@@ -550,19 +550,30 @@ class _CameraScreenState extends State<CameraScreen>
       return;
     }
     if (!_obstacleWarningsEnabled && alert.kind != 'too_close') return;
+    // Walls and doors arrive only once the server confirmed one within 2 m
+    // ahead, so they are always urgent; objects within 1.5 m.
     final urgent =
-        alert.kind != 'too_close' &&
-        alert.distanceM != null &&
-        alert.distanceM! <= 1.2;
+        alert.kind == 'wall' ||
+        alert.kind == 'door' ||
+        (alert.kind != 'too_close' &&
+            alert.distanceM != null &&
+            alert.distanceM! <= 1.5);
     final userTalking =
         speechService.userSpeaking ||
         _voiceUnderstanding ||
         _voiceState == VoiceInteractionState.transcribing ||
         _voiceState == VoiceInteractionState.understanding ||
         _liveTranscript.trim().isNotEmpty;
-    if (userTalking || (_voiceSpeaking && !urgent)) {
+    // A close obstacle or wall is said at once, even while someone is
+    // talking: on the TECNO wall warnings were dropped as "conversation
+    // busy" because other people's voices kept the microphone busy, and the
+    // user walked into the wall in silence.
+    if (!urgent && (userTalking || _voiceSpeaking)) {
       if (attempt >= 4) {
-        voiceTrace('alert ${alert.kind} dropped: conversation busy');
+        voiceTrace(
+          'alert ${alert.kind} distance=${alert.distanceM ?? '-'} '
+          'dropped: conversation busy',
+        );
         return;
       }
       await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -4563,6 +4574,10 @@ class _CameraScreenState extends State<CameraScreen>
   /// only open the dialer; nothing is dialled or sent automatically.
   void _applyFallCheck() {
     // Only while the assistant (and its camera) is running.
+    voiceTrace(
+      'fall check ${_fallCheckEnabled && _assistantActive ? 'on' : 'off'} '
+      '(setting=$_fallCheckEnabled assistant=$_assistantActive)',
+    );
     if (_fallCheckEnabled && _assistantActive) {
       _fallMonitor.start((kind) {
         voiceTrace('fall detected kind=$kind');

@@ -51,6 +51,11 @@ func (s *VisionSession) startVLMPrefetch(language string, allowCloud bool, now t
 	if snapshot.frameAt.IsZero() || now.Sub(snapshot.frameAt) > assistantFrameMaxAge {
 		return false
 	}
+	// A dark or shaky frame is not described ahead: the question waits for a
+	// better frame or tells the user (frame_quality.go).
+	if quality, ok := measureFrameQuality(snapshot.frame); ok && (quality.tooDark() || quality.shaky()) {
+		return false
+	}
 	prefetchMu.Lock()
 	if previous := prefetches[s]; previous != nil && now.Sub(previous.startedAt) < prefetchMinSpace {
 		prefetchMu.Unlock()

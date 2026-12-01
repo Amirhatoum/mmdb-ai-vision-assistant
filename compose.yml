@@ -32,6 +32,7 @@ services:
       MMDB_YOLOE_TEXT_ENCODER_PATH: ${MMDB_YOLOE_TEXT_ENCODER_PATH-/models/models/yoloe-26/mobileclip2_b.ts}
       MMDB_FACE_MODEL_PATH: /models/${MMDB_FACE_MODEL_FILE:-face_detection_yunet_2026may.onnx}
       MMDB_FACE_MODEL_SHA256: ${MMDB_FACE_MODEL_SHA256:-ebafce4e3c118d6554634be5c27ab333b4c047a9a8c3faf1d7cf93101c22f0f0}
+      MMDB_FACE_SCORE_THRESHOLD: ${MMDB_FACE_SCORE_THRESHOLD:-0.5}
       MMDB_OCR_PROVIDER: ${MMDB_OCR_PROVIDER:-paddleocr}
       MMDB_OCR_FALLBACK_ENABLED: ${MMDB_OCR_FALLBACK_ENABLED:-true}
       MMDB_WHISPER_CPP_BINARY: ${MMDB_WHISPER_CPP_BINARY:-/models/models/whisper.cpp/runtime-linux/whisper-cli}

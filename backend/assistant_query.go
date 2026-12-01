@@ -406,6 +406,28 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 		return
 	}
 
+	// Dark or shaky frames are checked rather than repaired (frame_quality.go).
+	arabic := query.Language == "ar"
+	dimNote := false
+	if quality, ok := measureFrameQuality(snapshot.frame); ok {
+		if quality.tooDark() {
+			s.sendAssistantAnswer(query, AssistantProviderAnswer{Answer: tooDarkAnswer(arabic), Source: "local:too-dark"}, snapshot.frameAt, false, "", startedAt)
+			return
+		}
+		if quality.shaky() {
+			sharper, sharperQuality, ok := s.sharperSnapshot(snapshot, quality)
+			if !ok {
+				s.sendAssistantAnswer(query, AssistantProviderAnswer{Answer: holdStillAnswer(arabic), Source: "local:shaky"}, sharper.frameAt, false, "", startedAt)
+				return
+			}
+			fmt.Printf("Shaky frame replaced: sharpness %.1f -> %.1f\n", quality.sharpness, sharperQuality.sharpness)
+			snapshot = sharper
+			now = time.Now().UTC()
+			forgetVLMPrefetch(s) // it described the shaky frame
+		}
+		dimNote = quality.dim()
+	}
+
 	answer := localAssistantAnswer(query, snapshot, now)
 	notice := ""
 	usedCloud := false
@@ -478,6 +500,9 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 		}
 	}
 
+	if dimNote {
+		answer.Answer = withDimNote(answer.Answer, arabic)
+	}
 	s.sendAssistantAnswer(query, answer, snapshot.frameAt, usedCloud, notice, startedAt)
 }
 

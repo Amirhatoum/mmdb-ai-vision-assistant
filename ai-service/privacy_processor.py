@@ -29,6 +29,21 @@ class PrivacyResult:
     version: str = "opencv-yunet-yolo-head-v2"
 
 
+def face_score_threshold() -> float:
+    """YuNet confidence needed to blur a face.
+
+    0.5 (was 0.75): on 400 WIDER FACE photos at phone size it found 78% of
+    faces of 24 px or more instead of 66%; the cost is a few blurred patches
+    that are not faces, the safe direction for privacy
+    (docs/VISION_BENCHMARKS_2026-12-01.md).
+    """
+    try:
+        value = float(os.getenv("MMDB_FACE_SCORE_THRESHOLD", "0.5"))
+    except ValueError:
+        value = 0.5
+    return min(max(value, 0.3), 0.95)
+
+
 class PrivacyProcessor:
     def __init__(self, general_module) -> None:
         self._general_module = general_module
@@ -59,7 +74,7 @@ class PrivacyProcessor:
                     model=str(path),
                     config="",
                     input_size=(320, 320),
-                    score_threshold=0.75,
+                    score_threshold=face_score_threshold(),
                     nms_threshold=0.3,
                     top_k=5000,
                     backend_id=0,
@@ -90,7 +105,7 @@ class PrivacyProcessor:
                     int(round(face[3])),
                 )
                 for face in detected
-                if len(face) >= 15 and float(face[14]) >= 0.75
+                if len(face) >= 15 and float(face[14]) >= face_score_threshold()
             ]
         )
 

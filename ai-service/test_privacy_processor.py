@@ -42,6 +42,19 @@ class PrivacyProcessorTests(unittest.TestCase):
         with self.assertRaises(PrivacyProcessingError):
             PrivacyProcessor(None).process(np.zeros((10, 10), dtype=np.uint8))
 
+    def test_face_blur_threshold_defaults_to_the_benchmarked_value(self):
+        import os
+        from unittest import mock
+        from privacy_processor import face_score_threshold
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MMDB_FACE_SCORE_THRESHOLD", None)
+            self.assertEqual(face_score_threshold(), 0.5)
+        with mock.patch.dict(os.environ, {"MMDB_FACE_SCORE_THRESHOLD": "0.1"}):
+            self.assertEqual(face_score_threshold(), 0.3)
+        with mock.patch.dict(os.environ, {"MMDB_FACE_SCORE_THRESHOLD": "x"}):
+            self.assertEqual(face_score_threshold(), 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()

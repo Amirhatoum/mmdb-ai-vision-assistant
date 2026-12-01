@@ -52,6 +52,11 @@ the user allowed cloud image questions. Safety rules around Gemini:
   says out loud that it comes from the quick detector only.
 - Gemini usage stays under the key's limits (`MMDB_VLM_PER_MINUTE`,
   `MMDB_VLM_PER_DAY`); general-knowledge questions count toward them too.
+- Before any camera answer the frame is checked, not repaired: a very dark
+  frame gets "it's too dark, try a light", a dim one is answered with "I may
+  miss things", and a shaky one is swapped for a sharper frame from the next
+  second, or the user is asked to hold the phone still
+  (benchmarks: `docs/VISION_BENCHMARKS_2026-12-01.md`).
 
 ### Data flow
 
@@ -202,6 +207,8 @@ Other commands: `.\mmdb.ps1 status`, `.\mmdb.ps1 logs -Service backend -Follow`,
 
 - Faces are blurred in stored photos, in the dashboard live view and before
   any picture is sent to Gemini; if face detection fails, nothing is sent.
+  YuNet blurs at confidence 0.5 (`MMDB_FACE_SCORE_THRESHOLD`), chosen on
+  WIDER FACE: it finds more faces than 0.75, MTCNN or MediaPipe.
   There is no face recognition.
 - Cloud features (Gemini, ElevenLabs speech-to-text, natural voice) are off
   by default and need the user's switch; voiceprints stay on the phone.

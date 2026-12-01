@@ -888,6 +888,8 @@ class _CameraScreenState extends State<CameraScreen>
 
     _handsFreeArming = true;
     final session = _sessionId;
+    keywordActivationService.idleStopMayBeStart = (wav) =>
+        _idleStopMayBeStart(wav, session);
     try {
       await keywordActivationService.start(
         onKeyword: (keyword) async {
@@ -941,6 +943,42 @@ class _CameraScreenState extends State<CameraScreen>
   }
 
   bool _idleTranscribing = false;
+
+  /// "Stop assistant" heard while the assistant is off: the keyword model
+  /// may have misheard "start assistant". The same seconds of audio are
+  /// transcribed locally (never sent to the cloud while idle); a start
+  /// phrase in the owner's voice starts the assistant.
+  Future<bool> _idleStopMayBeStart(Uint8List wav, int session) async {
+    if (!mounted || session != _sessionId || _assistantActive || _isStarting) {
+      return false;
+    }
+    final started = DateTime.now();
+    String? text;
+    try {
+      text = await speechService.transcribeCommand(wav, language: 'en');
+    } catch (_) {
+      return false;
+    }
+    final action = text == null
+        ? null
+        : VoiceCommandProcessor.controlCommand(text);
+    voiceTrace(
+      'idle stop rechecked ms=${DateTime.now().difference(started).inMilliseconds} '
+      'action=${action?.name ?? 'none'} text="${text ?? ''}"',
+    );
+    if (action != VoiceCommandAction.startAssistant) return false;
+    final gate = keywordActivationService.startSpeakerGate;
+    if (gate != null &&
+        wav.length > 44 &&
+        !await gate(Uint8List.sublistView(wav, 44))) {
+      voiceTrace('idle start ignored: not the owner voice');
+      return false;
+    }
+    return mounted &&
+        session == _sessionId &&
+        !_assistantActive &&
+        !_isStarting;
+  }
 
   /// A short utterance heard while idle (Arabic/automatic mode): ask the
   /// recogniser for Arabic text and start only on a start phrase.

@@ -387,6 +387,13 @@ class KeywordActivationService {
   /// last seconds of audio are the owner's voice (null: anyone may start).
   Future<bool> Function(Uint8List pcm16)? startSpeakerGate;
 
+  /// Idle wake listening only: the small keyword model sometimes hears
+  /// "start assistant" as "stop (the) assistant" (2026-12-01 on the TECNO,
+  /// four times in one evening). A stop means nothing while the assistant
+  /// is off, so instead of stopping the microphone the last seconds of audio
+  /// go to this check (a transcription); true starts the assistant.
+  Future<bool> Function(Uint8List wav)? idleStopMayBeStart;
+
   /// The last 2.5 s of raw microphone audio, for the start check.
   final List<int> _recentAudio = [];
   static const _recentAudioBytes = _sampleRate * 2 * 5 ~/ 2;
@@ -485,6 +492,25 @@ class KeywordActivationService {
       return;
     }
     voiceTrace('kws live heard="$heard" result=$keyword');
+
+    final idleCheck = idleStopMayBeStart;
+    if (keyword == 'STOP ASSISTANT' && _extra.isEmpty && idleCheck != null) {
+      // Keep listening: a repeated "start assistant" must still be heard.
+      final wav = wavFromPcm16(Uint8List.fromList(_recentAudio));
+      spotter.reset(stream);
+      _recentAudio.clear();
+      unawaited(
+        idleCheck(wav)
+            .then((start) async {
+              if (!start || !_recording || !identical(_stream, stream)) return;
+              _handlingTrigger = true;
+              await stop();
+              await Future.sync(() => onKeyword('START ASSISTANT'));
+            })
+            .catchError((Object _) {}),
+      );
+      return;
+    }
 
     _handlingTrigger = true;
     final gate = startSpeakerGate;

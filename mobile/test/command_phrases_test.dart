@@ -98,4 +98,21 @@ void main() {
     // "Search for" (دوّر على) without the assistant word does nothing.
     expect(VoiceCommandProcessor.controlCommand('دور على المفاتيح'), isNull);
   });
+
+  test('a stop heard while idle is rechecked as English text', () {
+    // Whisper's text for the misheard audio decides (keyword service
+    // idleStopMayBeStart): only a start phrase starts the assistant.
+    expect(
+      VoiceCommandProcessor.controlCommand('Start the assistant.'),
+      VoiceCommandAction.startAssistant,
+    );
+    expect(
+      VoiceCommandProcessor.controlCommand('Start assistant'),
+      VoiceCommandAction.startAssistant,
+    );
+    expect(
+      VoiceCommandProcessor.controlCommand('Stop the assistant.'),
+      isNot(VoiceCommandAction.startAssistant),
+    );
+  });
 }

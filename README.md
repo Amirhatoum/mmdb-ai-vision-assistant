@@ -17,7 +17,7 @@ aid, and it never tells the user that something is "safe".
 | Live video | The phone camera streams over WebRTC (VP8, 540x960) to the Go server, which decodes it and picks frames for analysis. |
 | Useful frames only | Frames are kept when they are sharp, bright enough and new (scene change); blurred and repeated frames are dropped. |
 | Seeing | YOLO object detection with direction and distance (monocular depth), open-vocabulary search for things like keys, wallet, door or stairs, and OCR for signs (PaddleOCR, Arabic and English). |
-| Questions | A short spoken answer: from the local detectors, or from Gemini (vision-language model) when the user allows cloud image questions. Faces are blurred before any picture leaves the server. Uncertain answers start with "I'm not sure" / «مش متأكد». |
+| Questions | Gemini (vision-language model) is the primary engine for visual questions: it gets the current frame plus the local detections and sign text as evidence, and answers in one short sentence. Faces are blurred before any picture leaves the server. Uncertain answers start with "I'm not sure" / «مش متأكد». Without cloud consent, or if Gemini is unavailable, the local detectors answer and say that the answer is limited. |
 | Two languages | English and Lebanese Arabic for questions, answers, warnings, the dashboard and the phone. Natural Lebanese voices (ElevenLabs), phone voice as fallback. |
 | Memory | Frames are stored in PostgreSQL with their objects, text, time, place and a multilingual text embedding (pgvector). "Where did I see the spoon?" finds the latest sighting by meaning; memories expire after 30 days. |
 | Warnings without asking | "Careful, a wall ahead, about 1 meter", chairs, people, closed doors, objects too close to the camera. |
@@ -26,6 +26,34 @@ aid, and it never tells the user that something is "safe".
 | Dashboard | Live status, live camera (with consent, faces blurred), a timeline of stored frames, memory search, past questions and answers, Gemini usage, accounts and caregivers. Arabic and English. |
 
 ## How it works
+
+### Who does what
+
+| Component | Role |
+|---|---|
+| **Gemini 3.5 Flash Lite (VLM)** | **Primary visual answers**: grounded natural-language answers about the current frame |
+| YOLO11n + Depth Anything V2 | Fast local detection, positions and distances: evidence for Gemini, proactive obstacle and wall warnings |
+| YOLOE | Open-vocabulary search ("is there a dumbbell?", keys, wallet, door, stairs) |
+| PaddleOCR | Arabic and English text and important signs (also given to Gemini as evidence) |
+| PostgreSQL + pgvector | Memory: stored frames, objects, text, time, place, meaning search |
+| Go server | Intent routing, orchestration, sessions, concurrency, safety rules, Gemini usage limits |
+| ElevenLabs | One natural spoken answer per response in the selected (Lebanese) voice; Scribe speech-to-text |
+| whisper.cpp | Local speech-to-text when ElevenLabs is off or fails, and for idle room sound |
+
+Routing: time, weather, emergencies, memory questions, walking questions and
+start/stop commands never go to Gemini. Visual and scene questions do, when
+the user allowed cloud image questions. Safety rules around Gemini:
+
+- A confirmed obstacle within 1 m ahead (detection plus depth) is said before
+  Gemini's description, so the description never replaces a hazard.
+- An answer that claims something is safe is rejected and the local answer is
+  used; walking questions are answered locally and never say "safe".
+- If Gemini fails, times out or the usage limit is reached, the local answer
+  says out loud that it comes from the quick detector only.
+- Gemini usage stays under the key's limits (`MMDB_VLM_PER_MINUTE`,
+  `MMDB_VLM_PER_DAY`); general-knowledge questions count toward them too.
+
+### Data flow
 
 ```
  Phone (Flutter, Android)                     Laptop (Docker Compose "mmdb-vision")
@@ -51,12 +79,14 @@ A question, step by step:
 1. The phone hears speech and checks the voiceprint (about 0.25 s, on the
    phone). Not the owner: the clip is dropped.
 2. While the user is still talking, the server already sends the current
-   frame to Gemini ("what is in front of me?"): the answer is often ready
-   when the question is.
+   frame (faces blurred) with the local detections to Gemini ("what is in
+   front of me?"): the answer is often ready when the question is.
 3. The recording is transcribed (ElevenLabs Scribe, or the local Whisper).
 4. The question is routed: time, weather, memory, walking, reading, object
    search, or a visual question for Gemini or the local detectors.
-5. The answer is spoken in one short sentence; urgent warnings can interrupt it.
+5. Visual questions get Gemini's grounded answer (a confirmed close obstacle
+   first); others get the local answer. One spoken answer, in one voice;
+   urgent warnings can interrupt it.
 
 ## Technology
 

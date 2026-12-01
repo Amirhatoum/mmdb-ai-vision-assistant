@@ -4575,7 +4575,7 @@ class _CameraScreenState extends State<CameraScreen>
             onUtterance: (wav) async {
               String? heard;
               try {
-                heard = await speechService.transcribeCommand(
+                heard = await speechService.transcribePromptAnswer(
                   wav,
                   language: language,
                 );
@@ -5120,7 +5120,7 @@ class _CameraScreenState extends State<CameraScreen>
             onUtterance: (wav) async {
               String? text;
               try {
-                text = await speechService.transcribeCommand(
+                text = await speechService.transcribePromptAnswer(
                   wav,
                   language: language,
                 );

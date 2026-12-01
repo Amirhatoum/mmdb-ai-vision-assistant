@@ -467,9 +467,14 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 			answer = providerAnswer
 			usedCloud = true
 			go s.rememberVLMAnswer(providerAnswer.Answer, snapshot, now)
+			// A confirmed obstacle close ahead is said first.
+			if hazard, ok := immediateHazard(s.assistantSnapshot(), time.Now().UTC()); ok {
+				answer.Answer = withHazardFirst(answer.Answer, hazard, query.Language == "ar")
+			}
 		} else if s.ctx.Err() == nil {
 			fmt.Println("On-demand image question unavailable; using local evidence:", err)
 			notice = "Cloud image analysis was unavailable; this answer uses local object detection."
+			answer.Answer = limitedLocalAnswer(answer.Answer, query.Language == "ar")
 		}
 	}
 
@@ -553,8 +558,15 @@ func (s *VisionSession) answerWithoutCamera(query AssistantQuery, now time.Time)
 	return AssistantProviderAnswer{}, false
 }
 
-func callGeneralQuestion(ctx context.Context, query AssistantQuery) (AssistantProviderAnswer, error) {
+func callGeneralQuestion(ctx context.Context, query AssistantQuery) (_ AssistantProviderAnswer, err error) {
 	var result AssistantProviderAnswer
+	// The same Gemini key answers general questions: they count toward the
+	// same per-minute and per-day limits.
+	if ok, why := vlmUsageState.reserve(time.Now()); !ok {
+		return result, errors.New("Gemini usage guard: " + why)
+	}
+	started := time.Now()
+	defer func() { vlmUsageState.record(time.Now(), time.Since(started), err) }()
 	body, err := json.Marshal(map[string]any{
 		"question": query.Question,
 		"language": query.Language,

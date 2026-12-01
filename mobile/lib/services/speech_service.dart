@@ -170,6 +170,15 @@ class SpeechService {
     required String language,
   }) => _offlineInput.transcribeWav(wav, language: language, context: 'wake');
 
+  /// Transcribes the user's answer to a prompt ("are you okay?", "may your
+  /// caregiver see the camera?"). Sent like a question, so it uses the
+  /// better recogniser (ElevenLabs) when the user turned it on; Whisper
+  /// heard «أنا منيح» as «أرم لي». Idle room sound stays on [transcribeCommand].
+  Future<String?> transcribePromptAnswer(
+    Uint8List wav, {
+    required String language,
+  }) => _offlineInput.transcribeWav(wav, language: language);
+
   /// Number of [speak] calls currently producing audio. A new message stops
   /// the previous one first, so two voices never overlap.
   int _activeSpeech = 0;

@@ -159,7 +159,7 @@ jobs:
           done
           flutter pub get
           flutter build apk --debug
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mmdb-vision-android-debug
           path: mobile/build/app/outputs/flutter-apk/app-debug.apk

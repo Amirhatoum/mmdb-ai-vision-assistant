@@ -47,6 +47,8 @@ class AudioPlayersSpeechAudioPlayer implements SpeechAudioPlayer {
       await _player.setAudioContext(speechAudioContext);
       _configured = true;
     }
+    // Full volume for every answer, also after a lowered (ducked) one.
+    await _player.setVolume(1.0);
     final playback = Completer<void>();
     _playback = playback;
     final completion = _player.onPlayerComplete.first.then((_) {
@@ -58,6 +60,20 @@ class AudioPlayersSpeechAudioPlayer implements SpeechAudioPlayer {
     // waits for a completion event that the player will not send.
     await playback.future.timeout(const Duration(minutes: 2), onTimeout: () {});
     if (identical(_playback, playback)) _playback = null;
+  }
+
+  bool get isPlaying => _playback != null;
+
+  /// Lowers the answer while the person speaking over it is checked against
+  /// the owner's voiceprint, so the check hears their voice, not the answer.
+  Future<bool> setDucked(bool ducked) async {
+    if (_playback == null) return false;
+    try {
+      await _player.setVolume(ducked ? 0.08 : 1.0);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
@@ -186,7 +202,11 @@ class ElevenLabsSpeechOutputProvider implements SpeechOutputProvider {
   }
 
   @override
-  Future<void> speak(String message, {String language = 'en'}) async {
+  Future<void> speak(
+    String message, {
+    String language = 'en',
+    bool cacheable = false,
+  }) async {
     final text = message.trim();
     if (text.isEmpty || _muted) return;
     if (_closed) throw StateError('Natural speech output has been closed.');
@@ -195,7 +215,7 @@ class ElevenLabsSpeechOutputProvider implements SpeechOutputProvider {
     for (var index = 0; index < chunks.length; index++) {
       if (_closed || _muted || generation != _generation) return;
       try {
-        await _speakChunk(chunks[index], language, generation);
+        await _speakChunk(chunks[index], language, generation, cacheable);
       } catch (_) {
         // Only the first part may fall back to the phone voice; after the
         // person heard part of the answer in this voice, stop instead of
@@ -206,7 +226,12 @@ class ElevenLabsSpeechOutputProvider implements SpeechOutputProvider {
     }
   }
 
-  Future<void> _speakChunk(String text, String language, int generation) async {
+  Future<void> _speakChunk(
+    String text,
+    String language,
+    int generation,
+    bool cacheable,
+  ) async {
     final normalizedLanguage = language.toLowerCase().startsWith('ar')
         ? 'ar'
         : 'en';
@@ -219,12 +244,20 @@ class ElevenLabsSpeechOutputProvider implements SpeechOutputProvider {
       ..headers['Authorization'] = authorization
       ..headers['Content-Type'] = 'application/json'
       ..headers['Accept'] = 'audio/mpeg'
-      ..body = jsonEncode({'text': text, 'language': normalizedLanguage});
+      ..body = jsonEncode({
+        'text': text,
+        'language': normalizedLanguage,
+        if (cacheable) 'cacheable': true,
+      });
     final response = await _client
         .send(request)
         .timeout(const Duration(seconds: 30));
     if (response.statusCode == 401 || response.statusCode == 403) {
       throw AuthService.responseError(await response.stream.bytesToString());
+    }
+    if (response.statusCode == 429) {
+      await response.stream.drain<void>();
+      throw const NaturalVoiceBudgetExhausted();
     }
     if (response.statusCode != 200) {
       await response.stream.drain<void>();
@@ -268,6 +301,16 @@ class ElevenLabsSpeechOutputProvider implements SpeechOutputProvider {
     if (value) await stop();
   }
 
+  /// Lowers (or restores) the answer that is playing; false when no natural
+  /// answer is playing or the player cannot change its volume.
+  Future<bool> setDucked(bool ducked) async {
+    final player = _player;
+    if (player is AudioPlayersSpeechAudioPlayer) {
+      return player.setDucked(ducked);
+    }
+    return false;
+  }
+
   @override
   Future<void> stop() async {
     _generation++;
@@ -283,4 +326,12 @@ class ElevenLabsSpeechOutputProvider implements SpeechOutputProvider {
     await _player.dispose();
     if (_ownsClient) _client.close();
   }
+}
+
+/// The server's daily natural-voice character budget is used up.
+class NaturalVoiceBudgetExhausted implements Exception {
+  const NaturalVoiceBudgetExhausted();
+
+  @override
+  String toString() => 'The daily natural-voice budget is used up.';
 }

@@ -30,6 +30,10 @@ type speechSynthesisRequest struct {
 	// VoiceID optionally previews a catalog voice; otherwise the account's
 	// saved voice or its profile default is used.
 	VoiceID string `json:"voiceId,omitempty"`
+	// Cacheable marks a fixed system phrase (warnings, signs, status). Only
+	// those are kept on disk, so each costs credits once; normal answers
+	// stay in the memory cache only.
+	Cacheable bool `json:"cacheable,omitempty"`
 }
 
 // naturalSpeechSettings are resolved on the server from the account profile.
@@ -317,6 +321,13 @@ func handleSpeechSynthesis(w http.ResponseWriter, r *http.Request, ownerID strin
 		writeNaturalSpeech(w, audio, true)
 		return
 	}
+	if request.Cacheable {
+		if audio, ok := readPhraseCache(cacheKey); ok {
+			naturalSpeechCache.put(cacheKey, audio)
+			writeNaturalSpeech(w, audio, true)
+			return
+		}
+	}
 	now := time.Now().UTC()
 	if err := reserveElevenLabsCharacters(characters, now); err != nil {
 		writeJSONError(w, http.StatusTooManyRequests, err.Error())
@@ -331,6 +342,9 @@ func handleSpeechSynthesis(w http.ResponseWriter, r *http.Request, ownerID strin
 		return
 	}
 	naturalSpeechCache.put(cacheKey, audio)
+	if request.Cacheable {
+		writePhraseCache(cacheKey, audio)
+	}
 	writeNaturalSpeech(w, audio, false)
 }
 

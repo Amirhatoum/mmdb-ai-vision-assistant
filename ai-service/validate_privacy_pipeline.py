@@ -202,7 +202,7 @@ def main() -> None:
         json.dumps(
             {
                 "status": "passed",
-                "version": "opencv-yunet-yolo-person-v1",
+                "version": "opencv-yunet-yolo-head-v2",
                 "cases": evidence,
                 "processorFailureClosed": failure_closed,
                 "outputsWritten": False,

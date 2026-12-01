@@ -1,3 +1,5 @@
+import '../theme/app_theme.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -91,7 +93,7 @@ class _CaregiversScreenState extends State<CaregiversScreen> {
     return Directionality(
       textDirection: widget.arabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
-        backgroundColor: const Color(0xFF07111F),
+        backgroundColor: AppColors.background,
         appBar: AppBar(title: Text(t('الحساب', 'Account'))),
         body: ListView(
           padding: const EdgeInsets.all(18),
@@ -99,7 +101,7 @@ class _CaregiversScreenState extends State<CaregiversScreen> {
             if (account != null)
               Text(
                 '${account.displayName.isEmpty ? '' : '${account.displayName} · '}${account.email}',
-                style: const TextStyle(fontSize: 16, color: Color(0xFF91A7BA)),
+                style: const TextStyle(fontSize: 16, color: AppColors.muted),
               ),
             const SizedBox(height: 12),
             if (_message != null)
@@ -111,7 +113,7 @@ class _CaregiversScreenState extends State<CaregiversScreen> {
                     _message!,
                     style: const TextStyle(
                       fontSize: 17,
-                      color: Color(0xFFBAFFEA),
+                      color: AppColors.accent,
                     ),
                   ),
                 ),
@@ -178,7 +180,7 @@ class _CaregiversScreenState extends State<CaregiversScreen> {
               if (context.mounted) {
                 Navigator.of(context).popUntil((route) => route.isFirst);
               }
-            }, color: const Color(0xFF334155)),
+            }, color: AppColors.panelRaised),
           ],
         ),
       ),

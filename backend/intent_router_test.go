@@ -40,6 +40,12 @@ func TestQuestionIntentClassification(t *testing.T) {
 		"what is written on the sign":      intentVisual,
 		"شو مكتوب عالباب":                  intentVisual,
 		"explain how photosynthesis works": intentGeneral,
+		"what is he doing":                 intentVisual,
+		"what is she wearing":              intentVisual,
+		"who is he":                        intentVisual,
+		"what's happening":                 intentVisual,
+		"شو عم يعمل":                       intentVisual,
+		"what is the meaning of life":      intentGeneral,
 	}
 	for question, want := range cases {
 		if got := classifyQuestion(question); got != want {

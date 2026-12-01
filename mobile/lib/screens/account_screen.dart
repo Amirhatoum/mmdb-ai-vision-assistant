@@ -1,3 +1,5 @@
+import '../theme/app_theme.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
@@ -133,9 +135,9 @@ class _AccountScreenState extends State<AccountScreen> {
         style: const TextStyle(fontSize: 20, color: Colors.white),
         decoration: InputDecoration(
           labelText: label,
-          labelStyle: const TextStyle(fontSize: 18, color: Color(0xFFB6C6D4)),
+          labelStyle: const TextStyle(fontSize: 18, color: AppColors.muted),
           filled: true,
-          fillColor: const Color(0xFF0F1D2C),
+          fillColor: AppColors.panel,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 16,
             vertical: 18,
@@ -152,7 +154,7 @@ class _AccountScreenState extends State<AccountScreen> {
     return Directionality(
       textDirection: _arabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
-        backgroundColor: const Color(0xFF07111F),
+        backgroundColor: AppColors.background,
         body: SafeArea(
           child: ListView(
             padding: const EdgeInsets.all(20),
@@ -188,10 +190,7 @@ class _AccountScreenState extends State<AccountScreen> {
                     'هيدا رمز الاسترجاع. هو الطريقة الوحيدة لترجع كلمة السر إذا نسيتها. اكتبه أو خلي حدا تثق فيه يحفظه.',
                     'This is your recovery code. It is the only way to reset a forgotten password. Write it down or ask someone you trust to keep it.',
                   ),
-                  style: const TextStyle(
-                    fontSize: 18,
-                    color: Color(0xFFDDE7EF),
-                  ),
+                  style: const TextStyle(fontSize: 18, color: AppColors.text),
                 ),
                 const SizedBox(height: 16),
                 Semantics(
@@ -203,7 +202,7 @@ class _AccountScreenState extends State<AccountScreen> {
                     style: const TextStyle(
                       fontSize: 30,
                       letterSpacing: 3,
-                      color: Color(0xFF46E6B0),
+                      color: AppColors.accent,
                       fontFamily: 'monospace',
                     ),
                   ),
@@ -229,13 +228,13 @@ class _AccountScreenState extends State<AccountScreen> {
                     ),
                     foregroundColor: WidgetStateProperty.resolveWith(
                       (states) => states.contains(WidgetState.selected)
-                          ? const Color(0xFF04150F)
+                          ? AppColors.onAccent
                           : Colors.white,
                     ),
                     backgroundColor: WidgetStateProperty.resolveWith(
                       (states) => states.contains(WidgetState.selected)
-                          ? const Color(0xFF46E6B0)
-                          : const Color(0xFF0F1D2C),
+                          ? AppColors.accent
+                          : AppColors.panel,
                     ),
                   ),
                   segments: [
@@ -273,7 +272,7 @@ class _AccountScreenState extends State<AccountScreen> {
                         _error!,
                         style: const TextStyle(
                           fontSize: 18,
-                          color: Color(0xFFFFC7CD),
+                          color: AppColors.danger,
                         ),
                       ),
                     ),
@@ -330,7 +329,7 @@ class _AccountScreenState extends State<AccountScreen> {
                     t('٨ أحرف على الأقل.', 'At least 8 characters.'),
                     style: const TextStyle(
                       fontSize: 16,
-                      color: Color(0xFF91A7BA),
+                      color: AppColors.muted,
                     ),
                   ),
                 const SizedBox(height: 16),
@@ -358,7 +357,7 @@ class _AccountScreenState extends State<AccountScreen> {
                 ),
                 if (localDevelopmentBuild) ...[
                   const SizedBox(height: 32),
-                  const Divider(color: Color(0xFF20364B)),
+                  const Divider(color: AppColors.line),
                   TextButton(
                     onPressed: _busy
                         ? null
@@ -373,7 +372,7 @@ class _AccountScreenState extends State<AccountScreen> {
                       ),
                       style: const TextStyle(
                         fontSize: 16,
-                        color: Color(0xFF91A7BA),
+                        color: AppColors.muted,
                       ),
                     ),
                   ),
@@ -424,7 +423,7 @@ class _AccountGateState extends State<AccountGate> {
   Widget build(BuildContext context) {
     if (!_loaded) {
       return const Scaffold(
-        backgroundColor: Color(0xFF07111F),
+        backgroundColor: AppColors.background,
         body: Center(child: CircularProgressIndicator()),
       );
     }
@@ -460,7 +459,7 @@ class _CaregiverAccountOnPhone extends StatelessWidget {
   Widget build(BuildContext context) {
     const text = TextStyle(fontSize: 18, color: Colors.white, height: 1.4);
     return Scaffold(
-      backgroundColor: const Color(0xFF07111F),
+      backgroundColor: AppColors.background,
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(22),

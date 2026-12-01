@@ -37,6 +37,18 @@ export type SystemStatus = {
     p95ProcessingMs: number
   }
   activeSessions: number
+  /** Gemini usage against the backend's guard limits. */
+  visionLanguageModel?: {
+    status: string
+    callsToday: number
+    dailyLimit: number
+    callsLastMin: number
+    minuteLimit: number
+    failuresToday: number
+    rateLimited: number
+    lastLatencyMs: number
+    lastError?: string
+  }
   checkedAt: string
 }
 
@@ -64,6 +76,8 @@ export type MemoryItem = {
   createdAt: string
   expiresAt: string
   summary: string
+  /** Arabic form of [summary] when the backend could build one. */
+  summaryAr?: string
   objectLabels: string[]
   extractedText?: string
   sceneDescription?: string

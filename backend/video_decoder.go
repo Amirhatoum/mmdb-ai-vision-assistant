@@ -369,6 +369,7 @@ func (d *VideoDecoder) readFrames(output io.Reader) {
 			Pixels: pixels,
 		}
 		d.session.updateLatestFrame(frame, time.Now().UTC())
+		d.session.observeCloseView(frame, time.Now().UTC())
 
 		count++
 

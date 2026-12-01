@@ -67,7 +67,9 @@ func TestCurrentMemoryObservationRejectsStaleOrEmptyEvidence(t *testing.T) {
 	}
 }
 
-func TestPublishingLiveDetectionsDoesNotPersistWithoutExplicitRemember(t *testing.T) {
+// Live detections are saved only while the user has memory on, and then at
+// most once per scene change (see TestAutoMemoryIsThrottledAndChangeBased).
+func TestPublishingLiveDetectionsPersistsOnlyWithMemoryOn(t *testing.T) {
 	store, err := newLocalMemoryStore(filepath.Join(t.TempDir(), "memory.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -76,20 +78,29 @@ func TestPublishingLiveDetectionsDoesNotPersistWithoutExplicitRemember(t *testin
 	activeMemoryStore = store
 	t.Cleanup(func() { activeMemoryStore = previous })
 
-	session := &VisionSession{
-		ctx: context.Background(), userID: memoryOwnerOne, memoryEnabled: true,
-	}
+	session := newVisionSession(memoryOwnerOne)
+	defer unregisterVisionSession(session)
 	now := time.Now().UTC()
-	session.publishDetections(DetectionResult{Objects: []Detection{{
-		Name: "laptop", Confidence: 0.94,
-	}}}, now, now)
-
+	laptop := DetectionResult{Objects: []Detection{{Name: "laptop", Confidence: 0.94}}}
+	session.publishDetections(laptop, now, now)
+	waitForMemorySlot(t, session)
 	items, err := store.List(context.Background(), memoryOwnerOne, 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(items) != 0 {
-		t.Fatalf("continuous detections persisted private history: %#v", items)
+		t.Fatalf("detections persisted while memory was off: %#v", items)
+	}
+
+	session.configureMemory(true, false, false, false)
+	session.publishDetections(laptop, now.Add(time.Second), now.Add(time.Second))
+	waitForMemorySlot(t, session)
+	items, err = store.List(context.Background(), memoryOwnerOne, 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].Source != "local:yolo" {
+		t.Fatalf("memory on: want one automatic memory, got %#v", items)
 	}
 }
 
@@ -178,9 +189,16 @@ func TestMemoryLocationAnswerIsExplicitWhenAvailableOrMissing(t *testing.T) {
 		LocationStatus: "available", Latitude: &latitude, Longitude: &longitude,
 		AccuracyMeters: &accuracy, LocationAcquiredAt: &acquiredAt,
 	}}}}
-	answer := memoryAnswer("en", "Where did I see my laptop?", available)
-	if !strings.Contains(answer, "33.89380") || !strings.Contains(answer, "9 meters") {
-		t.Fatalf("location answer omitted saved evidence: %q", answer)
+	// Spoken answers name the place, never raw coordinates.
+	answer := memoryAnswerAt("en", "Where did I see my laptop?", available, acquiredAt.Add(5*time.Minute),
+		placePhrase(placeName{Road: "Bliss Street", Area: "Hamra"}, false))
+	if !strings.Contains(answer, "laptop") || !strings.Contains(answer, "5 minutes ago") ||
+		!strings.Contains(answer, "near Bliss Street, in Hamra") || strings.Contains(answer, "33.89") {
+		t.Fatalf("location answer must say what, when and where: %q", answer)
+	}
+	answer = memoryAnswer("en", "Where did I see my laptop?", available)
+	if !strings.Contains(answer, "location is saved") {
+		t.Fatalf("answer without a place name must say the location is saved: %q", answer)
 	}
 	missing := available
 	missing.Items[0].Observation.LocationStatus = "not_requested"

@@ -480,6 +480,54 @@ class SavedMemoryLocation {
   }
 }
 
+/// A spoken warning computed by the backend: an obstacle ahead (metric
+/// depth) or a camera that is too close to see anything.
+class VisionAlert {
+  final String kind; // object | wall | door | too_close
+  final String textAr;
+  final String textEn;
+  final double? distanceM;
+
+  const VisionAlert({
+    required this.kind,
+    required this.textAr,
+    required this.textEn,
+    this.distanceM,
+  });
+
+  String textFor(String language) => language == 'ar' ? textAr : textEn;
+
+  static VisionAlert? fromMessage(Map<String, dynamic> message) {
+    final type = message['type'];
+    final textAr = message['textAr'];
+    final textEn = message['textEn'];
+    if (textAr is! String ||
+        textEn is! String ||
+        textAr.isEmpty ||
+        textEn.isEmpty ||
+        textAr.length > 300 ||
+        textEn.length > 300) {
+      return null;
+    }
+    if (type == 'vision.too_close') {
+      return VisionAlert(kind: 'too_close', textAr: textAr, textEn: textEn);
+    }
+    final kind = message['kind'];
+    final distance = message['distanceM'];
+    if (type != 'vision.obstacle' ||
+        kind is! String ||
+        !const {'object', 'wall', 'door'}.contains(kind)) {
+      return null;
+    }
+    return VisionAlert(
+      kind: kind,
+      textAr: textAr,
+      textEn: textEn,
+      distanceM: distance is num ? distance.toDouble() : null,
+    );
+  }
+}
+
 class MemoryLocationCapture {
   final double latitude;
   final double longitude;
@@ -1122,6 +1170,12 @@ class WebRTCService {
               if (sign != null) onImportantSign?.call(sign);
               break;
 
+            case 'vision.obstacle':
+            case 'vision.too_close':
+              final alert = VisionAlert.fromMessage(decoded);
+              if (alert != null) onVisionAlert?.call(alert);
+              break;
+
             case 'dashboard.live.configured':
               final id = decoded['requestId'];
               final enabled = decoded['enabled'];
@@ -1327,6 +1381,34 @@ class WebRTCService {
     );
 
     return id;
+  }
+
+  /// The user started asking: the server starts describing the current
+  /// picture now (only with cloud consent; the picture's faces are blurred).
+  Future<void> sendAssistantPrefetch({
+    required String language,
+    required bool allowCloud,
+  }) async {
+    final channel = _detectionChannel;
+    if (!allowCloud ||
+        channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      return;
+    }
+    try {
+      await channel.send(
+        RTCDataChannelMessage(
+          jsonEncode({
+            'type': 'assistant.prefetch',
+            'version': 1,
+            'language': language.startsWith('ar') ? 'ar' : 'en',
+            'allowCloud': allowCloud,
+          }),
+        ),
+      );
+    } catch (_) {
+      // Only a speed-up: the question still works without it.
+    }
   }
 
   Future<AssistantAnswer> askAssistant({
@@ -1578,6 +1660,28 @@ class WebRTCService {
 
   /// Called when the backend confirms an important text sign.
   void Function(ImportantSign sign)? onImportantSign;
+
+  /// Called for obstacle-ahead and camera-too-close warnings.
+  void Function(VisionAlert alert)? onVisionAlert;
+
+  /// The phone's approximate position for automatic memories; sent only
+  /// while memory location is allowed. Best effort, no reply.
+  Future<void> sendLocationHint(MemoryLocationCapture location) async {
+    final channel = _detectionChannel;
+    if (channel == null ||
+        channel.state != RTCDataChannelState.RTCDataChannelOpen) {
+      return;
+    }
+    await channel.send(
+      RTCDataChannelMessage(
+        jsonEncode({
+          'type': 'memory.location_hint',
+          'version': 1,
+          'location': location.toJson(),
+        }),
+      ),
+    );
+  }
 
   /// Turns background sign scanning on or off for this session.
   Future<void> configureImportantSigns({

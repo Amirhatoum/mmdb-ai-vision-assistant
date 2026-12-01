@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 
 import cv2
@@ -15,6 +16,17 @@ from security import require_service_token
 
 _log = logging.getLogger(__name__)
 _detection_slots = asyncio.Semaphore(1)
+
+
+def ai_role() -> str:
+    """Which lane this container serves (README.md, Architecture):
+    'vision' (detection, depth, live face boxes), 'speech' (Whisper),
+    'reading' (OCR, object search, embeddings, photo redaction) or 'all'
+    (everything, the default for a single-container setup). The role only
+    decides which models load at start-up and what /health checks; every
+    route stays available."""
+    role = os.getenv("MMDB_AI_ROLE", "all").strip().lower()
+    return role if role in {"vision", "speech", "reading", "all"} else "all"
 _perception_engine = PerceptionEngine()
 configure_privacy_processor(PrivacyProcessor(_perception_engine.modules["general"]))
 
@@ -33,23 +45,35 @@ async def lifespan(_app: FastAPI):
     from embedding_service import warm_embedding_provider
     from ocr_processor import warm_ocr_provider
 
-    try:
-        await run_in_threadpool(warm_ocr_provider)
-    except Exception:
-        _log.exception("Configured OCR provider failed during startup")
+    role = ai_role()
+    _log.warning("AI service role: %s", role)
 
-    try:
-        await run_in_threadpool(load_detection_model)
-    except ModelUnavailableError:
-        # Keep the API alive so /health and OCR provide useful diagnostics.
-        pass
+    if role in {"reading", "all"}:
+        try:
+            await run_in_threadpool(warm_ocr_provider)
+        except Exception:
+            _log.exception("Configured OCR provider failed during startup")
 
-    try:
-        await run_in_threadpool(warm_embedding_provider)
-    except Exception:
-        # The API remains available for local perception and lexical memory.
-        # Embedding requests will fail closed with their bounded 503 response.
-        _log.exception("Configured local embedding provider failed during startup")
+    if role in {"vision", "all"}:
+        try:
+            await run_in_threadpool(load_detection_model)
+        except ModelUnavailableError:
+            # Keep the API alive so /health and OCR provide useful diagnostics.
+            pass
+        try:
+            from open_vocabulary_search import open_vocabulary_search
+
+            await run_in_threadpool(open_vocabulary_search.warm)
+        except Exception:
+            _log.exception("Object search warm-up failed; it loads on first use")
+
+    if role in {"reading", "all"}:
+        try:
+            await run_in_threadpool(warm_embedding_provider)
+        except Exception:
+            # The API remains available for local perception and lexical memory.
+            # Embedding requests will fail closed with their bounded 503 response.
+            _log.exception("Configured local embedding provider failed during startup")
     yield
 
 
@@ -65,8 +89,17 @@ def health():
     from speech_routes import whisper_runtime_status
 
     detection = detection_status()
+    role = ai_role()
+    if role == "speech":
+        healthy = whisper_runtime_status().get("status") == "ready"
+    elif role == "reading":
+        # OCR and embeddings load lazily and fail closed per request.
+        healthy = True
+    else:
+        healthy = detection["status"] == "ready"
     body = {
-        "status": "ok" if detection["status"] == "ready" else "unavailable",
+        "status": "ok" if healthy else "unavailable",
+        "role": role,
         "service": "Python AI Service",
         "components": {
             "detection": detection,
@@ -79,7 +112,7 @@ def health():
         },
     }
     return JSONResponse(
-        status_code=200 if detection["status"] == "ready" else 503,
+        status_code=200 if healthy else 503,
         content=body,
     )
 

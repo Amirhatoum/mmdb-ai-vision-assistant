@@ -168,3 +168,41 @@ func TestSpeechRejectsUncataloguedVoicePreview(t *testing.T) {
 		t.Fatalf("got %d", response.Code)
 	}
 }
+
+func TestLebaneseVoicesSpeakArabicAndTheChoiceFollowsTheLanguage(t *testing.T) {
+	t.Setenv("ELEVENLABS_VOICE_CATALOG", testVoiceCatalog+
+		",mimi:Mimi (Lebanese):female:ar,fadi:Fadi (Lebanese):male:ar,bad:Bad:male:fr")
+	t.Setenv("ELEVENLABS_VOICE_ID_AR", "fadi")
+	if voices := naturalVoiceCatalog(); len(voices) != 6 || voices[4].Language != "ar" {
+		t.Fatalf("catalog %#v", voices)
+	}
+	cases := []struct{ gender, language, want string }{
+		{"male", "ar", "mimi"}, {"female", "ar", "fadi"}, {"unspecified", "ar", "fadi"},
+		{"male", "en", "femaleVoice1"}, {"female", "en", "maleVoice1"}, {"unspecified", "en", "neutralVoice1"},
+	}
+	for _, c := range cases {
+		profile := defaultAssistantProfile()
+		profile.GenderPreference = c.gender
+		if got := resolveNaturalVoice(profile, "", c.language); got != c.want {
+			t.Errorf("%s profile %s: got %q want %q", c.gender, c.language, got, c.want)
+		}
+	}
+	// A saved Lebanese voice speaks Arabic only; a saved English voice
+	// leaves Arabic to the Lebanese default.
+	profile := defaultAssistantProfile()
+	profile.GenderPreference = "male"
+	profile.VoiceID = "fadi"
+	if got := resolveNaturalVoice(profile, "", "ar"); got != "fadi" {
+		t.Fatalf("saved Lebanese voice for Arabic: %q", got)
+	}
+	if got := resolveNaturalVoice(profile, "", "en"); got != "femaleVoice1" {
+		t.Fatalf("English with a saved Lebanese voice: %q", got)
+	}
+	profile.VoiceID = "maleVoice2"
+	if got := resolveNaturalVoice(profile, "", "ar"); got != "mimi" {
+		t.Fatalf("Arabic with a saved English voice: %q", got)
+	}
+	if got := resolveNaturalVoice(profile, "", "en"); got != "maleVoice2" {
+		t.Fatalf("saved English voice: %q", got)
+	}
+}

@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 
 from question_analyzer import (
     QuestionAnalysisError,
+    QuestionRateLimited,
     answer_image_question,
     answer_text_question,
 )
@@ -49,6 +50,9 @@ async def answer_camera_question(
                 payload,
                 decoded_metadata,
             )
+        except QuestionRateLimited as exc:
+            _log.warning("Camera question rate limited: %s", exc)
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
         except QuestionAnalysisError as exc:
             _log.warning("Camera question unavailable: %s", exc)
             raise HTTPException(status_code=503, detail=str(exc)) from exc

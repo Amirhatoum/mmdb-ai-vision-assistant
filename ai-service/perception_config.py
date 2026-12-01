@@ -26,7 +26,23 @@ PROFILES = {
 
 def configured_profile() -> PerformanceProfile:
     name = os.getenv("MMDB_PERCEPTION_PROFILE", "balanced").strip().lower()
-    return PROFILES.get(name, PROFILES["balanced"])
+    profile = PROFILES.get(name, PROFILES["balanced"])
+    # MMDB_DEPTH_EVERY overrides how often depth runs (every Nth frame,
+    # 1-10); obstacle warnings need it more often than the profile default.
+    raw = os.getenv("MMDB_DEPTH_EVERY", "").strip()
+    if raw.isdigit() and 1 <= int(raw) <= 10:
+        from dataclasses import replace
+
+        profile = replace(profile, depth_every=int(raw))
+    return profile
+
+
+def extended_vocabulary_every() -> int:
+    """Run the YOLOE extra vocabulary on every Nth frame (0 = off)."""
+    raw = os.getenv("MMDB_EXTENDED_VOCABULARY_EVERY", "0").strip()
+    if raw.isdigit() and 0 <= int(raw) <= 10:
+        return int(raw)
+    return 0
 
 
 def configured_device() -> str:

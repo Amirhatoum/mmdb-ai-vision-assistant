@@ -77,6 +77,7 @@ class WhisperCppTranscriberTests(unittest.TestCase):
         self.assertEqual(command[command.index("-ac") + 1], "278")
         self.assertEqual(command[command.index("-bs") + 1], "1")
         self.assertEqual(command[command.index("-bo") + 1], "1")
+        self.assertIn("-nf", command)
 
     def test_audio_context_is_bounded(self):
         self.assertEqual(WhisperCppTranscriber.audio_context(0.2), 256)

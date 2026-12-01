@@ -1,3 +1,5 @@
+import 'command_lexicon.dart';
+
 enum VoiceCommandAction {
   startAssistant,
   askVision,
@@ -148,6 +150,21 @@ class VoiceCommandProcessor {
       return const VoiceCommandResult(VoiceCommandAction.showMemories);
     }
 
+    // Before memory: "where is my location" is not "where is my keys".
+    if (_containsAny(normalized, const [
+      'where am i',
+      'my location',
+      'location',
+      'أين أنا',
+      'وين انا',
+      'موقعي',
+      'وين صرت',
+      'my position',
+      'what is my address',
+    ])) {
+      return const VoiceCommandResult(VoiceCommandAction.getLocation);
+    }
+
     if (_containsAny(normalized, const [
       'what did i see',
       'what did we see',
@@ -164,6 +181,23 @@ class VoiceCommandProcessor {
       'لما شفت',
       'شو حفظت',
       'where did i last see',
+      'where did i see',
+      'where did i leave',
+      'where did i put',
+      'where are my',
+      'where is my',
+      'have you seen my',
+      'did you see my',
+      'وين حطيت',
+      'وين تركت',
+      'وين نسيت',
+      'أين وضعت',
+      'أين تركت',
+      'مفاتيحي',
+      'جزداني',
+      'محفظتي',
+      'نضاراتي',
+      'نظاراتي',
       'what was there earlier',
       'earlier observation',
       'describe my last saved picture',
@@ -233,17 +267,6 @@ class VoiceCommandProcessor {
     }
 
     if (_containsAny(normalized, const [
-      'where am i',
-      'my location',
-      'location',
-      'أين أنا',
-      'وين انا',
-      'موقعي',
-    ])) {
-      return const VoiceCommandResult(VoiceCommandAction.getLocation);
-    }
-
-    if (_containsAny(normalized, const [
       'stop assistant',
       'stop the assistant',
       'assistant stop',
@@ -269,6 +292,8 @@ class VoiceCommandProcessor {
       'turn off camera',
       'turn off the camera',
       'turn the camera off',
+      'off assistant',
+      'off the assistant',
       'أوقف المساعد',
       'وقف المساعد',
       'سكر المساعد',
@@ -284,7 +309,7 @@ class VoiceCommandProcessor {
   }
 
   static final RegExp _assistantWord = RegExp(
-    r'^(و|ف)?(يا|ل|ال|لل|بال)?مساعد(ه|ي|تي|نا|ك)?$',
+    r'^(و|ف)?(يا|ل|ال|لل|بال)?(مساعد(ه|ي|تي|نا|ك)?|مساعه|مسعد)$',
   );
   static final RegExp _cameraWord = RegExp(r'^(و|ف)?(ال|بال)?كاميرا$');
   static const Set<String> _assistantTransliterations = {
@@ -317,6 +342,12 @@ class VoiceCommandProcessor {
     'قومي',
     'ستارت',
     'start',
+    // Lebanese «دوّر المساعد» and how Whisper wrote it on the TECNO.
+    'دور',
+    'دوري',
+    'داوير',
+    'دوير',
+    'داور',
   };
   static const Set<String> _stopVerbs = {
     'وقف',
@@ -344,6 +375,32 @@ class VoiceCommandProcessor {
     'سكير',
     'ستوب',
     'stop',
+    // Whisper mishearings of طفّي / وقّف / بطّل on the TECNO.
+    'تفي',
+    'طافي',
+    'طفا',
+    'دفي',
+    'وئف',
+    'وأف',
+    'اوئف',
+    'وقفلي',
+    'وقفه',
+    'سكرلي',
+    'بطل',
+    'بطلي',
+    'طف',
+    'بس',
+    'top',
+    'stopp',
+    // TECNO 2026-11-29: «أو قفت شغيل المساعد», «اتفع المساعدة», «تفل المساعة».
+    'اوقفت',
+    'وقفت',
+    'قفت',
+    'اتفع',
+    'تفع',
+    'اطفع',
+    'تفل',
+    'اتفي',
   };
 
   /// Start or stop for short utterances such as "بلّش المساعد",
@@ -356,31 +413,60 @@ class VoiceCommandProcessor {
       ..removeWhere(
         (token) => token.isEmpty || token == 'يا' || token == 'please',
       );
+    // Greetings Whisper adds in front ("مرحبا أوقف المساعد").
+    while (tokens.isNotEmpty &&
+        const {
+          'مرحبا',
+          'اهلا',
+          'hello',
+          'hi',
+          'هاي',
+          'طيب',
+          'خلص',
+        }.contains(tokens.first) &&
+        tokens.length > 2) {
+      tokens.removeAt(0);
+    }
     if (tokens.isEmpty || tokens.length > 5) return null;
+    bool assistant(String token) =>
+        _assistantWord.hasMatch(token) ||
+        _assistantTransliterations.contains(token) ||
+        isAssistantWord(token);
     final hasTarget = tokens.any(
-      (token) =>
-          _assistantWord.hasMatch(token) ||
-          _cameraWord.hasMatch(token) ||
-          _assistantTransliterations.contains(token),
+      (token) => assistant(token) || _cameraWord.hasMatch(token),
     );
     if (!hasTarget) return null;
-    for (final token in tokens) {
+    // "في المساعد": طفّي with the ط lost; only as the whole utterance, so
+    // "في المساعد شي؟" is not a stop.
+    if (tokens.length == 2 &&
+        (tokens[0] == 'في' || tokens[0] == 'فيه') &&
+        assistant(tokens[1])) {
+      return VoiceCommandAction.stopAssistant;
+    }
+    // Stop is checked across all words first: a misheard word that looks
+    // like both must never start the camera instead of stopping it.
+    final words = [
+      for (final token in tokens)
+        if (!assistant(token) && !_cameraWord.hasMatch(token)) token,
+    ];
+    // Whisper splits words: "أو قفت" for "أوقف". Joined neighbours are
+    // checked too.
+    final verbs = [
+      ...words,
+      for (var index = 0; index + 1 < words.length; index++)
+        words[index] + words[index + 1],
+    ];
+    bool matches(Set<String> lexicon) => verbs.any((token) {
       final bare = token.startsWith('و') && token.length > 3
           ? token.substring(1)
           : token;
-      if (_stopVerbs.contains(token) || _stopVerbs.contains(bare)) {
-        return VoiceCommandAction.stopAssistant;
-      }
-      if (_startVerbs.contains(token) || _startVerbs.contains(bare)) {
-        // The camera alone never starts the session by voice ("افتح
-        // الكاميرا" is ambiguous); the assistant word is required.
-        final names = tokens.any(
-          (t) =>
-              _assistantWord.hasMatch(t) ||
-              _assistantTransliterations.contains(t),
-        );
-        return names ? VoiceCommandAction.startAssistant : null;
-      }
+      return lexiconMatch(token, lexicon) || lexiconMatch(bare, lexicon);
+    });
+    if (matches(_stopVerbs)) return VoiceCommandAction.stopAssistant;
+    if (matches(_startVerbs)) {
+      // The camera alone never starts the session by voice ("افتح
+      // الكاميرا" is ambiguous); the assistant word is required.
+      return tokens.any(assistant) ? VoiceCommandAction.startAssistant : null;
     }
     return null;
   }

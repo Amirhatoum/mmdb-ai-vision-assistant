@@ -90,6 +90,26 @@ func relevantSemanticMatches(query string, matches []MemoryMatch, limit int) []M
 	return kept
 }
 
+// latestSightingFirst: for "where did I see the spoon?" the most recent
+// memory that contains a spoon answers, not the one worded most like the
+// question (on the TECNO a two-day-old spoon won over one from minutes ago).
+func latestSightingFirst(query string, matches []MemoryMatch) []MemoryMatch {
+	classes := queryObjectClasses(query)
+	if len(classes) == 0 || len(matches) < 2 {
+		return matches
+	}
+	sorted := append([]MemoryMatch(nil), matches...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		left := memoryMentionsClass(sorted[i].Observation, classes)
+		right := memoryMentionsClass(sorted[j].Observation, classes)
+		if left != right {
+			return left
+		}
+		return left && sorted[i].Observation.CreatedAt.After(sorted[j].Observation.CreatedAt)
+	})
+	return sorted
+}
+
 // semanticCandidateLimit over-fetches nearest neighbours so the object guard
 // can discard unrelated ones without shortening the result list.
 func semanticCandidateLimit(limit int) int {

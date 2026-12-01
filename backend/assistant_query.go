@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -230,14 +231,54 @@ func localAssistantAnswer(
 	}
 }
 
+// cloudSafeFrame blurs every face before a picture leaves the server for the
+// vision-language model. Without face boxes nothing is sent (the answer then
+// comes from the local detector).
+func cloudSafeFrame(ctx context.Context, frame RawFrame) (RawFrame, error) {
+	faces, err := faceBoxDetector(ctx, frame)
+	if err != nil {
+		return RawFrame{}, fmt.Errorf("faces could not be blurred: %w", err)
+	}
+	safe := RawFrame{Width: frame.Width, Height: frame.Height, Pixels: append([]byte(nil), frame.Pixels...)}
+	for _, face := range faces {
+		pixelateRegion(safe, expandBox(face, 0.35), 0)
+	}
+	return safe, nil
+}
+
+var (
+	// "it is safe", "looks clear", "safe to cross", "path is clear" ...
+	claimsSafeEnglish = regexp.MustCompile(`(?i)\b(is|it's|its|looks|seems|appears|are|all)\s+(safe|clear)\b|\bsafe\s+to\b|\b(path|road|way)\s+is\s+(clear|free)\b`)
+	negatedEnglish    = regexp.MustCompile(`(?i)\b(not|cannot|can't|never|no)\b[^.]{0,30}\b(safe|clear)\b`)
+	claimsSafeArabic  = regexp.MustCompile(`(^|\s)(آمن|آمنة|امن|امنة|سالك|سالكة)([\s.،!؟]|$)|فاضي الطريق|الطريق فاضي`)
+	negatedArabic     = regexp.MustCompile(`(مش|ما|لا|ليس|مو)\s+\S*\s*(آمن|امن|سالك)|ما فيني (أكد|اكد)`)
+)
+
+// claimsSafety: the assistant must never say that something is safe.
+func claimsSafety(answer string) bool {
+	if claimsSafeEnglish.MatchString(answer) && !negatedEnglish.MatchString(answer) {
+		return true
+	}
+	return claimsSafeArabic.MatchString(answer) && !negatedArabic.MatchString(answer)
+}
+
 func callQuestionProvider(
 	ctx context.Context,
 	query AssistantQuery,
 	snapshot assistantSnapshot,
 	now time.Time,
-) (AssistantProviderAnswer, error) {
+) (_ AssistantProviderAnswer, err error) {
 	var result AssistantProviderAnswer
-	jpegData, err := encodeSelectedFrame(snapshot.frame)
+	if ok, why := vlmUsageState.reserve(time.Now()); !ok {
+		return result, fmt.Errorf("vision-language model not used: %s", why)
+	}
+	started := time.Now()
+	defer func() { vlmUsageState.record(time.Now(), time.Since(started), err) }()
+	safeFrame, err := cloudSafeFrame(ctx, snapshot.frame)
+	if err != nil {
+		return result, err
+	}
+	jpegData, err := encodeSelectedFrame(safeFrame)
 	if err != nil {
 		return result, err
 	}
@@ -283,7 +324,7 @@ func callQuestionProvider(
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(os.Getenv("AI_SERVICE_TOKEN")))
 
 	client := &http.Client{
-		Timeout: 25 * time.Second,
+		Timeout: 10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -311,6 +352,9 @@ func callQuestionProvider(
 	result.Source = cleanAssistantText(result.Source, 120)
 	if result.Answer == "" || !strings.HasPrefix(result.Source, "gemini:") {
 		return AssistantProviderAnswer{}, errors.New("invalid question response")
+	}
+	if claimsSafety(result.Answer) {
+		return AssistantProviderAnswer{}, errors.New("question answer claimed safety; local answer used")
 	}
 	return result, nil
 }
@@ -351,6 +395,17 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 		return
 	}
 
+	// "Where is the chair (I saw)?": from what the camera saw in this
+	// session, before any slower search.
+	if recent, ok := s.recentSightingAnswer(query.Question, query.Language == "ar", snapshot, now); ok {
+		s.sendAssistantAnswer(query, AssistantProviderAnswer{Answer: recent, Source: "local:scene-memory"}, snapshot.frameAt, false, "", startedAt)
+		return
+	}
+	if closeAnswer, ok := s.tooCloseAnswer(query.Language == "ar", now); ok {
+		s.sendAssistantAnswer(query, AssistantProviderAnswer{Answer: closeAnswer, Source: "local:too-close"}, snapshot.frameAt, false, "", startedAt)
+		return
+	}
+
 	answer := localAssistantAnswer(query, snapshot, now)
 	notice := ""
 	usedCloud := false
@@ -385,12 +440,33 @@ func (s *VisionSession) runAssistant(query AssistantQuery) {
 			fmt.Println("Door/wall/stairs search unavailable; using continuous detector:", err)
 		}
 	} else if query.AllowCloud && cloudQuestionsEnabled() {
-		ctx, cancel := context.WithTimeout(s.ctx, 25*time.Second)
-		providerAnswer, err := callQuestionProvider(ctx, query, snapshot, now)
+		ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+		var providerAnswer AssistantProviderAnswer
+		err := errors.New("no answer")
+		// The description started while the user was still speaking.
+		if prefetch := s.takeVLMPrefetch(query.Language, now); prefetch != nil && isDescribeQuestion(query.Question) {
+			select {
+			case <-prefetch.done:
+			case <-ctx.Done():
+			}
+			select {
+			case <-prefetch.done:
+				providerAnswer, err = prefetch.answer, prefetch.err
+				if err == nil {
+					fmt.Printf("VLM prefetch used, ready %s after the question\n",
+						time.Since(startedAt).Round(time.Millisecond))
+				}
+			default:
+			}
+		}
+		if err != nil {
+			providerAnswer, err = callQuestionProvider(ctx, query, snapshot, now)
+		}
 		cancel()
 		if err == nil {
 			answer = providerAnswer
 			usedCloud = true
+			go s.rememberVLMAnswer(providerAnswer.Answer, snapshot, now)
 		} else if s.ctx.Err() == nil {
 			fmt.Println("On-demand image question unavailable; using local evidence:", err)
 			notice = "Cloud image analysis was unavailable; this answer uses local object detection."

@@ -26,7 +26,7 @@ class PrivacyResult:
     jpeg: bytes
     face_count: int
     person_count: int
-    version: str = "opencv-yunet-yolo-person-v1"
+    version: str = "opencv-yunet-yolo-head-v2"
 
 
 class PrivacyProcessor:
@@ -34,6 +34,9 @@ class PrivacyProcessor:
         self._general_module = general_module
         self._face_detector = None
         self._lock = Lock()
+        # One OpenCV detector object: setInputSize + detect must not
+        # interleave between the memory and live-view routes.
+        self._detect_lock = Lock()
 
     def _load_face_detector(self):
         if self._face_detector is not None:
@@ -71,8 +74,9 @@ class PrivacyProcessor:
         detector = self._load_face_detector()
         height, width = image.shape[:2]
         try:
-            detector.setInputSize((width, height))
-            _, detected = detector.detect(image)
+            with self._detect_lock:
+                detector.setInputSize((width, height))
+                _, detected = detector.detect(image)
         except Exception as exc:
             raise PrivacyProcessingError("YuNet face detection failed") from exc
         if detected is None:
@@ -113,6 +117,24 @@ class PrivacyProcessor:
                 boxes.append((left, top, right - left, bottom - top))
         return _deduplicate_boxes(boxes)
 
+    def face_boxes_normalized(self, image: np.ndarray) -> list[dict]:
+        """Face boxes for blurring live caregiver views, as 0-1 fractions."""
+        if image is None or image.ndim != 3 or image.shape[2] != 3 or image.size == 0:
+            raise PrivacyProcessingError("invalid privacy input image")
+        height, width = image.shape[:2]
+        boxes = []
+        for x, y, box_width, box_height in self._face_boxes(image):
+            left = min(max(x / width, 0.0), 1.0)
+            top = min(max(y / height, 0.0), 1.0)
+            right = min(max((x + box_width) / width, 0.0), 1.0)
+            bottom = min(max((y + box_height) / height, 0.0), 1.0)
+            if right > left and bottom > top:
+                boxes.append(
+                    {"left": round(left, 4), "top": round(top, 4),
+                     "right": round(right, 4), "bottom": round(bottom, 4)}
+                )
+        return boxes[:50]
+
     def process(self, image: np.ndarray) -> PrivacyResult:
         if image is None or image.ndim != 3 or image.shape[2] != 3 or image.size == 0:
             raise PrivacyProcessingError("invalid privacy input image")
@@ -121,8 +143,15 @@ class PrivacyProcessor:
             people = self._person_boxes(image)
             protected = image.copy()
             height, width = protected.shape[:2]
+            # Only faces are hidden, not whole people. A person whose face
+            # the face detector missed (profile, facing away, far) gets the
+            # head area of their box hidden instead.
             for box in people:
-                _anonymize_region(protected, _expanded_box(box, width, height, 0.04))
+                if any(_contains_center(box, face) for face in faces):
+                    continue
+                _anonymize_region(
+                    protected, _expanded_box(_head_box(box), width, height, 0.1)
+                )
             for box in faces:
                 _anonymize_region(protected, _expanded_box(box, width, height, 0.22))
             encoded, data = cv2.imencode(".jpg", protected, [cv2.IMWRITE_JPEG_QUALITY, 85])
@@ -153,6 +182,24 @@ def _expanded_box(
     right = min(image_width, x + width + extra_x)
     bottom = min(image_height, y + height + extra_y)
     return left, top, max(0, right - left), max(0, bottom - top)
+
+
+def _head_box(person: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    """Where the head is in a person box: the middle half of its width at the
+    top, about as tall as wide (at most a quarter of the box)."""
+    x, y, width, height = person
+    head_width = max(1, int(width * 0.5))
+    head_height = max(1, min(int(height * 0.25), int(head_width * 1.3)))
+    return x + (width - head_width) // 2, y, head_width, head_height
+
+
+def _contains_center(
+    outer: tuple[int, int, int, int], inner: tuple[int, int, int, int]
+) -> bool:
+    x, y, width, height = outer
+    center_x = inner[0] + inner[2] / 2
+    center_y = inner[1] + inner[3] / 2
+    return x <= center_x <= x + width and y <= center_y <= y + height
 
 
 def _intersection_over_union(

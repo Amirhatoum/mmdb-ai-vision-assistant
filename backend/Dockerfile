@@ -25,7 +25,10 @@ RUN apt-get update \
 # protected images or the natural-voice usage counter.
 RUN mkdir -p /data/protected-media \
     && chown mmdb:mmdb /data/protected-media \
-    && chmod 700 /data/protected-media
+    && chmod 700 /data/protected-media \
+    && mkdir -p /data/speech-cache \
+    && chown mmdb:mmdb /data/speech-cache \
+    && chmod 700 /data/speech-cache
 
 COPY --from=builder /out/mmdb-backend /usr/local/bin/mmdb-backend
 

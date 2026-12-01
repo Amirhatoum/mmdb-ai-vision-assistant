@@ -136,6 +136,9 @@ func TestCallQuestionProviderUsesAuthenticatedMultipart(t *testing.T) {
 	defer server.Close()
 
 	t.Setenv("AI_QUESTION_URL", server.URL)
+	previousFaces := faceBoxDetector
+	t.Cleanup(func() { faceBoxDetector = previousFaces })
+	faceBoxDetector = func(context.Context, RawFrame) ([]BoundingBox, error) { return nil, nil }
 	t.Setenv("AI_SERVICE_TOKEN", "service-token")
 	now := time.Now().UTC()
 	answer, err := callQuestionProvider(

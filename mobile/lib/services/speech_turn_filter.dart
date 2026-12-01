@@ -36,10 +36,10 @@ class SpeechTurnFilter {
   /// quoted OCR content or translate the remaining transcript.
   static String? sanitize(String value) {
     var clean = value.trim().replaceAll(RegExp(r'\s+'), ' ');
-    clean = clean.replaceAllMapped(_annotation, (match) {
-      final label = _normalizeLabel(match.group(1) ?? '');
-      return _soundLabels.contains(label) ? ' ' : match.group(0)!;
-    });
+    // Whisper puts every non-speech sound in brackets ("(knocking)",
+    // "[typing]", "(speaking in foreign language)"); on the TECNO these were
+    // answered as questions. Spoken words never come bracketed.
+    clean = clean.replaceAll(_annotation, ' ');
     clean = clean.trim().replaceAll(RegExp(r'\s+'), ' ');
     final bare = _normalizeLabel(
       clean.replaceAll(RegExp(r'^[\s.,!?؟،;:…]+|[\s.,!?؟،;:…]+$'), ''),
@@ -51,6 +51,28 @@ class SpeechTurnFilter {
       return null;
     }
     final usefulCharacters = _usableCharacter.allMatches(clean).length;
-    return usefulCharacters >= 2 ? clean : null;
+    if (usefulCharacters < 2 || isRepetitionLoop(clean)) return null;
+    return clean;
+  }
+
+  /// Whisper stuck in a loop on noise ("عشرة عشرة عشرة ..." 70 times on the
+  /// TECNO): one word or short phrase repeated over and over is not a
+  /// question. A word said twice or three times ("stop stop") is kept.
+  static bool isRepetitionLoop(String text) {
+    final words = text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[.,!?؟،;:…]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((word) => word.isNotEmpty)
+        .toList();
+    if (words.length < 6) return false;
+    for (var period = 1; period <= 3; period++) {
+      var repeats = 0;
+      for (var index = period; index < words.length; index++) {
+        if (words[index] == words[index - period]) repeats++;
+      }
+      if (repeats >= (words.length - period) * 0.8) return true;
+    }
+    return false;
   }
 }

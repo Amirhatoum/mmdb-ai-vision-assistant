@@ -5,8 +5,10 @@ import numpy as np
 from privacy_processor import (
     PrivacyProcessingError,
     _anonymize_region,
+    _contains_center,
     _deduplicate_boxes,
     _expanded_box,
+    _head_box,
 )
 
 
@@ -25,6 +27,14 @@ class PrivacyProcessorTests(unittest.TestCase):
         self.assertEqual(_expanded_box((5, 4, 20, 20), 30, 30, 0.5), (0, 0, 30, 30))
         boxes = _deduplicate_boxes([(10, 10, 30, 30), (12, 12, 28, 28), (60, 10, 20, 20)])
         self.assertEqual(len(boxes), 2)
+
+    def test_only_the_head_of_a_person_is_hidden(self):
+        # A standing person 100 x 400: the middle half at the top.
+        self.assertEqual(_head_box((0, 0, 100, 400)), (25, 0, 50, 65))
+        # Upper body only (wide box): no more than a quarter of the height.
+        self.assertEqual(_head_box((10, 20, 200, 120)), (60, 20, 100, 30))
+        self.assertTrue(_contains_center((0, 0, 100, 400), (40, 10, 20, 20)))
+        self.assertFalse(_contains_center((0, 0, 100, 400), (140, 10, 20, 20)))
 
     def test_invalid_input_is_not_silently_accepted(self):
         from privacy_processor import PrivacyProcessor

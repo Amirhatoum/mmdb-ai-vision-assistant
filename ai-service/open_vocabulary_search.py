@@ -45,6 +45,35 @@ _ASSETS = {
 }
 
 
+# Everyday things the 80-class COCO detector does not know, looked for
+# continuously (every other analysed frame) next to it. Indoor and walking
+# objects a blind user asks about or may bump into.
+EXTENDED_VOCABULARY = (
+    "dumbbell",
+    "door",
+    "stairs",
+    "shelf",
+    "cabinet",
+    "window",
+    "trash can",
+    "cardboard box",
+    "lamp",
+    "fan",
+    "mirror",
+    "desk",
+    "wardrobe",
+    "washing machine",
+    "stove",
+    "pillar",
+    "traffic cone",
+    "shoe",
+    "keys",
+    "wallet",
+    "glasses",
+    "pillow",
+)
+
+
 class OpenVocabularyUnavailableError(RuntimeError):
     """Raised when the configured local YOLOE runtime cannot be used."""
 
@@ -108,6 +137,7 @@ class OpenVocabularySearch:
         self.error = ""
         self.attempted = False
         self._prompt: tuple[str, ...] = ()
+        self._embeddings: dict[tuple[str, ...], object] = {}
         self._lock = Lock()
 
     @staticmethod
@@ -186,11 +216,7 @@ class OpenVocabularySearch:
         started = perf_counter()
         with self._lock:
             model = self._load_locked()
-            prompt = tuple(terms)
-            if prompt != self._prompt:
-                embeddings = model.model.get_text_pe(terms, cache_clip_model=True)
-                model.set_classes(terms, embeddings=embeddings)
-                self._prompt = prompt
+            self._set_prompt_locked(model, tuple(terms))
             results = model.predict(
                 source=image,
                 imgsz=640,
@@ -215,6 +241,62 @@ class OpenVocabularySearch:
                 "A missed or incorrect visual match does not mean the scene is clear or safe."
             ),
         }
+
+
+    def _set_prompt_locked(self, model, prompt: tuple[str, ...]) -> None:
+        """Switch the model's classes; text embeddings are computed once per
+        prompt and reused, so alternating with the continuous vocabulary
+        costs no text encoding."""
+        if prompt == self._prompt:
+            return
+        embeddings = self._embeddings.get(prompt)
+        if embeddings is None:
+            embeddings = model.model.get_text_pe(list(prompt), cache_clip_model=True)
+            if len(self._embeddings) >= 32:
+                self._embeddings.clear()
+            self._embeddings[prompt] = embeddings
+        model.set_classes(list(prompt), embeddings=embeddings)
+        self._prompt = prompt
+
+    def warm(self, terms: tuple[str, ...] = ("door", "wall", "stairs")) -> None:
+        """Load the model and the text embeddings for [terms] ahead of the
+        first question."""
+        with self._lock:
+            model = self._load_locked()
+            self._set_prompt_locked(model, terms)
+            model.predict(
+                source=np.zeros((480, 270, 3), dtype=np.uint8),
+                imgsz=640,
+                conf=0.2,
+                max_det=1,
+                device=self.device,
+                verbose=False,
+            )
+
+    def detect_vocabulary(
+        self,
+        image: np.ndarray,
+        terms: tuple[str, ...] = EXTENDED_VOCABULARY,
+        confidence: float = 0.30,
+    ) -> list[dict]:
+        """Continuous detection of [terms] (objects COCO lacks)."""
+        with self._lock:
+            model = self._load_locked()
+            self._set_prompt_locked(model, terms)
+            results = model.predict(
+                source=image,
+                imgsz=480,
+                conf=confidence,
+                max_det=15,
+                device=self.device,
+                verbose=False,
+            )
+        if not results:
+            return []
+        height, width = image.shape[:2]
+        return serialize_result(
+            results[0], width, height, kind="object", source=self.checkpoint.stem
+        )
 
 
 open_vocabulary_search = OpenVocabularySearch()

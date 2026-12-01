@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'theme/app_theme.dart';
+
 import 'screens/account_screen.dart';
 import 'screens/camera_screen.dart';
 
@@ -15,10 +17,8 @@ class MyApp extends StatelessWidget {
     return MaterialApp(
       title: 'AI Vision Assistant',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
-        useMaterial3: true,
-      ),
+      theme: buildAppTheme(),
+      themeMode: ThemeMode.dark,
       home: AccountGate(assistant: () => const CameraScreen()),
     );
   }

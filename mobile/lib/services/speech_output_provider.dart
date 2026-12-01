@@ -11,7 +11,36 @@ abstract interface class SpeechOutputProvider {
 }
 
 /// Immediate on-device output used for warnings and as the offline fallback.
+/// Gender of Google's Android TTS voices, from the voice code in the name
+/// ("en-us-x-iom-local" is male). null when unknown.
+String? googleVoiceGender(String name) {
+  final match = RegExp(r'-x-([a-z]{3})-').firstMatch(name.toLowerCase());
+  if (match == null) return null;
+  const female = {
+    'sfg',
+    'iob',
+    'iog',
+    'tpc',
+    'tpf',
+    'gba',
+    'gbc',
+    'gbg',
+    'arc',
+    'are',
+    'cxx',
+  };
+  const male = {'iol', 'iom', 'tpd', 'gbb', 'gbd', 'rjs', 'ard', 'arz'};
+  final code = match.group(1);
+  if (female.contains(code)) return 'female';
+  if (male.contains(code)) return 'male';
+  return null;
+}
+
 class FlutterTtsSpeechOutputProvider implements SpeechOutputProvider {
+  /// 'male' or 'female': the phone voice then matches the natural voice, so
+  /// the assistant keeps one voice when the natural voice is unavailable.
+  String? preferredGender;
+
   FlutterTtsSpeechOutputProvider({FlutterTts? engine})
     : _tts = engine ?? FlutterTts();
 
@@ -83,15 +112,26 @@ class FlutterTtsSpeechOutputProvider implements SpeechOutputProvider {
       final rawVoices = await _tts.getVoices;
       if (rawVoices is List) {
         Map<String, String>? selectedVoice;
+        var selectedScore = -1;
         for (final candidate in candidates) {
           for (final raw in rawVoices) {
             if (raw is! Map) continue;
             final locale = raw['locale']?.toString() ?? '';
             final name = raw['name']?.toString() ?? '';
-            if (name.isNotEmpty &&
-                _normalizeLocale(locale) == _normalizeLocale(candidate)) {
+            if (name.isEmpty ||
+                _normalizeLocale(locale) != _normalizeLocale(candidate)) {
+              continue;
+            }
+            // Matching gender first, then an offline voice.
+            final score =
+                (preferredGender != null &&
+                        googleVoiceGender(name) == preferredGender
+                    ? 2
+                    : 0) +
+                (name.contains('local') ? 1 : 0);
+            if (score > selectedScore) {
+              selectedScore = score;
               selectedVoice = {'name': name, 'locale': locale};
-              break;
             }
           }
           if (selectedVoice != null) break;

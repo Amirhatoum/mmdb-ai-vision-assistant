@@ -88,15 +88,18 @@ func parseObjectSearchTarget(question string) (objectSearchTarget, bool) {
 		}
 	}
 
-	for _, prefix := range []string{"ابحث عن ", "أين ", "اين ", "\u0648\u064a\u0646 ", "هل ترى ", "هل يوجد "} {
+	for _, prefix := range []string{"ابحث عن ", "أين ", "اين ", "\u0648\u064a\u0646 ", "هل ترى ", "هل يوجد ", "في ", "شايف ", "بتشوف "} {
 		if strings.HasPrefix(trimmed, prefix) {
 			value := strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
 			value = strings.TrimPrefix(value, "ال")
-			prompt, ok := arabicObjectPrompts[value]
-			if !ok {
-				return objectSearchTarget{}, false
+			if prompt, ok := arabicObjectPrompts[value]; ok && prefix != "في " && prefix != "شايف " && prefix != "بتشوف " {
+				return objectSearchTarget{Prompt: prompt, Display: value}, true
 			}
-			return objectSearchTarget{Prompt: prompt, Display: value}, true
+			// Things the continuous detector does not know: YOLOE on demand.
+			if class, ok := questionObjectTerms[value]; ok && extendedVocabulary[class] {
+				return objectSearchTarget{Prompt: class, Display: value}, true
+			}
+			return objectSearchTarget{}, false
 		}
 	}
 	return objectSearchTarget{}, false

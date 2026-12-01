@@ -48,8 +48,9 @@ func TestLocalAnswerArabicUsesArabicNamesForEveryClass(t *testing.T) {
 			t.Fatalf("missing Arabic label for %s", class)
 		}
 	}
-	if len(cocoLabels) != 80 {
-		t.Fatalf("expected the 80 COCO classes, got %d", len(cocoLabels))
+	// 80 COCO classes plus the 23-term extended vocabulary (with "plate").
+	if len(cocoLabels) != 103 {
+		t.Fatalf("expected 103 labelled classes, got %d", len(cocoLabels))
 	}
 }
 
@@ -81,11 +82,21 @@ func TestLocalAnswerAnswersTargetedPresenceQuestions(t *testing.T) {
 }
 
 func TestLocalAnswerAdmitsUnsupportedClasses(t *testing.T) {
-	if got := answerFor(t, "Is there a door?", "en"); !strings.Contains(got, "not trained to recognise doors") {
-		t.Fatalf("door claim not refused: %q", got)
+	if got := answerFor(t, "Is there a wall?", "en"); !strings.Contains(got, "not trained to recognise walls") {
+		t.Fatalf("wall claim not refused: %q", got)
 	}
-	if got := answerFor(t, "في باب قدامي؟", "ar"); !strings.Contains(got, "الأبواب") {
-		t.Fatalf("Arabic door claim not refused: %q", got)
+	if got := answerFor(t, "في حيط قدامي؟", "ar"); !strings.Contains(got, "الجدران") {
+		t.Fatalf("Arabic wall claim not refused: %q", got)
+	}
+}
+
+func TestExtendedVocabularyIsAnsweredInArabic(t *testing.T) {
+	dumbbell := Detection{Name: "dumbbell", Confidence: 0.8, Box: box(0.1, 0.3)}
+	if got := answerFor(t, "في دمبل؟", "ar", dumbbell); !strings.HasPrefix(got, "نعم، أرى دمبل") {
+		t.Fatalf("dumbbell: %q", got)
+	}
+	if got := answerFor(t, "Is there a door?", "en", Detection{Name: "door", Confidence: 0.7, Box: box(0.4, 0.6)}); !strings.HasPrefix(got, "Yes, I can see a door") {
+		t.Fatalf("door: %q", got)
 	}
 }
 

@@ -64,6 +64,12 @@ var (
 		"people", "someone", "anyone", "object", "thing", "describe", "find",
 		"where is", "where's", "is there", "are there", "how many", "how far",
 		"close", "obstacle", "written", "sign", "text",
+		// People and things already in view: "What is he doing?" was sent
+		// to the text-only general assistant on the TECNO.
+		"he", "she", "him", "her", "they", "them", "it", "doing",
+		"wearing", "happening", "going on", "look like", "looks like",
+		"عم يعمل", "عم تعمل", "عم يعملو", "عم يعملوا", "لابس", "لابسة",
+		"شو صاير", "شو عم",
 		"شوف", "تشوف", "بتشوف", "شايف", "قدامي", "قدّامي", "امامي", "أمامي",
 		"حولي", "حواليي", "هيدا", "هيدي", "هذا", "هذه", "هون", "هنا",
 		"الكاميرا", "الصورة", "لون", "بإيدي", "بيدي", "يمين", "يسار", "شمال",

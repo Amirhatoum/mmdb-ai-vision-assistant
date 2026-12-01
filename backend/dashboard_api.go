@@ -21,6 +21,8 @@ type dashboardSystemResponse struct {
 	Perception     dashboardPerceptionMetrics `json:"perception"`
 	ActiveSessions int                        `json:"activeSessions"`
 	CheckedAt      time.Time                  `json:"checkedAt"`
+	// Gemini usage today against the guard's limits (vlm_usage.go).
+	VisionLanguageModel map[string]any `json:"visionLanguageModel"`
 }
 
 type dashboardPerceptionMetrics struct {
@@ -273,14 +275,15 @@ func handleDashboardSystem(w http.ResponseWriter, r *http.Request) {
 	ai := <-aiResult
 	perception := <-perceptionResult
 	writeDashboardJSON(w, http.StatusOK, dashboardSystemResponse{
-		Status:         dashboardOverallStatus(database, memory, conversation, ai),
-		Database:       database,
-		Memory:         memory,
-		Conversation:   conversation,
-		AI:             ai,
-		Perception:     perception,
-		ActiveSessions: activeVisionSessionCount(),
-		CheckedAt:      time.Now().UTC(),
+		Status:              dashboardOverallStatus(database, memory, conversation, ai),
+		Database:            database,
+		Memory:              memory,
+		Conversation:        conversation,
+		AI:                  ai,
+		Perception:          perception,
+		ActiveSessions:      activeVisionSessionCount(),
+		CheckedAt:           time.Now().UTC(),
+		VisionLanguageModel: vlmUsageState.snapshot(time.Now()),
 	})
 }
 
@@ -309,7 +312,7 @@ func handleDashboardLiveFrame(w http.ResponseWriter, r *http.Request, ownerID st
 		if !ok {
 			continue
 		}
-		data, err := encodeSelectedFrame(frame)
+		data, err := encodeSelectedFrame(session.viewerSafeFrame(frame, time.Now().UTC()))
 		if err != nil {
 			writeJSONError(w, http.StatusServiceUnavailable, "live frame encoding failed")
 			return
@@ -345,6 +348,9 @@ func publicMemory(item MemoryObservation) map[string]any {
 		"locationStatus":   item.LocationStatus,
 		"mediaAvailable":   item.MediaStorageKey != "",
 		"redactionVersion": item.RedactionVersion,
+	}
+	if arabic := arabicMemorySummary(item.Summary); arabic != "" {
+		result["summaryAr"] = arabic
 	}
 	if item.MediaStorageKey != "" {
 		result["mediaPath"] = "/api/v1/memories/" + item.ID + "/media"

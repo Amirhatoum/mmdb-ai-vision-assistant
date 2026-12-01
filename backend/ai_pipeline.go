@@ -28,6 +28,23 @@ type Detection struct {
 	RelativeProximity string       `json:"relativeProximity"`
 	VisualPriority    string       `json:"visualPriority"`
 	Box               *BoundingBox `json:"box,omitempty"`
+	// DistanceM: monocular metric-depth estimate in meters (only when the
+	// metric depth model ran on this frame).
+	DistanceM *float64 `json:"distanceM,omitempty"`
+}
+
+// DepthSummary: nearest surface ahead and on each side, in meters, from the
+// metric depth model. AheadSurface near 1 means one flat surface (a wall or
+// closed door) fills the view ahead.
+type DepthSummary struct {
+	Unit         string  `json:"unit"`
+	AheadM       float64 `json:"aheadM"`
+	AheadSurface float64 `json:"aheadSurface"`
+	// AheadVertical: the surface keeps its depth from top to bottom (a wall
+	// or door), unlike floor, which gets farther towards the top.
+	AheadVertical bool     `json:"aheadVertical"`
+	LeftM         *float64 `json:"leftM"`
+	RightM        *float64 `json:"rightM"`
 }
 
 type BoundingBox struct {
@@ -59,6 +76,11 @@ type DetectionResult struct {
 	ComponentsUsed     []string            `json:"componentsUsed"`
 	DistanceUnit       string              `json:"distanceUnit"`
 	GroundSegmentation *GroundSegmentation `json:"groundSegmentation,omitempty"`
+	Depth              *DepthSummary       `json:"depth,omitempty"`
+}
+
+func validDistance(value *float64) bool {
+	return value == nil || (!math.IsNaN(*value) && !math.IsInf(*value, 0) && *value >= 0 && *value <= 100)
 }
 
 func validateDetectionResult(result *DetectionResult) error {
@@ -68,7 +90,7 @@ func validateDetectionResult(result *DetectionResult) error {
 	if result.ProcessingMS < 0 || result.ProcessingMS > 120000 || len(result.Profile) > 50 {
 		return errors.New("invalid detection processing metadata")
 	}
-	if result.DistanceUnit != "" && result.DistanceUnit != "relative-only" {
+	if result.DistanceUnit != "" && result.DistanceUnit != "relative-only" && result.DistanceUnit != "meters" {
 		return errors.New("unsupported detection distance unit")
 	}
 	if len(result.ComponentsUsed) > 10 {
@@ -77,6 +99,14 @@ func validateDetectionResult(result *DetectionResult) error {
 	for _, component := range result.ComponentsUsed {
 		if component == "" || len(component) > 50 {
 			return errors.New("invalid detection component")
+		}
+	}
+	if depth := result.Depth; depth != nil {
+		ahead := depth.AheadM
+		if depth.Unit != "meters" || !validDistance(&ahead) || !validDistance(depth.LeftM) ||
+			!validDistance(depth.RightM) || math.IsNaN(depth.AheadSurface) ||
+			depth.AheadSurface < 0 || depth.AheadSurface > 1 {
+			return errors.New("invalid depth summary")
 		}
 	}
 	if ground := result.GroundSegmentation; ground != nil {
@@ -128,6 +158,9 @@ func validateDetectionResult(result *DetectionResult) error {
 			!containsString([]string{"near", "mid", "far", "unknown"}, object.RelativeProximity) ||
 			!containsString([]string{"low", "medium", "high"}, object.VisualPriority) {
 			return errors.New("unsupported detection metadata")
+		}
+		if !validDistance(object.DistanceM) {
+			return errors.New("invalid detection distance")
 		}
 		if object.Box != nil && (object.Box.Left < 0 || object.Box.Top < 0 ||
 			object.Box.Right > 1 || object.Box.Bottom > 1 ||

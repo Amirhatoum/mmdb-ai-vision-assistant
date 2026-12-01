@@ -104,13 +104,13 @@ func mergeStructureAnswer(question string, local AssistantProviderAnswer, matche
 	}
 	if arabic {
 		sentence := "يبدو أن هناك " + strings.Join(phrases, " و") + "."
-		if strings.HasPrefix(local.Answer, "لم يحدد كاشف الأجسام") {
+		if local.Answer == nothingSeenArabic {
 			return AssistantProviderAnswer{Answer: sentence + " لم أتعرف على أجسام أخرى.", Source: "local:yoloe-26n"}
 		}
 		return AssistantProviderAnswer{Answer: local.Answer + " " + sentence, Source: local.Source}
 	}
 	sentence := "There appears to be " + joinNatural(phrases, false) + "."
-	if strings.HasPrefix(local.Answer, "The object detector did not identify") {
+	if local.Answer == nothingSeenEnglish {
 		return AssistantProviderAnswer{Answer: sentence + " I did not recognise other objects.", Source: "local:yoloe-26n"}
 	}
 	return AssistantProviderAnswer{Answer: local.Answer + " " + sentence, Source: local.Source}

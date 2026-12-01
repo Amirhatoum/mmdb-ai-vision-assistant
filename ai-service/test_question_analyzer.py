@@ -88,7 +88,7 @@ class QuestionAnalyzerTests(unittest.TestCase):
         self.assertEqual(result["source"], "gemini:test-model")
         self.assertIn("red backpack", result["answer"])
         self.assertIn("test-model:generateContent", captured["url"])
-        self.assertEqual(captured["timeout"], 20)
+        self.assertEqual(captured["timeout"], 8)
         prompt = captured["payload"]["contents"][0]["parts"][0]["text"]
         self.assertIn("not current visual evidence", prompt)
         self.assertIn("What color is the bag?", prompt)
@@ -107,7 +107,7 @@ class QuestionAnalyzerTests(unittest.TestCase):
 
     def test_arabic_question_requires_an_arabic_provider_answer(self):
         def opener(_request, timeout):
-            self.assertEqual(timeout, 20)
+            self.assertEqual(timeout, 8)
             return _Response(
                 {
                     "candidates": [

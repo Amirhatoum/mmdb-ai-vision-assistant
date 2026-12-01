@@ -19,12 +19,15 @@ services:
       # Research-only specialist models and relative depth stay off in the
       # release pipeline; their paths are kept for explicit re-enablement.
       MMDB_SPECIALIZED_PERCEPTION_ENABLED: ${MMDB_SPECIALIZED_PERCEPTION_ENABLED:-false}
-      MMDB_DEPTH_ENABLED: ${MMDB_DEPTH_ENABLED:-false}
+      MMDB_DEPTH_ENABLED: ${MMDB_DEPTH_ENABLED:-true}
       MMDB_HAZARD_MODEL_PATH: ${MMDB_HAZARD_MODEL_PATH-/models/models/hazards/pothole-yolo11n.pt}
       MMDB_TRAFFIC_SIGN_MODEL_PATH: ${MMDB_TRAFFIC_SIGN_MODEL_PATH-/models/models/traffic-signs/streetsignsense-yolo12n.pt}
       MMDB_SEGMENTATION_MODEL_PATH: ${MMDB_SEGMENTATION_MODEL_PATH-/models/models/yolo26-semantic/yolo26n-sem.pt}
-      MMDB_DEPTH_MODEL_PATH: ${MMDB_DEPTH_MODEL_PATH-/models/models/depth-anything-v2-small}
-      MMDB_DEPTH_INPUT_SIZE: ${MMDB_DEPTH_INPUT_SIZE:-392}
+      MMDB_DEPTH_MODEL_PATH: ${MMDB_DEPTH_MODEL_PATH-/models/models/depth-anything-v2-metric-indoor-small}
+      MMDB_DEPTH_INPUT_SIZE: ${MMDB_DEPTH_INPUT_SIZE:-252}
+      # Obstacle warnings: metric depth on every 3rd analysed frame (~250 ms);
+      # more often slowed detection and speech on the shared AI service.
+      MMDB_DEPTH_EVERY: ${MMDB_DEPTH_EVERY:-3}
       MMDB_YOLOE_MODEL_PATH: ${MMDB_YOLOE_MODEL_PATH-/models/models/yoloe-26/yoloe-26n-seg.pt}
       MMDB_YOLOE_TEXT_ENCODER_PATH: ${MMDB_YOLOE_TEXT_ENCODER_PATH-/models/models/yoloe-26/mobileclip2_b.ts}
       MMDB_FACE_MODEL_PATH: /models/${MMDB_FACE_MODEL_FILE:-face_detection_yunet_2026may.onnx}
@@ -40,7 +43,7 @@ services:
       PADDLEOCR_ENGLISH_RECOGNITION_MODEL_DIR: ${PADDLEOCR_ENGLISH_RECOGNITION_MODEL_DIR:-/models/models/paddleocr/en_PP-OCRv5_mobile_rec_infer}
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       GEMINI_QUESTION_MODEL: ${GEMINI_QUESTION_MODEL:-gemini-3.5-flash-lite}
       GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-2}
       MMDB_EMBEDDING_PROVIDER: ${MMDB_EMBEDDING_PROVIDER:-local}
@@ -48,6 +51,9 @@ services:
       MMDB_VLM_ENABLED: ${MMDB_VLM_ENABLED:-false}
       MMDB_TEXT_QUESTIONS_ENABLED: ${MMDB_TEXT_QUESTIONS_ENABLED:-false}
       MMDB_EMBEDDINGS_ENABLED: ${MMDB_EMBEDDINGS_ENABLED:-true}
+      # Lanes (README.md, Architecture): this container is the vision lane;
+      # ai-speech and ai-reading run the same image with other roles.
+      MMDB_AI_ROLE: vision
     volumes:
       - type: bind
         source: ${MMDB_MODEL_DIR:-./ai-service}
@@ -76,8 +82,40 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "${MMDB_AI_CPUS:-4.0}"
-          memory: 6G
+          cpus: "${MMDB_AI_CPUS:-5.0}"
+          memory: 4G
+
+  # Speech lane: Whisper only, on its own CPUs, so a busy camera never slows
+  # down hearing "stop assistant" (measured: 5.5 s alone, 11.2 s next to
+  # continuous detection in one container).
+  ai-speech:
+    extends:
+      service: ai-service
+    ports: !reset []
+    environment:
+      MMDB_AI_ROLE: speech
+      # 6 threads on 6 CPUs: with 4, questions took 2.5-8.7 s on the TECNO.
+      MMDB_WHISPER_THREADS: ${MMDB_SPEECH_THREADS:-6}
+    deploy:
+      resources:
+        limits:
+          cpus: "${MMDB_SPEECH_CPUS:-6.0}"
+          memory: 1536M
+
+  # Reading lane: OCR (sign scans run every 1.5 s, ~3 s each), memory
+  # embeddings and memory-photo redaction. Object search (door/wall/stairs
+  # for questions) stays on the vision lane: behind OCR it timed out (4 s).
+  ai-reading:
+    extends:
+      service: ai-service
+    ports: !reset []
+    environment:
+      MMDB_AI_ROLE: reading
+    deploy:
+      resources:
+        limits:
+          cpus: "${MMDB_READING_CPUS:-3.0}"
+          memory: 3G
 
   backend:
     build:
@@ -86,15 +124,16 @@ services:
       - "127.0.0.1:8080:8080"
     environment:
       AI_DETECT_URL: http://ai-service:8000/detect
-      AI_OCR_URL: http://ai-service:8000/vision/ocr
+      AI_OCR_URL: http://ai-reading:8000/vision/ocr
       AI_SCENE_URL: http://ai-service:8000/vision/scene
       AI_QUESTION_URL: http://ai-service:8000/vision/question
       AI_GENERAL_QUESTION_URL: http://ai-service:8000/vision/general-question
       AI_OBJECT_SEARCH_URL: http://ai-service:8000/vision/search
-      AI_EMBEDDING_URL: http://ai-service:8000/embeddings/text
+      AI_EMBEDDING_URL: http://ai-reading:8000/embeddings/text
       AI_HEALTH_URL: http://ai-service:8000/health
-      AI_PRIVACY_URL: http://ai-service:8000/privacy/redact
-      AI_SPEECH_URL: http://ai-service:8000/speech/transcribe
+      AI_PRIVACY_URL: http://ai-reading:8000/privacy/redact
+      AI_FACES_URL: http://ai-service:8000/privacy/faces
+      AI_SPEECH_URL: http://ai-speech:8000/speech/transcribe
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Set AI_SERVICE_TOKEN in .env}
       PGHOST: database
       PGPORT: "5432"
@@ -117,6 +156,8 @@ services:
       MMDB_SCENE_ANALYSIS_ENABLED: ${MMDB_SCENE_ANALYSIS_ENABLED:-false}
       MMDB_SCENE_INTERVAL_SECONDS: ${MMDB_SCENE_INTERVAL_SECONDS:-5}
       MMDB_VLM_ENABLED: ${MMDB_VLM_ENABLED:-false}
+      MMDB_VLM_PER_MINUTE: ${MMDB_VLM_PER_MINUTE:-12}
+      MMDB_VLM_PER_DAY: ${MMDB_VLM_PER_DAY:-450}
       MMDB_EMBEDDINGS_ENABLED: ${MMDB_EMBEDDINGS_ENABLED:-true}
       MMDB_EMBEDDING_PROVIDER: ${MMDB_EMBEDDING_PROVIDER:-local}
       MMDB_MEMORY_RETENTION_DAYS: ${MMDB_MEMORY_RETENTION_DAYS:-30}
@@ -132,6 +173,10 @@ services:
       MMDB_DEFAULT_WEATHER_LOCATION: ${MMDB_DEFAULT_WEATHER_LOCATION:-}
       ELEVENLABS_MODEL_ID: ${ELEVENLABS_MODEL_ID:-eleven_flash_v2_5}
       MMDB_ELEVENLABS_DAILY_CHARACTER_LIMIT: ${MMDB_ELEVENLABS_DAILY_CHARACTER_LIMIT:-5000}
+      ELEVENLABS_STT_MODEL_ID: ${ELEVENLABS_STT_MODEL_ID:-scribe_v1}
+      MMDB_ELEVENLABS_STT_DAILY_SECONDS: ${MMDB_ELEVENLABS_STT_DAILY_SECONDS:-1200}
+      # Fixed system phrases are synthesized once and kept here.
+      MMDB_SPEECH_CACHE_DIR: /data/speech-cache
       MMDB_ELEVENLABS_USAGE_FILE: /data/protected-media/elevenlabs-usage.json
       MMDB_ICE_URLS: ${MMDB_ICE_URLS:-}
       MMDB_ICE_USERNAME: ${MMDB_ICE_USERNAME:-}
@@ -139,12 +184,17 @@ services:
     depends_on:
       ai-service:
         condition: service_healthy
+      ai-speech:
+        condition: service_healthy
+      ai-reading:
+        condition: service_healthy
       database:
         condition: service_healthy
       database-migrate:
         condition: service_completed_successfully
     volumes:
       - protected_media:/data/protected-media
+      - speech_cache:/data/speech-cache
     healthcheck:
       test:
         - CMD
@@ -250,3 +300,4 @@ services:
 volumes:
   postgres_data:
   protected_media:
+  speech_cache:

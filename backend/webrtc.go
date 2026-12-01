@@ -55,6 +55,20 @@ type VisionSession struct {
 	signConfirm     *signConfirmer
 	lastSignScanAt  time.Time
 	signScanRunning bool
+
+	faceMu sync.Mutex
+	faces  liveFaceState
+
+	sightingMu        sync.Mutex
+	sightings         map[string]objectSighting
+	lastAutoMemoryAt  time.Time
+	lastAutoMemoryKey string
+	locationHint      *memoryLocationInput
+	locationHintAt    time.Time
+
+	obstacleMu sync.Mutex
+	obstacles  *obstacleAnnouncer
+	closeView  closeViewState
 }
 
 func newVisionSession(userID string) *VisionSession {
@@ -81,6 +95,7 @@ func (s *VisionSession) updateLatestFrame(frame RawFrame, capturedAt time.Time) 
 	s.latestFrame = frame
 	s.latestFrameAt = capturedAt
 	s.stateMu.Unlock()
+	s.warmUpOnFirstFrame(frame)
 }
 
 func (s *VisionSession) assistantSnapshot() assistantSnapshot {
@@ -139,9 +154,11 @@ func (s *VisionSession) publishDetections(
 	s.latestDetectionAt = capturedAt
 	s.latestDetectionProcessedAt = processedAt
 	s.stateMu.Unlock()
-	// Live detections are ephemeral. Persistent observations are created only
-	// by an explicit remember request (or an explicit OCR request), never by
-	// the continuous camera pipeline.
+	s.recordSightings(result, capturedAt)
+	// Automatic memories are throttled (scene changes only, at most every
+	// 30 s) and saved in the background, so the live pipeline never waits.
+	s.maybeAutoRemember(result, capturedAt)
+	s.maybeAnnounceObstacle(result, capturedAt)
 	objects := result.Objects
 	if objects == nil {
 		objects = []Detection{}
@@ -523,6 +540,9 @@ func webrtcOfferHandler(
 							"message":   "Another question is pending or the request is invalid.",
 						})
 					}
+				case "assistant.prefetch":
+					// The user started asking: describe the picture now.
+					session.startVLMPrefetch(command.Language, command.AllowCloud, time.Now().UTC())
 				case "memory.configure":
 					if !validAssistantID(command.RequestID) {
 						_ = session.sendMemoryError(command.RequestID, "The memory configuration request is invalid.")
@@ -584,6 +604,8 @@ func webrtcOfferHandler(
 					if err := session.requestMemoryLocationDelete(command.RequestID, command.MemoryID); err != nil {
 						_ = session.sendMemoryError(command.RequestID, "Another memory request is pending or the location deletion request is invalid.")
 					}
+				case "memory.location_hint":
+					_ = session.setLocationHint(command.Location, time.Now().UTC())
 				case "memory.clear":
 					if err := session.requestMemoryClear(command.RequestID); err != nil {
 						_ = session.sendMemoryError(command.RequestID, "Another memory request is pending or the request is invalid.")

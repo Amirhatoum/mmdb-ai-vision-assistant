@@ -88,6 +88,7 @@ flutter:
     - assets/models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx
     - assets/models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx
     - assets/models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/keywords-mmdb.txt
+    - assets/models/speaker-campplus/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx
 
   # To add assets to your application, add an assets section, like this:
   # assets:

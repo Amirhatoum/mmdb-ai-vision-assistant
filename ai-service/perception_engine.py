@@ -19,7 +19,9 @@ from perception_config import (
     configured_device,
     configured_models,
     configured_profile,
+    extended_vocabulary_every,
 )
+from metric_depth import distances_for_boxes, is_metric_model, path_summary, proximity_rank
 from relative_depth import relative_proximity_for_boxes
 
 _log = logging.getLogger(__name__)
@@ -339,6 +341,7 @@ class PerceptionEngine:
     def __init__(self) -> None:
         self.modules = {spec.role: UltralyticsModule(spec) for spec in configured_models()}
         self.depth = DepthEstimator(configured_depth_path(), configured_device())
+        self.metric_depth = is_metric_model(self.depth.model_path)
         self._metrics = _Metrics()
         self._metrics_lock = Lock()
         self._sequence = 0
@@ -379,6 +382,7 @@ class PerceptionEngine:
         try:
             detections: list[dict] = []
             ground_segmentation = None
+            path = None
             height, width = image.shape[:2]
             for role, kind in (
                 ("general", "object"),
@@ -419,6 +423,19 @@ class PerceptionEngine:
                         exc,
                     )
 
+            # Objects COCO does not know (dumbbell, door, stairs, keys, ...),
+            # on the frames where depth does not run, so the two never add
+            # up on one frame.
+            vocabulary_every = extended_vocabulary_every()
+            if vocabulary_every and self._sequence % vocabulary_every == 1 % vocabulary_every:
+                try:
+                    from open_vocabulary_search import open_vocabulary_search
+
+                    detections.extend(open_vocabulary_search.detect_vocabulary(image))
+                    used.append("extended-vocabulary")
+                except Exception as exc:
+                    _log.warning("Extended vocabulary unavailable: %s", exc)
+
             segmentation = self.modules["ground-segmentation"]
             if (
                 segmentation.spec.configured
@@ -451,14 +468,22 @@ class PerceptionEngine:
             ):
                 try:
                     depth_map = self.depth.infer(image)
-                    ranks = relative_proximity_for_boxes(
-                        depth_map, [item["box"] for item in detections]
-                    )
+                    boxes = [item["box"] for item in detections]
+                    if self.metric_depth:
+                        distances = distances_for_boxes(depth_map, boxes)
+                        ranks = [proximity_rank(value) for value in distances]
+                        for item, distance in zip(detections, distances, strict=True):
+                            if distance is not None:
+                                item["distanceM"] = distance
+                        path = path_summary(depth_map)
+                        used.append("metric-depth")
+                    else:
+                        ranks = relative_proximity_for_boxes(depth_map, boxes)
+                        used.append("relative-depth")
                     for item, rank in zip(detections, ranks, strict=True):
                         item["relativeProximity"] = rank
                         if rank == "near" and item["visualPriority"] == "medium":
                             item["visualPriority"] = "high"
-                    used.append("relative-depth")
                 except Exception as exc:
                     _log.warning("Relative depth unavailable: %s", exc)
 
@@ -480,8 +505,9 @@ class PerceptionEngine:
                 "processingMs": elapsed_ms,
                 "profile": profile.name,
                 "componentsUsed": used,
-                "distanceUnit": "relative-only",
+                "distanceUnit": "meters" if path is not None else "relative-only",
                 "groundSegmentation": ground_segmentation,
+                "depth": path,
             }
         except Exception:
             elapsed_ms = round((perf_counter() - started) * 1000)

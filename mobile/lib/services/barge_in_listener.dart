@@ -21,7 +21,10 @@ class BargeInLevelDetector {
     this.calibrationFrames = 20,
     this.historyFrames = 100,
     this.marginDb = 10,
-    this.absoluteFloorDb = -42,
+    // -42 missed a normal voice on the TECNO (2026-11-29): capture during an
+    // answer has no automatic gain, the user's words peaked at -55..-65 dBFS
+    // while the echo stayed near -75. Only shouting (-11..-37) interrupted.
+    this.absoluteFloorDb = -56,
     this.windowFrames = 15,
     this.loudFramesToTrigger = 10,
   });
@@ -148,6 +151,24 @@ Uint8List wavFromPcm16(List<int> pcm, {int sampleRate = 16000}) {
   return Uint8List.fromList([...header.buffer.asUint8List(), ...pcm]);
 }
 
+/// Loudness of a PCM16 clip: the level (dBFS) that 10% of its 20 ms frames
+/// reach. Someone talking into the phone is far louder than a person across
+/// the room.
+double pcm16LoudLevel(Uint8List pcm) {
+  const frameBytes = 640;
+  final levels = <double>[];
+  for (
+    var offset = 0;
+    offset + frameBytes <= pcm.length;
+    offset += frameBytes
+  ) {
+    levels.add(pcm16FrameDbfs(pcm, offset, frameBytes));
+  }
+  if (levels.isEmpty) return -120;
+  levels.sort();
+  return levels[(levels.length * 0.9).floor().clamp(0, levels.length - 1)];
+}
+
 /// Microphone capture used while an answer plays.
 abstract class BargeInCapture {
   bool get isActive;
@@ -179,7 +200,24 @@ class BargeInListener implements BargeInCapture {
   final AudioRecorder Function() _recorderFactory;
   AudioRecorder? _recorder;
   StreamSubscription<Uint8List>? _subscription;
+
+  /// When set (the owner enrolled a voiceprint), an answer is only
+  /// interrupted after about a second of speech was confirmed as the
+  /// owner's; anyone else talking nearby is ignored and the answer goes on.
+  Future<bool> Function(Uint8List pcm16)? speakerGate;
+
+  /// Lowers (true) or restores (false) the answer that is playing; returns
+  /// whether it could. While the answer plays at full volume its echo makes
+  /// the owner's voice match no better than anyone else's (0.02-0.25 on the
+  /// TECNO), so the answer is lowered for the check.
+  Future<bool> Function(bool ducked)? onDuck;
+
+  /// Strict owner check used on the lowered (clean) audio: only the owner's
+  /// voice interrupts. Without it, or when the answer cannot be lowered,
+  /// [speakerGate] decides.
+  Future<bool> Function(Uint8List pcm16)? ownerGate;
   int _generation = 0;
+  void Function()? _restoreVolume;
 
   @override
   bool get isActive => _subscription != null;
@@ -213,6 +251,17 @@ class BargeInListener implements BargeInCapture {
       return;
     }
     final detector = BargeInLevelDetector();
+    final gate = speakerGate;
+    final strictGate = ownerGate;
+    final duck = onDuck;
+    var gatePassed = gate == null;
+    var verifying = false;
+    // null: not tried yet; true: the answer is lowered; false: it could not be.
+    bool? ducked;
+    // Where the person's speech starts in [utterance] (after the pre-roll,
+    // which holds the assistant's own voice echoing from the speaker).
+    var speechOffset = 0;
+    var endedBeforeVerdict = false;
     final pending = BytesBuilder(copy: false);
     final preRoll = <int>[];
     final utterance = <int>[];
@@ -221,6 +270,19 @@ class BargeInListener implements BargeInCapture {
     var peak = -120.0;
     var loudFrames = 0;
     final startedAt = DateTime.now();
+
+    // After another person was recognised, their continued talking is not
+    // checked again for a moment (the answer would get quiet and loud again).
+    DateTime? otherVoiceAt;
+
+    void restoreVolume() {
+      if (ducked == true && duck != null) {
+        unawaited(duck(false).catchError((_) => false));
+      }
+      ducked = null;
+    }
+
+    _restoreVolume = restoreVolume;
 
     Future<void> finish(Uint8List? wav) async {
       if (generation != _generation) return;
@@ -231,6 +293,33 @@ class BargeInListener implements BargeInCapture {
         await recorder.stop();
       } catch (_) {}
       await onUtterance(wav);
+    }
+
+    void verify() {
+      verifying = true;
+      final sample = Uint8List.fromList(utterance.sublist(speechOffset));
+      final check = ducked == true && strictGate != null ? strictGate : gate!;
+      unawaited(
+        check(sample).then((owner) {
+          if (generation != _generation) return;
+          verifying = false;
+          if (owner) {
+            gatePassed = true;
+            unawaited(Future.sync(onSpeechStart));
+            if (endedBeforeVerdict) {
+              unawaited(finish(wavFromPcm16(normalizePcm16(utterance))));
+            }
+            return;
+          }
+          voiceTrace('bargein other voice ignored');
+          otherVoiceAt = DateTime.now();
+          restoreVolume();
+          endpointer = null;
+          utterance.clear();
+          speechOffset = 0;
+          endedBeforeVerdict = false;
+        }),
+      );
     }
 
     _subscription = stream.listen(
@@ -259,7 +348,11 @@ class BargeInListener implements BargeInCapture {
               peak = -120;
               loudFrames = 0;
             }
-            if (detector.add(level)) {
+            final recentlyOther =
+                otherVoiceAt != null &&
+                DateTime.now().difference(otherVoiceAt!) <
+                    const Duration(milliseconds: 2500);
+            if (detector.add(level) && !recentlyOther) {
               voiceTrace(
                 'bargein speech detected after '
                 '${DateTime.now().difference(startedAt).inMilliseconds}ms '
@@ -267,11 +360,43 @@ class BargeInListener implements BargeInCapture {
               );
               endpointer = UtteranceEndpointer();
               utterance.addAll(preRoll);
-              unawaited(Future.sync(onSpeechStart));
+              speechOffset = utterance.length;
+              if (gatePassed) {
+                unawaited(Future.sync(onSpeechStart));
+              } else if (duck != null && strictGate != null && ducked == null) {
+                ducked = false;
+                unawaited(
+                  duck(true).catchError((_) => false).then((lowered) {
+                    if (generation != _generation) {
+                      if (lowered) {
+                        unawaited(duck(false).catchError((_) => false));
+                      }
+                      return;
+                    }
+                    ducked = lowered;
+                    voiceTrace(
+                      'bargein answer lowered=$lowered for the voice check',
+                    );
+                  }),
+                );
+              }
             }
           } else {
+            if (endedBeforeVerdict) continue;
             utterance.addAll(frame);
+            // 1.2 s of the person's own speech, then check whose voice it is.
+            if (!gatePassed &&
+                !verifying &&
+                utterance.length - speechOffset >= _sampleRate * 2 * 6 ~/ 5) {
+              verify();
+            }
             if (endpointer!.add(level)) {
+              if (!gatePassed) {
+                // Short utterance: decide on what was heard.
+                endedBeforeVerdict = true;
+                if (!verifying) verify();
+                continue;
+              }
               unawaited(finish(wavFromPcm16(normalizePcm16(utterance))));
               return;
             }
@@ -284,7 +409,7 @@ class BargeInListener implements BargeInCapture {
         unawaited(finish(null));
       },
       onDone: () {
-        if (generation == _generation && endpointer != null) {
+        if (generation == _generation && endpointer != null && gatePassed) {
           unawaited(finish(wavFromPcm16(normalizePcm16(utterance))));
         }
       },
@@ -295,6 +420,9 @@ class BargeInListener implements BargeInCapture {
   @override
   Future<void> stop() async {
     _generation++;
+    final restore = _restoreVolume;
+    _restoreVolume = null;
+    restore?.call();
     final subscription = _subscription;
     _subscription = null;
     await subscription?.cancel();

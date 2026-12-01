@@ -8,7 +8,9 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
+import 'command_phrases.dart';
 import 'hands_free_watchdog.dart';
+import 'offline_speech_recognizer.dart' show LiveCommandListener;
 
 const _modelDirectory =
     'assets/models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01';
@@ -18,6 +20,80 @@ const _joiner = 'joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx';
 const _tokens = 'tokens.txt';
 const _keywords = 'keywords-mmdb.txt';
 const _sampleRate = 16000;
+
+// Extra phrases for one listening stream, as model tokens -> what the caller
+// gets back. Tokens come from the model's own bpe.model (unigram Viterbi,
+// checked against the bundled keywords.txt examples). The keyword model only
+// knows English sounds, so Arabic phrases are spelled as they sound.
+
+/// Says "stop" to an answer while it plays, in any voice.
+const interruptPhrases = {
+  '▁ST O P': 'STOP',
+  '▁WA IT': 'STOP',
+  '▁K HA LA S': 'STOP',
+  '▁ST O P ▁TALK ING': 'STOP',
+};
+
+/// Answers to "are you okay?" after a fall: 'ok' or 'help'.
+const fallAnswerPhrases = {
+  '▁I ▁A M ▁OKAY': 'ok',
+  '▁I M ▁OKAY': 'ok',
+  '▁I ▁A M ▁FI NE': 'ok',
+  '▁I M ▁FI NE': 'ok',
+  '▁AN A ▁ M NE E H': 'ok',
+  '▁HELP': 'help',
+  '▁HELP ▁ME': 'help',
+  '▁I ▁NEED ▁HELP': 'help',
+  '▁SA ED O ON I': 'help',
+};
+
+/// Answers to "may (caregiver) see your camera?": 'yes' or 'no'.
+const consentAnswerPhrases = {
+  '▁YES': 'yes',
+  '▁YES ▁I ▁A C CE P T': 'yes',
+  '▁I ▁A C CE P T': 'yes',
+  '▁YES ▁P LE AS E': 'yes',
+  '▁NO': 'no',
+  '▁NO ▁THANK S': 'no',
+  '▁NOT ▁NOW': 'no',
+  '▁I ▁DO ▁NOT ▁A C CE P T': 'no',
+};
+
+/// The text the spotter reports for [tokens] ("▁HELP ▁ME" -> "HELP ME").
+String keywordText(String tokens) =>
+    tokens.replaceAll(' ', '').replaceAll('▁', ' ').trim().toUpperCase();
+
+/// Every phrase one stream listens for: all start/stop phrases
+/// ([commandPhrases], always) plus the [extra] phrases of this moment.
+Map<String, String> listenedPhrases(Map<String, String> extra) => {
+  ...commandPhrases,
+  ...extra,
+};
+
+/// Keywords for one stream. Without [extra] the stream uses the model's
+/// phrase file, keywords-mmdb.txt, which holds every start/stop phrase
+/// ([commandPhrases]; written by the same generator). Keywords given to a
+/// stream REPLACE that file, so with [extra] every start/stop phrase is
+/// listed again.
+String streamKeywords(Map<String, String> extra) =>
+    extra.isEmpty ? '' : listenedPhrases(extra).keys.join('/');
+
+final Map<String, String> _resultByText = {};
+
+/// What a spotted [keyword] means: 'START ASSISTANT' / 'STOP ASSISTANT' for
+/// any start/stop phrase, an [extra] phrase's result, or null.
+String? keywordResult(String keyword, Map<String, String> extra) {
+  final heard = keyword.trim().toUpperCase();
+  for (final entry in extra.entries) {
+    if (keywordText(entry.key) == heard) return entry.value;
+  }
+  if (_resultByText.isEmpty) {
+    for (final entry in commandPhrases.entries) {
+      _resultByText[keywordText(entry.key)] = entry.value;
+    }
+  }
+  return _resultByText[heard];
+}
 
 /// Converts the microphone's signed 16-bit little-endian PCM into the
 /// normalized float samples expected by sherpa-onnx.
@@ -122,7 +198,9 @@ class KeywordActivationService {
 
   Future<Map<String, String>> _materializeModelAssets() async {
     final support = await getApplicationSupportDirectory();
-    final directory = Directory('${support.path}/sherpa-kws-en-v1');
+    // v2: the phrase file now holds all start/stop phrases; a new folder so
+    // the phone copies it again instead of keeping the old two-phrase file.
+    final directory = Directory('${support.path}/sherpa-kws-en-v2');
     await directory.create(recursive: true);
     final paths = <String, String>{};
     for (final name in [_encoder, _decoder, _joiner, _tokens, _keywords]) {
@@ -143,26 +221,54 @@ class KeywordActivationService {
   /// (16 kHz mono 16-bit WAV). Runs on the phone in a few milliseconds, so
   /// the English commands work in every language setting without waiting
   /// for server transcription. Returns null when neither phrase is there.
-  Future<String?> spotInWav(Uint8List wav) async {
+  ///
+  /// [extra] adds phrases for this check only (see [interruptPhrases]); the
+  /// result is then that phrase's value.
+  Future<String?> spotInWav(
+    Uint8List wav, {
+    Map<String, String> extra = const {},
+  }) async {
     if (_disposed || wav.length <= 44) return null;
     if (!await initialize()) return null;
     final spotter = _spotter!;
-    final stream = spotter.createStream();
+    final stream = spotter.createStream(keywords: streamKeywords(extra));
     try {
       final samples = pcm16LittleEndianToFloat(Uint8List.sublistView(wav, 44));
+      // A quietly spoken "stop assistant" was missed: bring the loudest
+      // part to about half scale (at most 6x), as the wake listener does.
+      var peak = 0.0;
+      for (final value in samples) {
+        if (value.abs() > peak) peak = value.abs();
+      }
+      if (peak > 0.005 && peak < 0.25) {
+        final gain = (0.5 / peak).clamp(1.0, 6.0).toDouble();
+        for (var index = 0; index < samples.length; index++) {
+          samples[index] = (samples[index] * gain).clamp(-1.0, 1.0).toDouble();
+        }
+      }
       stream.acceptWaveform(samples: samples, sampleRate: _sampleRate);
       stream.acceptWaveform(
         samples: Float32List(_sampleRate ~/ 2),
         sampleRate: _sampleRate,
       );
       stream.inputFinished();
+      final started = DateTime.now();
       while (spotter.isReady(stream)) {
         spotter.decode(stream);
-        final keyword = spotter.getResult(stream).keyword.trim().toUpperCase();
-        if (keyword == 'START ASSISTANT' || keyword == 'STOP ASSISTANT') {
-          return keyword;
+        final heard = spotter.getResult(stream).keyword;
+        final result = keywordResult(heard, extra);
+        if (result != null) {
+          voiceTrace(
+            'kws utterance heard="$heard" result=$result '
+            'ms=${DateTime.now().difference(started).inMilliseconds}',
+          );
+          return result;
         }
       }
+      voiceTrace(
+        'kws utterance nothing audio=${samples.length ~/ 16}ms '
+        'ms=${DateTime.now().difference(started).inMilliseconds}',
+      );
       return null;
     } finally {
       stream.free();
@@ -275,12 +381,26 @@ class KeywordActivationService {
     }
   }
 
+  Map<String, String> _extra = const {};
+
+  /// With a saved voiceprint: "start assistant" is accepted only when the
+  /// last seconds of audio are the owner's voice (null: anyone may start).
+  Future<bool> Function(Uint8List pcm16)? startSpeakerGate;
+
+  /// The last 2.5 s of raw microphone audio, for the start check.
+  final List<int> _recentAudio = [];
+  static const _recentAudioBytes = _sampleRate * 2 * 5 ~/ 2;
+
+  /// [extra] adds phrases while this listening lasts (see
+  /// [fallAnswerPhrases]); [onKeyword] then gets that phrase's value.
   Future<void> start({
     required FutureOr<void> Function(String keyword) onKeyword,
     void Function(Object error)? onError,
     FutureOr<void> Function(Uint8List wav)? onUtterance,
+    Map<String, String> extra = const {},
   }) async {
     _onUtterance = onUtterance;
+    _extra = extra;
     _inUtterance = false;
     _preRoll.clear();
     _utterance.clear();
@@ -296,7 +416,7 @@ class KeywordActivationService {
         throw StateError('This device cannot stream 16 kHz PCM audio.');
       }
 
-      _stream = _spotter!.createStream();
+      _stream = _spotter!.createStream(keywords: streamKeywords(extra));
       _handlingTrigger = false;
       _recording = true;
       final audio = await _recorder.startStream(
@@ -339,6 +459,10 @@ class KeywordActivationService {
       return;
     }
 
+    _recentAudio.addAll(bytes);
+    if (_recentAudio.length > _recentAudioBytes) {
+      _recentAudio.removeRange(0, _recentAudio.length - _recentAudioBytes);
+    }
     final level = _levelDb(bytes);
     _segment(bytes, level);
     _trackLevel(level);
@@ -354,10 +478,35 @@ class KeywordActivationService {
     while (spotter.isReady(stream)) {
       spotter.decode(stream);
     }
-    final keyword = spotter.getResult(stream).keyword.trim().toUpperCase();
-    if (keyword != 'START ASSISTANT' && keyword != 'STOP ASSISTANT') return;
+    final heard = spotter.getResult(stream).keyword;
+    final keyword = keywordResult(heard, _extra);
+    if (keyword == null) {
+      if (heard.trim().isNotEmpty) voiceTrace('kws live ignored "$heard"');
+      return;
+    }
+    voiceTrace('kws live heard="$heard" result=$keyword');
 
     _handlingTrigger = true;
+    final gate = startSpeakerGate;
+    if (gate != null && keyword == 'START ASSISTANT' && _extra.isEmpty) {
+      final sample = Uint8List.fromList(_recentAudio);
+      unawaited(
+        gate(sample).then((owner) {
+          if (!_recording || !identical(_stream, stream)) return;
+          if (owner) {
+            unawaited(
+              stop().then((_) => Future.sync(() => onKeyword(keyword))),
+            );
+            return;
+          }
+          voiceTrace('kws start ignored: not the owner voice');
+          spotter.reset(stream);
+          _recentAudio.clear();
+          _handlingTrigger = false;
+        }),
+      );
+      return;
+    }
     unawaited(stop().then((_) => Future.sync(() => onKeyword(keyword))));
   }
 
@@ -379,6 +528,14 @@ class KeywordActivationService {
     stream?.free();
   }
 
+  /// A start/stop listener for audio recorded by someone else (the question
+  /// recorder), or null before the model is loaded.
+  LiveCommandListener? openLiveListener() {
+    final spotter = _spotter;
+    if (spotter == null || _disposed) return null;
+    return _LiveKeywordListener(spotter, spotter.createStream());
+  }
+
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
@@ -386,5 +543,42 @@ class KeywordActivationService {
     _spotter?.free();
     _spotter = null;
     await _recorder.dispose();
+  }
+}
+
+class _LiveKeywordListener implements LiveCommandListener {
+  _LiveKeywordListener(this._spotter, this._stream);
+
+  final sherpa.KeywordSpotter _spotter;
+  sherpa.OnlineStream? _stream;
+
+  int _fedBytes = 0;
+
+  @override
+  String? feed(Uint8List pcm16) {
+    final stream = _stream;
+    if (stream == null || pcm16.length < 2) return null;
+    _fedBytes += pcm16.length;
+    final samples = pcm16LittleEndianToFloat(pcm16);
+    stream.acceptWaveform(samples: samples, sampleRate: _sampleRate);
+    while (_spotter.isReady(stream)) {
+      _spotter.decode(stream);
+    }
+    final heard = _spotter.getResult(stream).keyword;
+    final result = keywordResult(heard, const {});
+    if (result == 'START ASSISTANT' || result == 'STOP ASSISTANT') {
+      voiceTrace('kws question heard="$heard" result=$result');
+      return result;
+    }
+    return null;
+  }
+
+  @override
+  void close() {
+    if (_stream != null) {
+      voiceTrace('kws question listened ${_fedBytes ~/ 32}ms live');
+    }
+    _stream?.free();
+    _stream = null;
   }
 }

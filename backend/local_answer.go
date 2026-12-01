@@ -100,6 +100,40 @@ var cocoLabels = map[string]objectLabel{
 	"teddy bear":     {"teddy bear", "teddy bears", "دبدوب", "دباديب"},
 	"hair drier":     {"hair dryer", "hair dryers", "مجفف شعر", "مجففات شعر"},
 	"toothbrush":     {"toothbrush", "toothbrushes", "فرشاة أسنان", "فراشي أسنان"},
+	// Extended vocabulary (YOLOE, every other frame): things COCO lacks.
+	"dumbbell":        {"dumbbell", "dumbbells", "دمبل", "دمبلات"},
+	"door":            {"door", "doors", "باب", "أبواب"},
+	"stairs":          {"stairs", "stairs", "درج", "أدراج"},
+	"shelf":           {"shelf", "shelves", "رف", "رفوف"},
+	"cabinet":         {"cabinet", "cabinets", "خزانة", "خزائن"},
+	"window":          {"window", "windows", "شباك", "شبابيك"},
+	"trash can":       {"trash can", "trash cans", "سلة زبالة", "سلال زبالة"},
+	"cardboard box":   {"box", "boxes", "كرتونة", "كراتين"},
+	"lamp":            {"lamp", "lamps", "لمبة", "لمبات"},
+	"fan":             {"fan", "fans", "مروحة", "مراوح"},
+	"mirror":          {"mirror", "mirrors", "مراية", "مرايات"},
+	"desk":            {"desk", "desks", "مكتب", "مكاتب"},
+	"wardrobe":        {"wardrobe", "wardrobes", "خزانة تياب", "خزائن تياب"},
+	"washing machine": {"washing machine", "washing machines", "غسالة", "غسالات"},
+	"stove":           {"stove", "stoves", "غاز", "غازات"},
+	"pillar":          {"pillar", "pillars", "عمود", "أعمدة"},
+	"traffic cone":    {"traffic cone", "traffic cones", "قمع مروري", "أقماع مرورية"},
+	"shoe":            {"shoe", "shoes", "صباط", "صبابيط"},
+	"keys":            {"keys", "keys", "مفاتيح", "مفاتيح"},
+	"wallet":          {"wallet", "wallets", "جزدان", "جزادين"},
+	"glasses":         {"glasses", "glasses", "نضارات", "نضارات"},
+	"pillow":          {"pillow", "pillows", "مخدة", "مخدات"},
+	"plate":           {"plate", "plates", "صحن", "صحون"},
+}
+
+// Classes only the open-vocabulary search (YOLOE) knows; questions about
+// them are answered by an on-demand search, not the continuous detector.
+var extendedVocabulary = map[string]bool{
+	"dumbbell": true, "door": true, "stairs": true, "shelf": true, "cabinet": true,
+	"window": true, "trash can": true, "cardboard box": true, "lamp": true, "fan": true,
+	"mirror": true, "desk": true, "wardrobe": true, "washing machine": true, "stove": true,
+	"pillar": true, "traffic cone": true, "shoe": true, "keys": true, "wallet": true,
+	"glasses": true, "pillow": true, "plate": true,
 }
 
 // Spoken words, including common Lebanese forms, mapped to COCO classes.
@@ -124,17 +158,45 @@ var questionObjectTerms = map[string]string{
 	"كتب": "book", "كلب": "dog", "قطة": "cat", "بسة": "cat", "تلفزيون": "tv",
 	"تلفاز": "tv", "شاشة": "tv", "كنبة": "couch", "سرير": "bed",
 	"شنطة": "backpack", "حقيبة": "backpack",
+	"bench": "bench", "مقعد": "bench", "fridge": "refrigerator",
+	"refrigerator": "refrigerator", "براد": "refrigerator", "ثلاجة": "refrigerator",
+	"تلاجة": "refrigerator", "dumbbell": "dumbbell", "dumbbells": "dumbbell",
+	"weights": "dumbbell", "دمبل": "dumbbell", "دمبلز": "dumbbell", "دنبل": "dumbbell",
+	"door": "door", "باب": "door", "stairs": "stairs", "درج": "stairs", "درجات": "stairs",
+	"shelf": "shelf", "رف": "shelf", "cabinet": "cabinet", "خزانة": "cabinet",
+	"window": "window", "شباك": "window", "نافذة": "window", "trash": "trash can",
+	"bin": "trash can", "زبالة": "trash can", "box": "cardboard box", "كرتونة": "cardboard box",
+	"lamp": "lamp", "لمبة": "lamp", "fan": "fan", "مروحة": "fan", "mirror": "mirror",
+	"مراية": "mirror", "مرآة": "mirror", "desk": "desk", "مكتب": "desk",
+	"wardrobe": "wardrobe", "washing": "washing machine", "غسالة": "washing machine",
+	"stove": "stove", "غاز": "stove", "pillar": "pillar", "عمود": "pillar",
+	"cone": "traffic cone", "shoe": "shoe", "shoes": "shoe", "صباط": "shoe", "كندرة": "shoe",
+	"keys": "keys", "key": "keys", "مفاتيح": "keys", "مفتاح": "keys", "wallet": "wallet",
+	"مفاتيحي": "keys", "مفتاحي": "keys", "جزداني": "wallet", "محفظتي": "wallet",
+	"نضاراتي": "glasses", "نظاراتي": "glasses", "نضارتي": "glasses",
+	"جزدان": "wallet", "محفظة": "wallet", "glasses": "glasses", "نضارات": "glasses",
+	"نظارات": "glasses", "نضارة": "glasses", "pillow": "pillow", "مخدة": "pillow",
+	// Kitchen things named by Gemini or asked about ("وين الصحن والملعقة").
+	"plate": "plate", "plates": "plate", "dish": "plate", "صحن": "plate", "صحون": "plate",
+	"سحن": "plate", "spoon": "spoon", "spoons": "spoon", "ملعقة": "spoon", "ملعقه": "spoon",
+	"معلقة": "spoon", "ملاعق": "spoon", "fork": "fork", "forks": "fork", "شوكة": "fork",
+	"knife": "knife", "knives": "knife", "سكين": "knife", "سكينة": "knife",
+	"bowl": "bowl", "bowls": "bowl", "وعاء": "bowl", "زبدية": "bowl", "جاط": "bowl",
 }
 
 // Everyday objects the general detector was never trained to recognise.
 var unsupportedObjectTerms = map[string][2]string{
-	"door": {"doors", "الأبواب"}, "باب": {"doors", "الأبواب"},
-	"stairs": {"stairs", "الدرج"}, "درج": {"stairs", "الدرج"},
-	"window": {"windows", "النوافذ"}, "شباك": {"windows", "النوافذ"},
-	"نافذة": {"windows", "النوافذ"}, "wall": {"walls", "الجدران"},
-	"حيط": {"walls", "الجدران"}, "حائط": {"walls", "الجدران"},
+	"wall": {"walls", "الجدران"},
+	"حيط":  {"walls", "الجدران"}, "حائط": {"walls", "الجدران"},
 	"pothole": {"potholes", "الحفر"}, "حفرة": {"potholes", "الحفر"},
 }
+
+// Short on purpose: a long sentence here was hard to interrupt. It still
+// says to take care, because "nothing recognised" never means "clear".
+const (
+	nothingSeenEnglish = "I don't recognise anything in front of you. Take care."
+	nothingSeenArabic  = "ما عم بعرف شي قدامك. انتبه."
+)
 
 type detectionGroup struct {
 	class      string
@@ -194,6 +256,10 @@ func labelFor(class string) objectLabel {
 func englishArticle(word string) string {
 	if word == "" {
 		return ""
+	}
+	// Always-plural things: "keys", "glasses", "stairs" (not "a keys").
+	if label, ok := cocoLabels[word]; ok && label.singular == label.plural && strings.HasSuffix(word, "s") {
+		return word
 	}
 	switch strings.ToLower(word[:1]) {
 	case "a", "e", "i", "o", "u":
@@ -330,9 +396,9 @@ func localObjectAnswer(query AssistantQuery, groups []detectionGroup) string {
 
 	if len(groups) == 0 {
 		if arabic {
-			return "لم يحدد كاشف الأجسام عناصر مدعومة في أحدث إطار للكاميرا. هذا لا يعني أن المنطقة خالية أو آمنة."
+			return nothingSeenArabic
 		}
-		return "The object detector did not identify supported objects in the latest camera frame. This does not mean the area is clear or safe."
+		return nothingSeenEnglish
 	}
 
 	limited := groups

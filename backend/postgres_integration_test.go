@@ -108,8 +108,8 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 		"pgvector semantic memory search: %.2f ms",
 		float64(time.Since(searchStarted).Microseconds())/1000,
 	)
-	if answer := memoryAnswer("en", "Where were my keys?", result); !strings.Contains(answer, "33.89380") {
-		t.Fatalf("location-aware retrieval omitted persisted coordinates: %q", answer)
+	if item := result.Items[0].Observation; item.Latitude == nil || *item.Latitude != 33.8938 {
+		t.Fatalf("location-aware retrieval omitted persisted coordinates: %#v", item)
 	}
 	if deleted, deleteErr := memoryStore.DeleteLocation(ctx, ownerTwo, protected.ID); deleteErr != nil || deleted {
 		t.Fatalf("RLS allowed another owner to delete location: deleted=%v err=%v", deleted, deleteErr)
@@ -201,7 +201,7 @@ func TestPostgresMemoryAndConversationRoundTripIntegration(t *testing.T) {
 				t.Fatalf("privacy service failed for image %d: %v", index, privacyErr)
 			}
 			if len(protectedResult.JPEG) == 0 ||
-				protectedResult.RedactionVersion != "opencv-yunet-yolo-person-v1" ||
+				protectedResult.RedactionVersion != "opencv-yunet-yolo-head-v2" ||
 				bytes.Equal(protectedResult.JPEG, sourceJPEG) {
 				t.Fatalf("privacy service returned invalid evidence for image %d", index)
 			}

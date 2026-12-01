@@ -1,3 +1,5 @@
+import '../theme/app_theme.dart';
+
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -272,7 +274,7 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
           height: 76,
           child: Icon(
             Icons.image_not_supported_outlined,
-            color: Colors.white54,
+            color: AppColors.muted,
           ),
         ),
       );
@@ -292,7 +294,7 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
           return const SizedBox(
             width: 96,
             height: 76,
-            child: Icon(Icons.broken_image_outlined, color: Colors.white54),
+            child: Icon(Icons.broken_image_outlined, color: AppColors.muted),
           );
         }
         return Semantics(
@@ -324,7 +326,7 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
       container: true,
       label: description,
       child: Card(
-        color: const Color(0xFF0F172A),
+        color: AppColors.panel,
         margin: const EdgeInsets.only(bottom: 12),
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -350,12 +352,12 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
                         const SizedBox(height: 4),
                         Text(
                           '${item.createdAt.toLocal()} · expires ${item.expiresAt.toLocal()}',
-                          style: const TextStyle(color: Colors.white60),
+                          style: const TextStyle(color: AppColors.muted),
                         ),
                         if (item.objectLabels.isNotEmpty)
                           Text(
                             item.objectLabels.join(', '),
-                            style: const TextStyle(color: Color(0xFFBFDBFE)),
+                            style: const TextStyle(color: AppColors.accent),
                           ),
                       ],
                     ),
@@ -366,14 +368,14 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
                 const SizedBox(height: 8),
                 Text(
                   'Recognized text: ${item.extractedText}',
-                  style: const TextStyle(color: Colors.white70),
+                  style: const TextStyle(color: AppColors.text),
                 ),
               ],
               if (item.mediaAvailable) ...[
                 const SizedBox(height: 8),
                 Text(
                   'Privacy processing: ${item.redactionVersion}',
-                  style: const TextStyle(color: Colors.white60),
+                  style: const TextStyle(color: AppColors.muted),
                 ),
               ],
               if (location.isAvailable) ...[
@@ -382,13 +384,13 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
                   'Saved location: ${location.latitude!.toStringAsFixed(5)}, ${location.longitude!.toStringAsFixed(5)}'
                   '${location.accuracyMeters == null ? '' : ' · ±${location.accuracyMeters!.toStringAsFixed(0)} m'}\n'
                   'Acquired: ${location.acquiredAt!.toLocal()}',
-                  style: const TextStyle(color: Color(0xFFB9D9CA)),
+                  style: const TextStyle(color: AppColors.accent),
                 ),
               ] else if (location.status == 'deleted') ...[
                 const SizedBox(height: 8),
                 const Text(
                   'Saved location deleted',
-                  style: TextStyle(color: Colors.white60),
+                  style: TextStyle(color: AppColors.muted),
                 ),
               ],
               const SizedBox(height: 8),
@@ -459,7 +461,7 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
           widget.arabic
               ? 'هون بس الأشيا اللي طلبت تحفظها. الأشيا اللي بيشوفها المساعد مباشرة ما بتنحفظ إلا إذا قلت احفظ.'
               : 'Only what you asked to keep is here. What the assistant sees live is not saved unless you say "remember this".',
-          style: const TextStyle(color: Colors.white70),
+          style: const TextStyle(color: AppColors.text),
         ),
         _MemoryGuide(arabic: widget.arabic),
         Text(
@@ -470,7 +472,7 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
               : (widget.arabic
                     ? 'نتائج البحث ($_mode)'
                     : 'Search results ($_mode)'),
-          style: const TextStyle(color: Colors.white60),
+          style: const TextStyle(color: AppColors.muted),
         ),
         const SizedBox(height: 12),
         TextField(
@@ -522,7 +524,7 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
             child: const Text(
               'Loading saved memories',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white70),
+              style: TextStyle(color: AppColors.text),
             ),
           ),
         ] else if (_error != null) ...[
@@ -532,7 +534,7 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
             child: Text(
               _error!,
               key: const Key('memory-gallery-error'),
-              style: const TextStyle(color: Color(0xFFFCA5A5)),
+              style: const TextStyle(color: AppColors.danger),
             ),
           ),
         ] else if (_items.isEmpty) ...[
@@ -543,7 +545,7 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
               'No saved memories match this search.',
               key: Key('memory-gallery-empty'),
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white70),
+              style: TextStyle(color: AppColors.text),
             ),
           ),
         ] else ...[
@@ -552,7 +554,7 @@ class _MemoryGalleryViewState extends State<MemoryGalleryView> {
             liveRegion: true,
             child: Text(
               '${_items.length} saved ${_items.length == 1 ? 'memory' : 'memories'}',
-              style: const TextStyle(color: Color(0xFFBFDBFE)),
+              style: const TextStyle(color: AppColors.accent),
             ),
           ),
           const SizedBox(height: 8),
@@ -612,7 +614,7 @@ class _MemoryGuide extends StatelessWidget {
       padding: const EdgeInsets.only(top: 8),
       child: ExpansionTile(
         tilePadding: EdgeInsets.zero,
-        collapsedIconColor: Colors.white70,
+        collapsedIconColor: AppColors.text,
         iconColor: Colors.white,
         title: Text(
           arabic ? 'كيف بتشتغل الذكريات' : 'How memories work',

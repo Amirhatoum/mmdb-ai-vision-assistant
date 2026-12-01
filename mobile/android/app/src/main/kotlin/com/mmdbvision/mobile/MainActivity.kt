@@ -12,15 +12,14 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
-import kotlin.math.sqrt
 import java.io.File
 
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        // Acceleration magnitude in g, about 50 samples a second, only while
-        // the experimental fall check is switched on (Dart listens).
+        // Acceleration [x, y, z] in g, about 50 samples a second, only while
+        // the experimental fall check or the floor test is on (Dart listens).
         EventChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "com.mmdbvision.mobile/acceleration",
@@ -36,11 +35,13 @@ class MainActivity : FlutterActivity() {
                 }
                 val next = object : SensorEventListener {
                     override fun onSensorChanged(event: SensorEvent) {
-                        val x = event.values[0]
-                        val y = event.values[1]
-                        val z = event.values[2]
+                        val g = SensorManager.GRAVITY_EARTH.toDouble()
                         events.success(
-                            sqrt((x * x + y * y + z * z).toDouble()) / SensorManager.GRAVITY_EARTH,
+                            doubleArrayOf(
+                                event.values[0] / g,
+                                event.values[1] / g,
+                                event.values[2] / g,
+                            ),
                         )
                     }
 

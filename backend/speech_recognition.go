@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -119,6 +120,16 @@ func handleSpeechTranscription(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
 	defer cancel()
+	if useCloudSpeech(r, speechContext) {
+		started := time.Now()
+		result, err := elevenLabsTranscribe(ctx, audio, language)
+		fmt.Printf("Speech via ElevenLabs language=%s ok=%t took=%s\n", language, err == nil, time.Since(started).Round(time.Millisecond))
+		if err == nil {
+			writeDashboardJSON(w, http.StatusOK, result)
+			return
+		}
+		fmt.Printf("ElevenLabs speech-to-text failed, using Whisper: %s\n", cleanAssistantText(err.Error(), 160))
+	}
 	result, err := requestSpeechTranscription(ctx, audio, language, speechContext)
 	if err != nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "offline speech recognition is unavailable")

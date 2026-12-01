@@ -232,28 +232,6 @@ func (s *VisionSession) memoryPreferences() (bool, bool, bool, bool) {
 		s.memoryLocationConsent
 }
 
-func (s *VisionSession) maybeRememberDetections(
-	result DetectionResult,
-	capturedAt time.Time,
-) {
-	enabled, semanticConsent, mediaConsent, _ := s.memoryPreferences()
-	if !enabled || activeMemoryStore == nil {
-		return
-	}
-	observation, meaningful := detectionMemoryObservation(s.userID, result, capturedAt)
-	if !meaningful {
-		return
-	}
-	snapshot := s.assistantSnapshot()
-	var frame *RawFrame
-	if mediaConsent && !snapshot.frameAt.IsZero() &&
-		capturedAt.Sub(snapshot.frameAt).Abs() <= 5*time.Second {
-		frameCopy := snapshot.frame
-		frame = &frameCopy
-	}
-	s.rememberObservation(observation, semanticConsent, mediaConsent, frame)
-}
-
 func (s *VisionSession) maybeRememberOCR(text string, capturedAt time.Time) {
 	enabled, semanticConsent, mediaConsent, _ := s.memoryPreferences()
 	text = cleanAssistantText(text, 1800)
@@ -305,15 +283,16 @@ func (s *VisionSession) rememberObservation(
 			}
 			return
 		}
-		if saved {
-			fmt.Printf("Saved visual memory source=%s mode=%s\n", observation.Source, activeMemoryStore.Status())
+		store := activeMemoryStore
+		if saved && store != nil {
+			fmt.Printf("Saved visual memory source=%s mode=%s\n", observation.Source, store.Status())
 			_ = s.send(map[string]any{
 				"type":           "memory.observation_saved",
 				"version":        1,
 				"createdAt":      observation.CreatedAt.UTC().Format(time.RFC3339Nano),
 				"summary":        observation.Summary,
 				"source":         observation.Source,
-				"storage":        activeMemoryStore.Status(),
+				"storage":        store.Status(),
 				"mediaProtected": saved && observation.RedactionVersion != "",
 			})
 		}
@@ -347,7 +326,11 @@ func (s *VisionSession) enrichAndSaveMemory(
 			fmt.Println("Memory embedding unavailable; storing text metadata:", err)
 		}
 	}
-	saved, err := activeMemoryStore.Save(ctx, observation)
+	store := activeMemoryStore
+	if store == nil {
+		return observation, false, nil
+	}
+	saved, err := store.Save(ctx, observation)
 	return observation, saved, err
 }
 
@@ -481,54 +464,7 @@ func memoryQuestionAsksLocation(query string) bool {
 }
 
 func memoryAnswer(language, query string, result MemorySearchResult) string {
-	arabic := strings.HasPrefix(language, "ar")
-	if len(result.Items) == 0 {
-		if arabic {
-			return "لم أجد ذكرى بصرية سابقة مرتبطة بهذا السؤال."
-		}
-		return "I found no relevant past visual memory for that question."
-	}
-	item := result.Items[0].Observation
-	when := item.CreatedAt.UTC().Format("2006-01-02 15:04 UTC")
-	if memoryQuestionAsksLocation(query) {
-		if item.LocationStatus != "available" || item.Latitude == nil ||
-			item.Longitude == nil || item.LocationAcquiredAt == nil {
-			if arabic {
-				return fmt.Sprintf("وجدت الذاكرة من %s، لكن لم يُحفَظ موقع معها.", when)
-			}
-			return fmt.Sprintf("I found the memory from %s, but no location was saved with it.", when)
-		}
-		accuracy := ""
-		if item.AccuracyMeters != nil {
-			if arabic {
-				accuracy = fmt.Sprintf("، بدقة تقديرية %.0f متر", *item.AccuracyMeters)
-			} else {
-				accuracy = fmt.Sprintf(", with estimated accuracy %.0f meters", *item.AccuracyMeters)
-			}
-		}
-		if arabic {
-			return fmt.Sprintf(
-				"وجدت الذاكرة من %s. الموقع المحفوظ هو %.5f، %.5f%s. هذه إحداثيات محفوظة وليست دليلاً أن الشيء ما زال هناك.",
-				when, *item.Latitude, *item.Longitude, accuracy,
-			)
-		}
-		return fmt.Sprintf(
-			"I found the memory from %s. Its saved location is %.5f, %.5f%s. These are stored coordinates and do not mean the item is still there.",
-			when, *item.Latitude, *item.Longitude, accuracy,
-		)
-	}
-	if arabic {
-		return fmt.Sprintf(
-			"في %s، سُجلت الملاحظة التالية: %s هذه ملاحظة سابقة ولا تعني أن الشيء ما زال هناك.",
-			when,
-			item.Summary,
-		)
-	}
-	return fmt.Sprintf(
-		"At %s, I recorded: %s This is a past observation and does not mean it is still there.",
-		when,
-		item.Summary,
-	)
+	return memoryAnswerAt(language, query, result, time.Now().UTC(), "")
 }
 
 func (s *VisionSession) requestMemorySearch(
@@ -574,11 +510,23 @@ func (s *VisionSession) runMemorySearch(
 			fmt.Println("Memory query embedding unavailable; using text search:", err)
 		}
 	}
-	result, err := activeMemoryStore.Search(ctx, s.userID, query, vector, model, 5)
+	arabicQuery := strings.HasPrefix(language, "ar")
+	if recent, ok := s.recentSightingAnswer(query, arabicQuery, s.assistantSnapshot(), time.Now().UTC()); ok {
+		_ = s.send(map[string]any{
+			"type": "memory.search_result", "version": 1,
+			"requestId": requestID, "mode": "recent",
+			"answer": recent, "items": []map[string]any{},
+		})
+		return
+	}
+	// The English class names ("وين الصحن" -> plate) let the text search
+	// match memories stored in English.
+	result, err := activeMemoryStore.Search(ctx, s.userID, expandMemoryQuery(query), vector, model, 5)
 	if err != nil {
 		_ = s.sendMemoryError(requestID, "Visual memory search is unavailable.")
 		return
 	}
+	result.Items = latestSightingFirst(query, result.Items)
 	items := make([]map[string]any, 0, len(result.Items))
 	for _, match := range result.Items {
 		item := map[string]any{
@@ -594,7 +542,19 @@ func (s *VisionSession) runMemorySearch(
 		}
 		items = append(items, item)
 	}
-	answer := memoryAnswer(language, query, result)
+	place := ""
+	if len(result.Items) > 0 {
+		top := result.Items[0].Observation
+		if top.LocationStatus == "available" && top.Latitude != nil && top.Longitude != nil {
+			lookupCtx, lookupCancel := context.WithTimeout(ctx, 3*time.Second)
+			name, err := lookupPlaceName(lookupCtx, *top.Latitude, *top.Longitude, language)
+			lookupCancel()
+			if err == nil {
+				place = placePhrase(name, arabicQuery)
+			}
+		}
+	}
+	answer := memoryAnswerAt(language, query, result, time.Now().UTC(), place)
 	_ = s.send(map[string]any{
 		"type": "memory.search_result", "version": 1,
 		"requestId": requestID, "mode": result.Mode,

@@ -1,3 +1,5 @@
+import '../theme/app_theme.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -374,7 +376,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
           ? OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 foregroundColor: Colors.white,
-                side: const BorderSide(color: Color(0xFF46E6B0)),
+                side: const BorderSide(color: AppColors.accent),
               ),
               onPressed: _busy ? null : onPressed,
               icon: Icon(icon),
@@ -417,7 +419,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
     return Directionality(
       textDirection: widget.arabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
-        backgroundColor: const Color(0xFF07111F),
+        backgroundColor: AppColors.background,
         appBar: AppBar(title: Text(t('ربط مرافق', 'Link a caregiver'))),
         body: ListView(
           padding: const EdgeInsets.all(18),
@@ -427,7 +429,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
                 'المرافق شخص بتثق فيه، متل حدا من العيلة. بس تربطه، بيوصله تنبيه الطوارئ، وإذا سمحت، بيشوف موقعك أو بيتصل فيك. إنت بتختار شو بيشوف، وفيك تشيله بأي وقت.',
                 'A caregiver is someone you trust, like a family member. Once linked they receive your emergency alerts and, only if you allow it, can see your location or call you. You choose what they see and can remove them at any time.',
               ),
-              style: const TextStyle(fontSize: 17, color: Color(0xFFC9D6E2)),
+              style: const TextStyle(fontSize: 17, color: AppColors.text),
             ),
             if (_message != null)
               Semantics(
@@ -438,7 +440,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
                     _message!,
                     style: const TextStyle(
                       fontSize: 18,
-                      color: Color(0xFFBAFFEA),
+                      color: AppColors.accent,
                     ),
                   ),
                 ),
@@ -463,7 +465,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
                             link.caregiverEmail,
                             style: const TextStyle(
                               fontSize: 16,
-                              color: Color(0xFF91A7BA),
+                              color: AppColors.muted,
                             ),
                           ),
                         const SizedBox(height: 10),
@@ -483,7 +485,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
                 '١. اضغط "اعمل رمز دعوة". ٢. اعطي الرمز لمرافقك، بيكتبه بلوحة المرافقين تحت "Link a person". ٣. بتسمع اسمه هون، وبتوافق أو بترفض.',
                 '1. Press "Create invitation code". 2. Give the code to your caregiver; they type it in the caregiver dashboard under "Link a person". 3. You will hear their name here and approve or reject.',
               ),
-              style: const TextStyle(fontSize: 17, color: Color(0xFFC9D6E2)),
+              style: const TextStyle(fontSize: 17, color: AppColors.text),
             ),
             const SizedBox(height: 12),
             _bigButton(
@@ -502,7 +504,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
                     style: const TextStyle(
                       fontSize: 38,
                       letterSpacing: 4,
-                      color: Color(0xFF46E6B0),
+                      color: AppColors.accent,
                       fontFamily: 'monospace',
                     ),
                   ),
@@ -514,7 +516,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
                   'Valid until ${TimeOfDay.fromDateTime(invite.expiresAt.toLocal()).format(context)}. Works once.',
                 ),
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 16, color: Color(0xFF91A7BA)),
+                style: const TextStyle(fontSize: 16, color: AppColors.muted),
               ),
               const SizedBox(height: 10),
               Row(
@@ -602,10 +604,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
                     'بس إذا المرافق عمل رمز من اللوحة وقرالك ياه.',
                     'Only if your caregiver made a code on the dashboard and read it to you.',
                   ),
-                  style: const TextStyle(
-                    fontSize: 15,
-                    color: Color(0xFF91A7BA),
-                  ),
+                  style: const TextStyle(fontSize: 15, color: AppColors.muted),
                 ),
                 children: [
                   Semantics(
@@ -655,7 +654,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
               ),
             for (final link in active)
               Card(
-                color: const Color(0xFF0D1A29),
+                color: AppColors.panel,
                 margin: const EdgeInsets.only(bottom: 14),
                 child: Padding(
                   padding: const EdgeInsets.all(14),
@@ -671,7 +670,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
                           link.caregiverEmail,
                           style: const TextStyle(
                             fontSize: 16,
-                            color: Color(0xFF91A7BA),
+                            color: AppColors.muted,
                           ),
                         ),
                       const SizedBox(height: 6),
@@ -679,7 +678,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
                         _permissionSummary(link.permissions),
                         style: const TextStyle(
                           fontSize: 16,
-                          color: Color(0xFFC9D6E2),
+                          color: AppColors.text,
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -693,7 +692,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
                         t('شيل هالمرافق', 'Revoke access'),
                         Icons.link_off,
                         () => _confirmRevoke(link),
-                        color: const Color(0xFF9F1D2C),
+                        color: AppColors.dangerStrong,
                       ),
                     ],
                   ),
@@ -742,7 +741,7 @@ class _LinkCaregiverScreenState extends State<LinkCaregiverScreen> {
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF9F1D2C),
+              backgroundColor: AppColors.dangerStrong,
             ),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: Text(t('شيله', 'Remove')),
@@ -830,7 +829,7 @@ class _PermissionsPageState extends State<_PermissionsPage> {
     ),
     subtitle: Text(
       subtitle,
-      style: const TextStyle(fontSize: 15, color: Color(0xFF91A7BA)),
+      style: const TextStyle(fontSize: 15, color: AppColors.muted),
     ),
     value: value,
     onChanged: enabled ? onChanged : null,
@@ -842,7 +841,7 @@ class _PermissionsPageState extends State<_PermissionsPage> {
     return Directionality(
       textDirection: widget.arabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
-        backgroundColor: const Color(0xFF07111F),
+        backgroundColor: AppColors.background,
         appBar: AppBar(
           title: Text(
             widget.approving
@@ -867,7 +866,7 @@ class _PermissionsPageState extends State<_PermissionsPage> {
             if (email.isNotEmpty)
               Text(
                 email,
-                style: const TextStyle(fontSize: 17, color: Color(0xFF91A7BA)),
+                style: const TextStyle(fontSize: 17, color: AppColors.muted),
               ),
             const SizedBox(height: 14),
             _switch(
@@ -963,7 +962,7 @@ class _PermissionsPageState extends State<_PermissionsPage> {
                 height: 62,
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF9F1D2C),
+                    backgroundColor: AppColors.dangerStrong,
                   ),
                   onPressed: () =>
                       Navigator.of(context).pop(_PermissionsPage.rejected),

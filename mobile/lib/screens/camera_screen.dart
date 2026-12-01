@@ -1,3 +1,5 @@
+import '../theme/app_theme.dart';
+
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -27,9 +29,14 @@ import '../services/voice_retry_budget.dart';
 import '../services/voice_turn_recovery.dart';
 import '../services/emergency_service.dart';
 import '../services/account_service.dart';
+import '../services/barge_in_listener.dart' show pcm16LoudLevel;
+import '../services/consent_answer.dart';
+import '../services/offline_speech_recognizer.dart'
+    show OfflineSpeechRecognizer;
 import '../services/assistant_cue.dart';
+import '../services/assistant_profile_service.dart';
+import '../services/voiceprint_service.dart';
 import '../services/caregiver_live_service.dart';
-import '../services/development_config_service.dart';
 import '../services/fall_detector.dart';
 import '../services/important_signs.dart';
 import '../services/weather_question.dart';
@@ -77,6 +84,7 @@ class _CameraScreenState extends State<CameraScreen>
   Timer? _freshnessTimer;
   Timer? _ocrTimeout;
   Timer? _handsFreeTimer;
+  Timer? _locationHintTimer;
   Timer? _connectionRecoveryTimer;
   late final Future<void> _preferencesReady;
 
@@ -92,6 +100,7 @@ class _CameraScreenState extends State<CameraScreen>
   bool _alertsMuted = false;
   bool _speechMuted = false;
   bool _cloudImageConsent = false;
+  bool _cloudArabicSpeech = false;
   bool _memoryEnabled = false;
   bool _semanticMemoryConsent = false;
   bool _protectedMediaConsent = false;
@@ -114,10 +123,16 @@ class _CameraScreenState extends State<CameraScreen>
   bool _offlineWakeUnavailable = false;
   bool _naturalVoiceEnabled = false;
   bool _signAnnouncementsEnabled = true;
+  bool _obstacleWarningsEnabled = true;
   int _signRepeatSeconds = 60;
   String _caregiverPhone = '';
   bool _fallCheckEnabled = false;
   bool _fallPromptOpen = false;
+  bool _consentPromptOpen = false;
+
+  /// While the fall check or the camera question is open, nothing else talks
+  /// or listens: no questions, alerts or signs.
+  bool get _exclusivePrompt => _fallPromptOpen || _consentPromptOpen;
   final FallMonitor _fallMonitor = FallMonitor();
   bool _sosOpen = false;
   final CaregiverLiveService _caregiverLive = CaregiverLiveService();
@@ -279,9 +294,11 @@ class _CameraScreenState extends State<CameraScreen>
     naturalVoiceEnabled: _naturalVoiceEnabled,
     handsFreeEnabled: _handsFreeEnabled,
     signAnnouncementsEnabled: _signAnnouncementsEnabled,
+    obstacleWarningsEnabled: _obstacleWarningsEnabled,
     signRepeatSeconds: _signRepeatSeconds,
     caregiverPhone: _caregiverPhone,
     fallCheckEnabled: _fallCheckEnabled,
+    cloudArabicSpeech: _cloudArabicSpeech,
   );
 
   Future<void> _loadAssistantPreferences() async {
@@ -296,10 +313,16 @@ class _CameraScreenState extends State<CameraScreen>
         _locationMemoryConsent = preferences.locationMemoryConsent;
         _dashboardLiveConsent = preferences.dashboardLiveConsent;
         _cloudImageConsent = preferences.cloudImageConsent;
+        _cloudArabicSpeech = preferences.cloudArabicSpeech;
+        OfflineSpeechRecognizer.cloudArabicSpeech = _cloudArabicSpeech;
         _naturalVoiceEnabled = preferences.naturalVoiceEnabled;
         speechService.naturalVoicePreferred = _naturalVoiceEnabled;
+        unawaited(_matchPhoneVoiceToNaturalVoice());
+        unawaited(_loadVoiceprint());
         _handsFreeEnabled = preferences.handsFreeEnabled;
         _signAnnouncementsEnabled = preferences.signAnnouncementsEnabled;
+        _obstacleWarningsEnabled = preferences.obstacleWarningsEnabled;
+        alertCoordinator.distanceWarningsActive = _obstacleWarningsEnabled;
         _signRepeatSeconds = preferences.signRepeatSeconds;
         _caregiverPhone = preferences.caregiverPhone;
         _caregiverPhoneController.text = preferences.caregiverPhone;
@@ -350,7 +373,23 @@ class _CameraScreenState extends State<CameraScreen>
         unawaited(_onCameraRequest(request));
     _caregiverLive.onCameraSharingChanged = _onCameraSharingChanged;
     _caregiverLive.start();
-    speechService.localCommandSpotter = keywordActivationService.spotInWav;
+    speechService.localCommandSpotter = (wav) =>
+        keywordActivationService.spotInWav(wav);
+    speechService.liveCommandListener =
+        keywordActivationService.openLiveListener;
+    speechService.onQuestionSpeechStarted = () {
+      if (!mounted || !_assistantActive || _exclusivePrompt) return;
+      final language = _speechLanguage == 'ar' || _speechLanguage == 'en'
+          ? _speechLanguage
+          : _lastInteractionLanguage;
+      voiceTrace('prefetch picture language=$language');
+      unawaited(
+        webRTCService.sendAssistantPrefetch(
+          language: language,
+          allowCloud: _cloudImageConsent,
+        ),
+      );
+    };
     if (AccountService.instance.openLinkAfterSignIn) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_caregiverLive.enabled) return;
@@ -464,7 +503,8 @@ class _CameraScreenState extends State<CameraScreen>
         session != _sessionId ||
         !_signAnnouncementsEnabled ||
         _speechMuted ||
-        _isStopping) {
+        _isStopping ||
+        _exclusivePrompt) {
       return;
     }
     if (_voiceSpeaking ||
@@ -493,6 +533,282 @@ class _CameraScreenState extends State<CameraScreen>
     await _speakAlertAndRearm(text, language);
   }
 
+  /// Obstacle and too-close warnings. A close obstacle (within about 1.2 m)
+  /// cuts into an answer that is playing; other warnings wait up to 2 s for
+  /// the conversation and are dropped after that (the backend repeats an
+  /// obstacle that gets closer).
+  Future<void> _announceVisionAlert(
+    VisionAlert alert,
+    int session, {
+    int attempt = 0,
+  }) async {
+    if (!mounted ||
+        session != _sessionId ||
+        _speechMuted ||
+        _isStopping ||
+        _exclusivePrompt) {
+      return;
+    }
+    if (!_obstacleWarningsEnabled && alert.kind != 'too_close') return;
+    final urgent =
+        alert.kind != 'too_close' &&
+        alert.distanceM != null &&
+        alert.distanceM! <= 1.2;
+    final userTalking =
+        speechService.userSpeaking ||
+        _voiceUnderstanding ||
+        _voiceState == VoiceInteractionState.transcribing ||
+        _voiceState == VoiceInteractionState.understanding ||
+        _liveTranscript.trim().isNotEmpty;
+    if (userTalking || (_voiceSpeaking && !urgent)) {
+      if (attempt >= 4) {
+        voiceTrace('alert ${alert.kind} dropped: conversation busy');
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      return _announceVisionAlert(alert, session, attempt: attempt + 1);
+    }
+    final language = _effectiveInterfaceLanguage;
+    voiceTrace(
+      'alert ${alert.kind} distance=${alert.distanceM ?? '-'} urgent=$urgent',
+    );
+    await _speakAlertAndRearm(alert.textFor(language), language);
+  }
+
+  /// Every minute, while memory location is allowed, the approximate
+  /// position goes to the session so automatic memories can say where they
+  /// were saved. Nothing is sent when the permission is off.
+  void _startLocationHints(int session) {
+    _locationHintTimer?.cancel();
+    Future<void> send() async {
+      if (!mounted ||
+          session != _sessionId ||
+          !_memoryEnabled ||
+          !_locationMemoryConsent) {
+        return;
+      }
+      try {
+        final location = await locationService.getApproximateLocation();
+        if (!mounted || session != _sessionId) return;
+        await webRTCService.sendLocationHint(
+          MemoryLocationCapture(
+            latitude: location.latitude,
+            longitude: location.longitude,
+            accuracyMeters: location.accuracyMeters,
+            acquiredAt: location.recordedAt,
+          ),
+        );
+      } catch (_) {
+        // No position now; the next minute tries again.
+      }
+    }
+
+    unawaited(send());
+    _locationHintTimer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => unawaited(send()),
+    );
+  }
+
+  /// The phone voice (used when the natural voice is unavailable) gets the
+  /// same gender as the natural voice, so it stays one male or one female
+  /// assistant.
+  Future<void> _matchPhoneVoiceToNaturalVoice() async {
+    try {
+      final service = AssistantProfileService();
+      final profile = await service.loadProfile();
+      final catalog = await service.loadVoices();
+      final voice = effectiveNaturalVoice(profile, catalog.voices);
+      speechService.phoneVoiceGender = voice?.gender;
+      voiceTrace('phone voice gender=${voice?.gender ?? 'default'}');
+    } catch (_) {
+      // Not signed in or offline: the phone keeps its default voice.
+    }
+  }
+
+  bool _voiceEnrolling = false;
+
+  /// A voice this loud during an answer is the person holding the phone.
+  static const double _ownerCloseVoiceDb = -45;
+
+  /// With a saved voiceprint, only the owner's voice interrupts an answer.
+  Future<void> _loadVoiceprint() async {
+    await VoiceprintService.instance.load();
+    _applySpeakerGate();
+  }
+
+  void _applySpeakerGate() {
+    final voiceprint = VoiceprintService.instance;
+    speechService.speakerGate = voiceprint.enrolled
+        ? (pcm) async {
+            // The person holding the phone speaks into it: much louder than
+            // someone talking nearby. The voice match alone could not tell
+            // them apart while an answer played (owner 0.08-0.25).
+            final loud = pcm16LoudLevel(pcm);
+            voiceTrace('bargein voice level=${loud.toStringAsFixed(1)}');
+            if (loud >= _ownerCloseVoiceDb) return true;
+            if (await voiceprint.isOwner(pcm)) return true;
+            // "Stop", "wait", "khalas" or "stop assistant" always get
+            // through: while an answer plays, the speaker's echo makes the
+            // voice match unreliable (the owner scored 0.08-0.25 on the
+            // TECNO, the same as other people).
+            final command = await keywordActivationService.spotInWav(
+              wavFromPcm16(pcm),
+              extra: interruptPhrases,
+            );
+            if (command == null) return false;
+            voiceTrace('bargein command "$command" let through');
+            return true;
+          }
+        : null;
+    // Only the owner's voice: with the answer lowered the voice match is
+    // reliable, so nothing else (loudness, "stop" from someone else) lets
+    // another person interrupt; and "start assistant" needs the owner's
+    // voice too. Too short to judge counts as not the owner.
+    Future<bool> ownerOnly(String what, Uint8List pcm) async {
+      final score = await voiceprint.similarity(pcm);
+      final owner = score != null && score >= VoiceprintService.threshold;
+      voiceTrace(
+        '$what voiceprint similarity=${score?.toStringAsFixed(2) ?? 'too short'} '
+        'owner=$owner',
+      );
+      return owner;
+    }
+
+    speechService.ownerVoiceGate = voiceprint.enrolled
+        ? (pcm) => ownerOnly('bargein', pcm)
+        : null;
+    keywordActivationService.startSpeakerGate = voiceprint.enrolled
+        ? (pcm) => ownerOnly('start', pcm)
+        : null;
+    speechService.questionSpeakerGate = voiceprint.enrolled
+        ? (pcm) => ownerOnly('question', pcm)
+        : null;
+    if (voiceprint.enrolled) unawaited(voiceprint.initialize());
+    voiceTrace('voiceprint gate=${voiceprint.enrolled}');
+    if (mounted) setState(() {});
+  }
+
+  /// Guided by voice: three short recordings make the owner's voiceprint.
+  Future<void> _enrollVoice() async {
+    if (_voiceEnrolling) return;
+    final language = _effectiveInterfaceLanguage;
+    final arabic = language == 'ar';
+    setState(() => _voiceEnrolling = true);
+    _handsFreeTimer?.cancel();
+    ++_voiceTurnId;
+    try {
+      await speechService.stopSpeaking();
+      await speechService.stopListening();
+    } catch (_) {}
+    final recordings = <Uint8List>[];
+    try {
+      for (var round = 0; round < 3; round++) {
+        await _sayNow(
+          round == 0
+              ? (arabic
+                    ? 'رح سجّل صوتك لحتى بس إنت تقدر تقطع الجواب. بعد الصفرة احكي جملة عادية لخمس ثواني، متل شو في قدامي أو كيف الطقس اليوم.'
+                    : 'I will record your voice so only you can interrupt my answers. After the beep, speak a normal sentence for five seconds, like what is in front of me or how is the weather today.')
+              : (arabic
+                    ? 'مرة كمان، بعد الصفرة.'
+                    : 'Once more, after the beep.'),
+          language,
+        );
+        await _cuePlayer.play(AssistantCueKind.started);
+        final recording = await VoiceprintService.instance.record(
+          const Duration(seconds: 5),
+        );
+        if (recording != null) recordings.add(recording);
+      }
+      final usable = await VoiceprintService.instance.enroll(recordings);
+      voiceTrace('voiceprint enrolled from $usable recordings');
+      _applySpeakerGate();
+      await _sayNow(
+        usable > 0
+            ? (arabic
+                  ? 'حفظت صوتك. هلق بس صوتك بيقطع الجواب.'
+                  : 'Your voice is saved. Now only your voice interrupts my answers.')
+            : (arabic
+                  ? 'ما قدرت سجّل صوتك. جرّب مرة تانية بمكان هادي.'
+                  : 'I could not record your voice. Try again somewhere quiet.'),
+        language,
+      );
+    } finally {
+      if (mounted) setState(() => _voiceEnrolling = false);
+      if (_assistantActive) {
+        _scheduleHandsFreeListening(const Duration(seconds: 1));
+      }
+    }
+  }
+
+  Future<void> _deleteVoiceprint() async {
+    await VoiceprintService.instance.delete();
+    _applySpeakerGate();
+  }
+
+  Widget _buildVoiceprintSettings() {
+    final arabic = _effectiveInterfaceLanguage == 'ar';
+    final enrolled = VoiceprintService.instance.enrolled;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            arabic ? 'التعرّف على صوتي' : 'Recognise my voice',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            enrolled
+                ? (arabic
+                      ? 'صوتك محفوظ: بس صوتك بيقطع الجواب، وأصوات الناس حواليك ما بتقطعه. الصوت محفوظ عالتلفون بس.'
+                      : 'Your voice is saved: only your voice interrupts an answer; people talking nearby do not. It stays on this phone only.')
+                : (arabic
+                      ? 'سجّل صوتك (تلات جمل قصيرة) لحتى ما حدا غيرك يقطع الجواب. الصوت بيبقى عالتلفون بس.'
+                      : 'Record your voice (three short sentences) so nobody else can interrupt an answer. It stays on this phone only.'),
+            style: const TextStyle(color: AppColors.muted, fontSize: 14),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: _voiceEnrolling
+                    ? null
+                    : () => unawaited(_enrollVoice()),
+                icon: const Icon(Icons.record_voice_over),
+                label: Text(
+                  _voiceEnrolling
+                      ? (arabic ? 'عم سجّل…' : 'Recording…')
+                      : enrolled
+                      ? (arabic ? 'سجّل صوتي من جديد' : 'Record my voice again')
+                      : (arabic ? 'سجّل صوتي' : 'Record my voice'),
+                ),
+              ),
+              if (enrolled)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: _voiceEnrolling
+                      ? null
+                      : () => unawaited(_deleteVoiceprint()),
+                  icon: const Icon(Icons.delete_outline),
+                  label: Text(arabic ? 'امسح صوتي' : 'Delete my voice'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _speakAlertAndRearm(String text, String language) async {
     _handsFreeTimer?.cancel();
     if (_voiceListening && mounted) {
@@ -505,7 +821,7 @@ class _CameraScreenState extends State<CameraScreen>
         _liveTranscript = '';
       });
     }
-    await speechService.speak(text, language: language);
+    await speechService.speak(text, language: language, cacheable: true);
     _scheduleHandsFreeListening(const Duration(milliseconds: 500));
   }
 
@@ -514,6 +830,7 @@ class _CameraScreenState extends State<CameraScreen>
   ]) {
     _handsFreeTimer?.cancel();
     if (!mounted ||
+        _exclusivePrompt ||
         _inCaregiverCall ||
         _incomingCallOpen ||
         !_appInForeground ||
@@ -529,6 +846,12 @@ class _CameraScreenState extends State<CameraScreen>
     _handsFreeTimer = Timer(delay, () {
       if (!mounted || !_handsFreeEnabled || _handsFreeArming) {
         voiceTrace('rearm skipped arming=$_handsFreeArming');
+        return;
+      }
+      // Listening stops any speech: wait for a warning or sign to finish
+      // (on the TECNO a wall warning was cut off by the next question turn).
+      if (speechService.isSpeaking) {
+        _scheduleHandsFreeListening(const Duration(milliseconds: 300));
         return;
       }
       voiceTrace(
@@ -640,6 +963,14 @@ class _CameraScreenState extends State<CameraScreen>
         'idle utterance ms=${DateTime.now().difference(started).inMilliseconds} '
         'action=${action?.name ?? 'none'} text="${text ?? ''}"',
       );
+      final startGate = keywordActivationService.startSpeakerGate;
+      if (action == VoiceCommandAction.startAssistant &&
+          startGate != null &&
+          wav.length > 44 &&
+          !await startGate(Uint8List.sublistView(wav, 44))) {
+        voiceTrace('idle start ignored: not the owner voice');
+        return;
+      }
       if (action == VoiceCommandAction.startAssistant &&
           mounted &&
           session == _sessionId &&
@@ -1129,7 +1460,11 @@ class _CameraScreenState extends State<CameraScreen>
   }) async {
     try {
       await speechService.stopListening();
-      await speechService.speak(message, language: _effectiveInterfaceLanguage);
+      await speechService.speak(
+        message,
+        language: _effectiveInterfaceLanguage,
+        cacheable: true,
+      );
     } catch (error) {
       debugPrint('Could not speak voice-input guidance.');
     } finally {
@@ -1193,6 +1528,7 @@ class _CameraScreenState extends State<CameraScreen>
     if (!mounted ||
         session != _sessionId ||
         turn != _voiceTurnId ||
+        _exclusivePrompt ||
         !_assistantActive ||
         !_connectionReady) {
       _finishVoiceTurn(session, turn, VoiceTurnOutcome.interrupted);
@@ -2055,6 +2391,12 @@ class _CameraScreenState extends State<CameraScreen>
     if (_spokenVoiceTurn == turn && _spokenVoiceSession == session) return;
     _spokenVoiceTurn = turn;
     _spokenVoiceSession = session;
+    // One voice at a time: a warning being spoken is finished first.
+    for (var waited = 0; speechService.isSpeaking && waited < 40; waited++) {
+      if (waited == 0) voiceTrace('answer waits for the warning to finish');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (!mounted || session != _sessionId || turn != _voiceTurnId) return;
     voiceTrace('speak answer turn=$turn natural=$_naturalVoiceEnabled');
     var outcome = VoiceTurnOutcome.completed;
     setState(() {
@@ -2104,7 +2446,24 @@ class _CameraScreenState extends State<CameraScreen>
     int session,
     int interruptedTurn,
   ) async {
-    if (!_isCurrentVoiceTurn(session, interruptedTurn)) return;
+    if (!_isCurrentVoiceTurn(session, interruptedTurn)) {
+      // Transcribing a barge-in takes a few seconds; meanwhile the watchdog
+      // or an alert may re-arm listening, which moves the turn on. The
+      // question is still the latest thing the person said: keep it unless
+      // a newer question is already being heard or answered.
+      final idleListening =
+          session == _sessionId &&
+          !_voiceSpeaking &&
+          !_voiceUnderstanding &&
+          _voiceState != VoiceInteractionState.transcribing &&
+          _liveTranscript.trim().isEmpty;
+      if (!idleListening) return;
+      voiceTrace('late barge-in question kept');
+      _handsFreeTimer?.cancel();
+      try {
+        await speechService.stopListening();
+      } catch (_) {}
+    }
     _releaseVoiceExplicitResponse(session, interruptedTurn);
     final replacementTurn = ++_voiceTurnId;
     if (!await _beginVoiceExplicitResponse(session, replacementTurn)) return;
@@ -2576,6 +2935,9 @@ class _CameraScreenState extends State<CameraScreen>
       unawaited(_persistAssistantPreferences());
       webRTCService.onImportantSign = (sign) =>
           unawaited(_announceImportantSign(sign, session));
+      webRTCService.onVisionAlert = (alert) =>
+          unawaited(_announceVisionAlert(alert, session));
+      _startLocationHints(session);
       unawaited(_applyImportantSignSettings());
       if (recovering) {
         final guidance = ConnectionRecoveryGuidance.forLanguage(
@@ -2586,6 +2948,7 @@ class _CameraScreenState extends State<CameraScreen>
         await _playAssistantCue(AssistantCueKind.started, session);
       }
       _caregiverLive.assistantActive = true;
+      _applyFallCheck();
       _scheduleHandsFreeListening(const Duration(milliseconds: 600));
     } catch (error) {
       if (!mounted || session != _sessionId) return;
@@ -2651,7 +3014,11 @@ class _CameraScreenState extends State<CameraScreen>
       explicitResponseLease = await alertCoordinator.beginExplicitResponse();
       await speechService.stopListening();
       if (!mounted || session != _sessionId || _speechMuted) return;
-      await speechService.speak(message, language: _effectiveInterfaceLanguage);
+      await speechService.speak(
+        message,
+        language: _effectiveInterfaceLanguage,
+        cacheable: true,
+      );
     } catch (_) {
       debugPrint('Status announcement unavailable.');
     } finally {
@@ -2803,6 +3170,8 @@ class _CameraScreenState extends State<CameraScreen>
 
     _voiceRetryBudget.reset();
     _handsFreeTimer?.cancel();
+    _locationHintTimer?.cancel();
+    _locationHintTimer = null;
     _cancelConnectionRecovery();
     final stopSession = ++_sessionId;
     voiceTrace('assistant stopping session=$stopSession');
@@ -2811,6 +3180,7 @@ class _CameraScreenState extends State<CameraScreen>
       unawaited(AccountService.instance.stopCameraSharing().catchError((_) {}));
     }
     _caregiverLive.assistantActive = false;
+    _fallMonitor.stop();
     ++_voiceTurnId;
     _ocrTimeout?.cancel();
     await alertCoordinator.cancelSession();
@@ -2987,7 +3357,7 @@ class _CameraScreenState extends State<CameraScreen>
             : (_assistantActive
                   ? 'Looking at what is in front of you…'
                   : 'Start the assistant to hear what is in front of you.'),
-        style: const TextStyle(color: Colors.white70, fontSize: 17),
+        style: const TextStyle(color: AppColors.text, fontSize: 17),
       );
     }
 
@@ -2999,20 +3369,20 @@ class _CameraScreenState extends State<CameraScreen>
         const Text(
           'Latest visual analysis',
           style: TextStyle(
-            color: Color(0xFF93C5FD),
+            color: AppColors.accent,
             fontWeight: FontWeight.w600,
           ),
         ),
         Text(
           'Frame age: ${age.isNegative ? 0 : age.inSeconds}s',
-          style: const TextStyle(color: Colors.white60, fontSize: 12),
+          style: const TextStyle(color: AppColors.muted, fontSize: 12),
         ),
         const SizedBox(height: 8),
         if (_latestScene == null) ...[
           const Text(
             'Door/path detail analysis is disabled, unavailable, or waiting. '
             'Local object detection continues.',
-            style: TextStyle(color: Colors.white60, fontSize: 12),
+            style: TextStyle(color: AppColors.muted, fontSize: 12),
           ),
           const SizedBox(height: 8),
         ],
@@ -3020,7 +3390,7 @@ class _CameraScreenState extends State<CameraScreen>
           Text(
             'Door: ${_latestScene!.doorState.replaceAll('_', ' ')} · '
             'Path: ${_latestScene!.pathState.replaceAll('_', ' ')}',
-            style: const TextStyle(color: Colors.white70, fontSize: 12),
+            style: const TextStyle(color: AppColors.text, fontSize: 12),
           ),
           const SizedBox(height: 8),
         ],
@@ -3031,14 +3401,14 @@ class _CameraScreenState extends State<CameraScreen>
                       'center-frame mask coverage ${(ground.centerPathCoverage * 100).round()}%. '
                       'This is not a crossing-safety assessment.'
                 : 'No supported road or sidewalk surface was identified by the configured segmentation model.',
-            style: const TextStyle(color: Colors.white60, fontSize: 12),
+            style: const TextStyle(color: AppColors.muted, fontSize: 12),
           ),
           const SizedBox(height: 8),
         ],
         if (result.objects.isEmpty)
           const Text(
             'No supported objects identified.',
-            style: TextStyle(color: Colors.white70),
+            style: TextStyle(color: AppColors.text),
           )
         else
           Wrap(
@@ -3064,7 +3434,7 @@ class _CameraScreenState extends State<CameraScreen>
                 ),
                 backgroundColor: tentative
                     ? const Color(0xFF78350F)
-                    : const Color(0xFF1E40AF),
+                    : AppColors.panelRaised,
                 labelStyle: const TextStyle(color: Colors.white),
                 side: BorderSide.none,
               );
@@ -3076,7 +3446,7 @@ class _CameraScreenState extends State<CameraScreen>
 
   Widget _buildOCRPanel() {
     return Material(
-      color: const Color(0xFF1E293B),
+      color: AppColors.panelRaised,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: Padding(
@@ -3107,15 +3477,12 @@ class _CameraScreenState extends State<CameraScreen>
               const SizedBox(height: 8),
               SelectableText(
                 _ocrText!.isEmpty ? 'No readable text found.' : _ocrText!,
-                style: const TextStyle(color: Colors.white70),
+                style: const TextStyle(color: AppColors.text),
               ),
             ],
             if (_ocrError != null) ...[
               const SizedBox(height: 8),
-              Text(
-                _ocrError!,
-                style: const TextStyle(color: Color(0xFFFCA5A5)),
-              ),
+              Text(_ocrError!, style: const TextStyle(color: AppColors.danger)),
             ],
           ],
         ),
@@ -3138,7 +3505,7 @@ class _CameraScreenState extends State<CameraScreen>
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
+        color: AppColors.panelRaised,
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
@@ -3155,7 +3522,7 @@ class _CameraScreenState extends State<CameraScreen>
             liveRegion: true,
             child: Text(
               _voiceStatus,
-              style: const TextStyle(color: Color(0xFF93C5FD)),
+              style: const TextStyle(color: AppColors.accent),
             ),
           ),
           const SizedBox(height: 8),
@@ -3189,7 +3556,7 @@ class _CameraScreenState extends State<CameraScreen>
                 label: 'Recognized question: $visibleTranscript',
                 child: Text(
                   'Heard: $visibleTranscript',
-                  style: const TextStyle(color: Colors.white70),
+                  style: const TextStyle(color: AppColors.text),
                 ),
               ),
             ),
@@ -3205,7 +3572,7 @@ class _CameraScreenState extends State<CameraScreen>
                 label: 'Assistant answer: $_lastVoiceAnswer',
                 child: Text(
                   'Answer: $_lastVoiceAnswer',
-                  style: const TextStyle(color: Colors.white70),
+                  style: const TextStyle(color: AppColors.text),
                 ),
               ),
             ),
@@ -3220,22 +3587,19 @@ class _CameraScreenState extends State<CameraScreen>
                   : _lastAnswerSource!.startsWith('memory:')
                   ? 'Evidence: text-matched past observation'
                   : 'Evidence: local camera object analysis',
-              style: const TextStyle(color: Colors.white54, fontSize: 11),
+              style: const TextStyle(color: AppColors.muted, fontSize: 11),
             ),
           ],
           if (_assistantNotice != null) ...[
             const SizedBox(height: 4),
             Text(
               _assistantNotice!,
-              style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 11),
+              style: const TextStyle(color: AppColors.amber, fontSize: 11),
             ),
           ],
           if (_voiceError != null) ...[
             const SizedBox(height: 6),
-            Text(
-              _voiceError!,
-              style: const TextStyle(color: Color(0xFFFCA5A5)),
-            ),
+            Text(_voiceError!, style: const TextStyle(color: AppColors.danger)),
           ],
           const SizedBox(height: 10),
           TextField(
@@ -3251,8 +3615,8 @@ class _CameraScreenState extends State<CameraScreen>
               hintText: rightToLeft
                   ? 'مثال: ماذا ترى؟'
                   : 'Example: What can you see?',
-              labelStyle: const TextStyle(color: Colors.white70),
-              hintStyle: const TextStyle(color: Colors.white38),
+              labelStyle: const TextStyle(color: AppColors.text),
+              hintStyle: const TextStyle(color: AppColors.muted),
               suffixIcon: IconButton(
                 tooltip: 'Send typed question',
                 onPressed:
@@ -3300,7 +3664,7 @@ class _CameraScreenState extends State<CameraScreen>
     final location = _currentLocation;
 
     return Material(
-      color: const Color(0xFF1E293B),
+      color: AppColors.panelRaised,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: Padding(
@@ -3324,7 +3688,7 @@ class _CameraScreenState extends State<CameraScreen>
               ),
               subtitle: const Text(
                 'Off by default. Requests one fresh location only when you explicitly save a memory; no background tracking.',
-                style: TextStyle(color: Colors.white60, fontSize: 15),
+                style: TextStyle(color: AppColors.muted, fontSize: 15),
               ),
               value: _locationMemoryConsent,
               onChanged: _memoryEnabled && !_memoryBusy && !_locationLoading
@@ -3334,7 +3698,7 @@ class _CameraScreenState extends State<CameraScreen>
             if (location == null)
               const Text(
                 'Location stays off until you request it.',
-                style: TextStyle(color: Colors.white70),
+                style: TextStyle(color: AppColors.text),
               )
             else ...[
               SelectableText(
@@ -3342,7 +3706,7 @@ class _CameraScreenState extends State<CameraScreen>
                 'Longitude: ${location.longitude.toStringAsFixed(6)}\n'
                 'Estimated accuracy: ${location.accuracyMeters.toStringAsFixed(0)} m\n'
                 'Acquired: ${location.recordedAt.toLocal()}',
-                style: const TextStyle(color: Colors.white70),
+                style: const TextStyle(color: AppColors.text),
               ),
               TextButton(
                 onPressed: _clearLocation,
@@ -3352,7 +3716,7 @@ class _CameraScreenState extends State<CameraScreen>
             if (_locationError != null)
               Text(
                 _locationError!,
-                style: const TextStyle(color: Color(0xFFFCA5A5)),
+                style: const TextStyle(color: AppColors.danger),
               ),
             OutlinedButton.icon(
               onPressed: _locationLoading ? null : _getLocation,
@@ -3379,7 +3743,7 @@ class _CameraScreenState extends State<CameraScreen>
               _locationMemoryConsent
                   ? 'The displayed point is local. A new point is requested and sent only with an explicit memory save.'
                   : 'Get My Location only displays a point on this device; it is not uploaded or saved.',
-              style: TextStyle(color: Colors.white60, fontSize: 14),
+              style: TextStyle(color: AppColors.muted, fontSize: 14),
             ),
           ],
         ),
@@ -3389,7 +3753,7 @@ class _CameraScreenState extends State<CameraScreen>
 
   Widget _buildMemoryPanel() {
     return Material(
-      color: const Color(0xFF1E293B),
+      color: AppColors.panelRaised,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: Padding(
@@ -3407,14 +3771,14 @@ class _CameraScreenState extends State<CameraScreen>
             const SizedBox(height: 6),
             Text(
               _memoryStatus,
-              style: const TextStyle(color: Colors.white70, fontSize: 15),
+              style: const TextStyle(color: AppColors.text, fontSize: 15),
             ),
             if (_memoryConfiguration != null) ...[
               const SizedBox(height: 4),
               Text(
                 'Backend storage: ${_memoryConfiguration!.storage} · '
                 'semantic server: ${_memoryConfiguration!.semanticServerEnabled ? 'enabled' : 'disabled'}',
-                style: const TextStyle(color: Colors.white54, fontSize: 14),
+                style: const TextStyle(color: AppColors.muted, fontSize: 14),
               ),
             ],
             if (_lastSavedMemory != null) ...[
@@ -3422,7 +3786,7 @@ class _CameraScreenState extends State<CameraScreen>
               Text(
                 'Last saved: ${_lastSavedMemory!.summary}\n'
                 '${_lastSavedMemory!.createdAt.toLocal()} · ${_lastSavedMemory!.source}',
-                style: const TextStyle(color: Color(0xFFA7F3D0), fontSize: 14),
+                style: const TextStyle(color: AppColors.accent, fontSize: 14),
               ),
             ],
             if (_lastMemorySearch != null) ...[
@@ -3432,18 +3796,18 @@ class _CameraScreenState extends State<CameraScreen>
                     ? 'Last retrieval: no match (${_lastMemorySearch!.mode}).'
                     : 'Last retrieval (${_lastMemorySearch!.mode}): '
                           '${_lastMemorySearch!.items.first.summary}',
-                style: const TextStyle(color: Color(0xFFBFDBFE), fontSize: 14),
+                style: const TextStyle(color: AppColors.accent, fontSize: 14),
               ),
             ],
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
               title: const Text(
                 'Save observation metadata',
-                style: TextStyle(color: Colors.white70, fontSize: 16),
+                style: TextStyle(color: AppColors.text, fontSize: 16),
               ),
               subtitle: const Text(
                 'Saved locally and applied on the next connection. Stores labels, text and timestamps with 30-day retention; raw camera images are not saved.',
-                style: TextStyle(color: Colors.white54, fontSize: 14),
+                style: TextStyle(color: AppColors.muted, fontSize: 14),
               ),
               value: _memoryEnabled,
               onChanged: !_memoryBusy
@@ -3464,11 +3828,11 @@ class _CameraScreenState extends State<CameraScreen>
               contentPadding: EdgeInsets.zero,
               title: const Text(
                 'Enable semantic memory',
-                style: TextStyle(color: Colors.white70, fontSize: 16),
+                style: TextStyle(color: AppColors.text, fontSize: 16),
               ),
               subtitle: const Text(
                 'Off by default and saved only after you choose it. Uses the configured local multilingual model when available. Gemini receives only derived text and queries when explicitly configured; camera images are never sent for embeddings.',
-                style: TextStyle(color: Colors.white54, fontSize: 14),
+                style: TextStyle(color: AppColors.muted, fontSize: 14),
               ),
               value: _semanticMemoryConsent,
               onChanged: _memoryEnabled && !_memoryBusy
@@ -3487,7 +3851,7 @@ class _CameraScreenState extends State<CameraScreen>
             ),
             const Text(
               'Ask “What did I see earlier?” or “Where did I last see my backpack?” to search.',
-              style: TextStyle(color: Colors.white54, fontSize: 14),
+              style: TextStyle(color: AppColors.muted, fontSize: 14),
             ),
           ],
         ),
@@ -3501,7 +3865,7 @@ class _CameraScreenState extends State<CameraScreen>
     String? description,
   }) {
     return Material(
-      color: const Color(0xFF1E293B),
+      color: AppColors.panelRaised,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: const BorderSide(color: Colors.white12),
@@ -3525,7 +3889,7 @@ class _CameraScreenState extends State<CameraScreen>
             ),
             if (description != null) ...[
               const SizedBox(height: 4),
-              Text(description, style: const TextStyle(color: Colors.white60)),
+              Text(description, style: const TextStyle(color: AppColors.muted)),
             ],
             const SizedBox(height: 8),
             ...children,
@@ -3551,7 +3915,7 @@ class _CameraScreenState extends State<CameraScreen>
       label:
           'Memory from ${item.createdAt.toLocal()}. ${item.summary}. $locationText',
       child: Card(
-        color: const Color(0xFF0F172A),
+        color: AppColors.panel,
         child: Padding(
           padding: const EdgeInsets.all(10),
           child: Column(
@@ -3559,14 +3923,14 @@ class _CameraScreenState extends State<CameraScreen>
             children: [
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.history, color: Color(0xFF93C5FD)),
+                leading: const Icon(Icons.history, color: AppColors.accent),
                 title: Text(
                   item.summary,
                   style: const TextStyle(color: Colors.white),
                 ),
                 subtitle: Text(
                   '${item.createdAt.toLocal()} · ${item.source}\n$locationText',
-                  style: const TextStyle(color: Colors.white60),
+                  style: const TextStyle(color: AppColors.muted),
                 ),
               ),
               Wrap(
@@ -3612,7 +3976,7 @@ class _CameraScreenState extends State<CameraScreen>
               contentPadding: EdgeInsets.zero,
               leading: const Icon(
                 Icons.bookmark_added,
-                color: Color(0xFF86EFAC),
+                color: AppColors.accent,
               ),
               title: Text(
                 _lastSavedMemory!.summary,
@@ -3620,7 +3984,7 @@ class _CameraScreenState extends State<CameraScreen>
               ),
               subtitle: Text(
                 '${_lastSavedMemory!.createdAt.toLocal()} · ${_lastSavedMemory!.source}',
-                style: const TextStyle(color: Colors.white60),
+                style: const TextStyle(color: AppColors.muted),
               ),
             ),
           ),
@@ -3629,14 +3993,14 @@ class _CameraScreenState extends State<CameraScreen>
             padding: EdgeInsets.symmetric(vertical: 18),
             child: Text(
               'No saved observation has been received in this session. Ask “What did I see earlier?” to search your persistent memories.',
-              style: TextStyle(color: Colors.white70),
+              style: TextStyle(color: AppColors.text),
             ),
           ),
         for (final item in items) _buildMemoryResultItem(item),
         if (_lastMemorySearch != null)
           Text(
             'Last search used ${_lastMemorySearch!.mode} retrieval.',
-            style: const TextStyle(color: Color(0xFFBFDBFE)),
+            style: const TextStyle(color: AppColors.accent),
           ),
         const SizedBox(height: 8),
         ElevatedButton.icon(
@@ -3665,7 +4029,7 @@ class _CameraScreenState extends State<CameraScreen>
       children: [
         DropdownButtonFormField<String>(
           initialValue: _speechLanguage,
-          dropdownColor: const Color(0xFF1E293B),
+          dropdownColor: AppColors.panelRaised,
           style: const TextStyle(color: Colors.white),
           decoration: const InputDecoration(
             labelText: 'Conversation language',
@@ -3708,7 +4072,7 @@ class _CameraScreenState extends State<CameraScreen>
           liveRegion: true,
           child: Text(
             _privacyStatus,
-            style: const TextStyle(color: Color(0xFFBFDBFE)),
+            style: const TextStyle(color: AppColors.accent),
           ),
         ),
         SwitchListTile.adaptive(
@@ -3719,7 +4083,7 @@ class _CameraScreenState extends State<CameraScreen>
           ),
           subtitle: const Text(
             'Your saved choice is verified against the server on connection. Faces and detected people are anonymized before storage; failure stores no image.',
-            style: TextStyle(color: Colors.white60),
+            style: TextStyle(color: AppColors.muted),
           ),
           value: _protectedMediaConsent,
           onChanged: _memoryEnabled && !_memoryBusy
@@ -3737,10 +4101,27 @@ class _CameraScreenState extends State<CameraScreen>
           ),
           subtitle: const Text(
             'Off by default and saved only after you choose it. Sends one current frame only after you ask and the provider is configured.',
-            style: TextStyle(color: Colors.white60),
+            style: TextStyle(color: AppColors.muted),
           ),
           value: _cloudImageConsent,
           onChanged: (value) => unawaited(_setCloudImageConsent(value)),
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text(
+            'Better speech recognition (ElevenLabs)',
+            style: TextStyle(color: Colors.white),
+          ),
+          subtitle: const Text(
+            'Off by default. Your spoken questions (Arabic and English) are sent to ElevenLabs to be written down: far fewer Arabic mistakes. Start/stop words stay on the phone. If it fails, the local Whisper is used.',
+            style: TextStyle(color: AppColors.muted),
+          ),
+          value: _cloudArabicSpeech,
+          onChanged: (value) {
+            setState(() => _cloudArabicSpeech = value);
+            OfflineSpeechRecognizer.cloudArabicSpeech = value;
+            unawaited(_persistAssistantPreferences());
+          },
         ),
       ],
     );
@@ -3759,7 +4140,7 @@ class _CameraScreenState extends State<CameraScreen>
           ),
           subtitle: const Text(
             'Off by default. Your choice is saved, but frames are available only while the assistant is connected and are never saved by the dashboard.',
-            style: TextStyle(color: Colors.white60),
+            style: TextStyle(color: AppColors.muted),
           ),
           value: _dashboardLiveConsent,
           onChanged: !_dashboardLiveBusy
@@ -3783,7 +4164,7 @@ class _CameraScreenState extends State<CameraScreen>
           ),
           subtitle: const Text(
             'Listen for assistant commands and questions while MMDB Vision is open in the foreground.',
-            style: TextStyle(color: Colors.white60),
+            style: TextStyle(color: AppColors.muted),
           ),
           value: _handsFreeEnabled,
           onChanged: (value) => unawaited(_setHandsFreeEnabled(value)),
@@ -3804,8 +4185,8 @@ class _CameraScreenState extends State<CameraScreen>
           decoration: const InputDecoration(
             labelText: 'Caregiver phone for SOS',
             helperText: 'SOS opens a message to this number; you press Send.',
-            labelStyle: TextStyle(color: Colors.white70),
-            helperStyle: TextStyle(color: Colors.white54),
+            labelStyle: TextStyle(color: AppColors.text),
+            helperStyle: TextStyle(color: AppColors.muted),
           ),
           onChanged: (value) {
             _caregiverPhone = value.trim();
@@ -3819,11 +4200,12 @@ class _CameraScreenState extends State<CameraScreen>
             style: TextStyle(color: Colors.white),
           ),
           subtitle: const Text(
-            'Uses the motion sensor while the app is open. Not medical-grade '
-            'and not tested on real falls. If you do not answer within 30 '
-            'seconds, your linked caregivers get an alert. It never calls '
-            'emergency services by itself.',
-            style: TextStyle(color: Colors.white60),
+            'Uses the motion sensor while the app is open: a dropped phone, '
+            'or the phone going down to the floor and staying there, asks '
+            '"Are you okay?". If you do not answer within 30 seconds, your '
+            'linked caregivers get an alert. Not medical-grade; it never '
+            'calls emergency services by itself.',
+            style: TextStyle(color: AppColors.muted),
           ),
           value: _fallCheckEnabled,
           onChanged: (value) {
@@ -3832,18 +4214,30 @@ class _CameraScreenState extends State<CameraScreen>
             unawaited(_persistAssistantPreferences());
           },
         ),
-        if (localDevelopmentBuild)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
-              onPressed: () => unawaited(_onSuspectedFall(simulated: true)),
-              icon: const Icon(Icons.science_outlined),
-              label: const Text(
-                'Developer test: simulate a fall (sends nothing, calls nobody)',
-              ),
-            ),
+        _buildVoiceprintSettings(),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: Text(
+            _effectiveInterfaceLanguage == 'ar'
+                ? 'نبّهني من العوائق قدامي'
+                : 'Warn me about obstacles ahead',
+            style: const TextStyle(color: Colors.white),
           ),
+          subtitle: Text(
+            _effectiveInterfaceLanguage == 'ar'
+                ? 'كراسي، طاولات، أشخاص، أبواب وحيطان قدامك، مع المسافة التقريبية. المسافات تقديرية، ما تعتمد عليها للأمان.'
+                : 'Chairs, tables, people, doors and walls ahead, with an '
+                      'approximate distance. Distances are estimates; do not '
+                      'rely on them for safety.',
+            style: const TextStyle(color: AppColors.muted),
+          ),
+          value: _obstacleWarningsEnabled,
+          onChanged: (value) {
+            setState(() => _obstacleWarningsEnabled = value);
+            alertCoordinator.distanceWarningsActive = value;
+            unawaited(_persistAssistantPreferences());
+          },
+        ),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
           title: const Text(
@@ -3854,7 +4248,7 @@ class _CameraScreenState extends State<CameraScreen>
             'Exit, entrance, no entry, stop and caution signs written in '
             'Arabic or English. Not every sign can be read; do not rely on '
             'it for safety.',
-            style: TextStyle(color: Colors.white60),
+            style: TextStyle(color: AppColors.muted),
           ),
           value: _signAnnouncementsEnabled,
           onChanged: (value) =>
@@ -3869,7 +4263,7 @@ class _CameraScreenState extends State<CameraScreen>
             ),
             trailing: DropdownButton<int>(
               value: _signRepeatSeconds,
-              dropdownColor: const Color(0xFF1E293B),
+              dropdownColor: AppColors.panelRaised,
               style: const TextStyle(color: Colors.white),
               items: [
                 for (final seconds in importantSignRepeatChoices)
@@ -3905,7 +4299,7 @@ class _CameraScreenState extends State<CameraScreen>
           ),
           subtitle: const Text(
             'Answers remain visible while audio is muted.',
-            style: TextStyle(color: Colors.white60),
+            style: TextStyle(color: AppColors.muted),
           ),
           value: _speechMuted,
           onChanged: (value) => unawaited(_setSpeechMuted(value)),
@@ -3924,22 +4318,22 @@ class _CameraScreenState extends State<CameraScreen>
               ? 'الاستماع على التلفون مش متوفر؛ عم استعمل التعرّف على الكلام بس.'
               : 'On-phone listening is unavailable; using speech recognition only.');
     return Card(
-      color: const Color(0xFF111827),
+      color: AppColors.panel,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
-          collapsedIconColor: Colors.white70,
-          iconColor: Colors.white70,
+          collapsedIconColor: AppColors.text,
+          iconColor: AppColors.text,
           title: Text(
             arabic ? 'معلومات تقنية' : 'Technical details',
-            style: const TextStyle(color: Colors.white70, fontSize: 17),
+            style: const TextStyle(color: AppColors.text, fontSize: 17),
           ),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           children: [
             Text(
               wake,
-              style: const TextStyle(color: Colors.white70, fontSize: 15),
+              style: const TextStyle(color: AppColors.text, fontSize: 15),
             ),
             const SizedBox(height: 12),
             _buildDetectionPanel(),
@@ -3957,7 +4351,7 @@ class _CameraScreenState extends State<CameraScreen>
           SliverAppBar(
             pinned: true,
             automaticallyImplyLeading: false,
-            backgroundColor: const Color(0xFF0F172A),
+            backgroundColor: AppColors.panel,
             foregroundColor: Colors.white,
             title: Text(_ui.memoriesTab),
           ),
@@ -4000,7 +4394,7 @@ class _CameraScreenState extends State<CameraScreen>
           SliverAppBar(
             pinned: true,
             automaticallyImplyLeading: false,
-            backgroundColor: const Color(0xFF0F172A),
+            backgroundColor: AppColors.panel,
             foregroundColor: Colors.white,
             title: Text(_ui.settingsTab),
           ),
@@ -4012,13 +4406,13 @@ class _CameraScreenState extends State<CameraScreen>
                   Semantics(
                     liveRegion: true,
                     child: Material(
-                      color: const Color(0xFF1E3A5F),
+                      color: AppColors.panelRaised,
                       borderRadius: BorderRadius.circular(12),
                       child: Padding(
                         padding: const EdgeInsets.all(12),
                         child: Text(
                           _assistantNotice!,
-                          style: const TextStyle(color: Color(0xFFDBEAFE)),
+                          style: const TextStyle(color: AppColors.text),
                         ),
                       ),
                     ),
@@ -4060,7 +4454,7 @@ class _CameraScreenState extends State<CameraScreen>
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: const Color(0xFF1E293B),
+              color: AppColors.panelRaised,
               borderRadius: BorderRadius.circular(16),
             ),
             child: _buildDetectionPanel(),
@@ -4081,7 +4475,7 @@ class _CameraScreenState extends State<CameraScreen>
       height: 64,
       child: FilledButton.icon(
         style: FilledButton.styleFrom(
-          backgroundColor: const Color(0xFFB91C1C),
+          backgroundColor: AppColors.dangerStrong,
           foregroundColor: Colors.white,
           textStyle: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
         ),
@@ -4096,8 +4490,12 @@ class _CameraScreenState extends State<CameraScreen>
   /// the SMS composer to the caregiver with an approximate map link. Calls
   /// only open the dialer; nothing is dialled or sent automatically.
   void _applyFallCheck() {
-    if (_fallCheckEnabled) {
-      _fallMonitor.start(() => unawaited(_onSuspectedFall()));
+    // Only while the assistant (and its camera) is running.
+    if (_fallCheckEnabled && _assistantActive) {
+      _fallMonitor.start((kind) {
+        voiceTrace('fall detected kind=$kind');
+        unawaited(_onSuspectedFall());
+      });
     } else {
       _fallMonitor.stop();
     }
@@ -4112,22 +4510,34 @@ class _CameraScreenState extends State<CameraScreen>
     if (!mounted || _fallPromptOpen || _sosOpen || _inCaregiverCall) return;
     _fallPromptOpen = true;
     _handsFreeTimer?.cancel();
+    // Drop the question or answer in progress: until this is answered the
+    // assistant only asks and listens for the answer.
+    ++_voiceTurnId;
     final language = _effectiveInterfaceLanguage;
     final arabic = language == 'ar';
     voiceTrace('fall suspected${simulated ? ' (simulation)' : ''}');
     try {
       await speechService.stopSpeaking();
       await speechService.stopListening();
+      await keywordActivationService.stop();
     } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _voiceState = VoiceInteractionState.idle;
+        _liveTranscript = '';
+      });
+    }
+    final name = (AccountService.instance.account?.displayName ?? '')
+        .trim()
+        .split(RegExp(r'\s+'))
+        .first;
     await _cuePlayer.play(AssistantCueKind.stopped);
-    unawaited(
-      _sayNow(
-        (simulated ? (arabic ? 'تجربة. ' : 'Test. ') : '') +
-            (arabic
-                ? 'حسّيت إنك يمكن وقعت. إنت منيح؟ اضغط أنا منيح. إذا ما جاوبت خلال تلاتين ثانية ببعت تنبيه للمسؤولين عنك.'
-                : 'It looks like you may have fallen. Are you okay? Press I am okay. If you do not answer in 30 seconds I will alert your caregivers.'),
-        language,
-      ),
+    final prompt = _sayNow(
+      (simulated ? (arabic ? 'تجربة. ' : 'Test. ') : '') +
+          (arabic
+              ? '${name.isEmpty ? '' : '$name، '}إنت منيح؟ حسّيت إنك يمكن وقعت. قول أنا منيح، أو قول ساعدوني.'
+              : '${name.isEmpty ? '' : '$name, '}are you okay? It looks like you may have fallen. Say I am okay, or say help.'),
+      language,
     );
     if (!mounted) {
       _fallPromptOpen = false;
@@ -4135,11 +4545,86 @@ class _CameraScreenState extends State<CameraScreen>
     }
     var remaining = 30;
     Timer? countdown;
+    BuildContext? fallDialogContext;
+    var fallClosed = false;
+
+    // The person cannot see the buttons: listen for the answer too, the way
+    // the wake word is heard. The on-phone keyword model hears "I am okay",
+    // "I'm fine", "help (me)" at once; any other short answer (Arabic
+    // "أنا منيح", "ساعدوني") is transcribed and matched.
+    Future<void> listenForAnswer() async {
+      await prompt;
+      final answered = Completer<String>();
+      void answer(String choice, String how) {
+        voiceTrace('fall voice $how choice=$choice');
+        if (answered.isCompleted || fallClosed) return;
+        answered.complete(choice);
+      }
+
+      final deadline = DateTime.now().add(const Duration(seconds: 28));
+      var asked = 1;
+      while (!fallClosed && mounted && DateTime.now().isBefore(deadline)) {
+        try {
+          await keywordActivationService.start(
+            extra: fallAnswerPhrases,
+            onKeyword: (keyword) {
+              if (keyword == 'ok' || keyword == 'help') {
+                answer(keyword, 'keyword');
+              }
+            },
+            onUtterance: (wav) async {
+              String? heard;
+              try {
+                heard = await speechService.transcribeCommand(
+                  wav,
+                  language: language,
+                );
+              } catch (_) {
+                // Server unreachable for a moment: keep listening.
+                return;
+              }
+              final choice = fallVoiceChoice(heard ?? '');
+              voiceTrace(
+                'fall voice heard="${heard ?? ''}" choice=${choice ?? '-'}',
+              );
+              if (choice != null) answer(choice, 'transcribed');
+            },
+          );
+        } catch (_) {
+          // No microphone: the countdown still alerts caregivers.
+          return;
+        }
+        final choice = await answered.future
+            .timeout(const Duration(seconds: 10), onTimeout: () => '')
+            .whenComplete(() => keywordActivationService.stop());
+        if (fallClosed || !mounted) return;
+        final dialog = fallDialogContext;
+        if (choice.isNotEmpty && dialog != null && dialog.mounted) {
+          fallClosed = true;
+          Navigator.of(dialog).pop(choice);
+          return;
+        }
+        // No clear answer yet: ask again, by name.
+        if (asked++ < 3 && DateTime.now().isBefore(deadline)) {
+          await _sayNow(
+            arabic
+                ? '${name.isEmpty ? '' : '$name، '}إنت منيح؟ قول أنا منيح أو ساعدوني.'
+                : '${name.isEmpty ? '' : '$name, '}are you okay? Say I am okay, or help.',
+            language,
+          );
+        }
+      }
+    }
+
     final choice = await showDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) {
+          if (fallDialogContext == null) {
+            fallDialogContext = dialogContext;
+            unawaited(listenForAnswer());
+          }
           countdown ??= Timer.periodic(const Duration(seconds: 1), (timer) {
             remaining--;
             if (remaining <= 0) {
@@ -4152,7 +4637,7 @@ class _CameraScreenState extends State<CameraScreen>
           return PopScope(
             canPop: false,
             child: AlertDialog(
-              backgroundColor: const Color(0xFF1E293B),
+              backgroundColor: AppColors.panelRaised,
               title: Semantics(
                 liveRegion: true,
                 child: Text(
@@ -4194,6 +4679,11 @@ class _CameraScreenState extends State<CameraScreen>
       ),
     );
     countdown?.cancel();
+    fallClosed = true;
+    try {
+      await keywordActivationService.stop();
+      await speechService.stopListening();
+    } catch (_) {}
     _fallPromptOpen = false;
     voiceTrace('fall prompt answered=${choice ?? 'none'}');
     switch (fallFollowUp(
@@ -4286,7 +4776,7 @@ class _CameraScreenState extends State<CameraScreen>
 
   Future<void> _sayNow(String message, String language) async {
     try {
-      await speechService.speak(message, language: language);
+      await speechService.speak(message, language: language, cacheable: true);
     } catch (_) {}
   }
 
@@ -4526,7 +5016,7 @@ class _CameraScreenState extends State<CameraScreen>
   /// on: when the assistant is off the request is declined and the
   /// dashboard says the camera is off. A red bar with Stop stays on screen.
   Future<void> _onCameraRequest(CameraRequest request) async {
-    if (!mounted || _cameraRequestOpen) return;
+    if (!mounted || _cameraRequestOpen || _fallPromptOpen) return;
     if (!_assistantActive) {
       voiceTrace('camera share requested while camera off (declined)');
       unawaited(
@@ -4539,24 +5029,184 @@ class _CameraScreenState extends State<CameraScreen>
     _cameraRequestOpen = true;
     final language = _effectiveInterfaceLanguage;
     final arabic = language == 'ar';
-    final name = request.caregiverName;
-    voiceTrace('camera share requested (auto-accept)');
+    final name = request.caregiverName.trim().isEmpty
+        ? (arabic ? 'المرافق' : 'Your caregiver')
+        : request.caregiverName.trim();
+    voiceTrace('camera share requested (asking)');
+    final accepted = await _askCameraConsent(name, language);
+    voiceTrace('camera share answered=${accepted ? 'yes' : 'no'}');
     try {
       await AccountService.instance.answerCameraRequest(
         request.caregiverId,
-        true,
+        accepted,
       );
     } catch (_) {
       _cameraRequestOpen = false;
+      _scheduleHandsFreeListening(const Duration(seconds: 1));
       return;
     }
-    await _cuePlayer.play(AssistantCueKind.started);
-    await _sayNow(
-      arabic ? '$name عم يشوف الكاميرا هلق.' : '$name can see your camera now.',
-      language,
-    );
+    if (accepted) {
+      await _cuePlayer.play(AssistantCueKind.started);
+      await _sayNow(
+        arabic
+            ? '$name عم يشوف الكاميرا هلق. قول وقّف المشاركة أو اضغط الزر الأحمر لتوقّفها.'
+            : '$name can see your camera now. Press the red Stop sharing button to end it.',
+        language,
+      );
+      unawaited(_caregiverLive.refreshNow());
+    } else {
+      await _sayNow(
+        arabic
+            ? 'تمام، ما شاركت الكاميرا مع $name.'
+            : 'Okay, your camera was not shared with $name.',
+        language,
+      );
+    }
     _cameraRequestOpen = false;
-    unawaited(_caregiverLive.refreshNow());
+    _scheduleHandsFreeListening(const Duration(seconds: 1));
+  }
+
+  /// Asks out loud and on screen whether [name] may see the camera. The
+  /// answer is heard like the wake word ("yes", "I accept", "no", "not now")
+  /// or, for Arabic and other words, transcribed. No answer in 30 s is no.
+  Future<bool> _askCameraConsent(String name, String language) async {
+    final arabic = language == 'ar';
+    _consentPromptOpen = true;
+    _handsFreeTimer?.cancel();
+    ++_voiceTurnId;
+    try {
+      await speechService.stopSpeaking();
+      await speechService.stopListening();
+      await keywordActivationService.stop();
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _voiceState = VoiceInteractionState.idle;
+        _liveTranscript = '';
+      });
+    }
+    final question = arabic
+        ? '$name بدو يشوف الكاميرا. بتقبل؟ قول إيه أو لأ.'
+        : '$name wants to see your camera. Do you accept? Say yes, or say no.';
+    BuildContext? dialogContext;
+    var closed = false;
+    final answered = Completer<bool>();
+    void answer(bool yes, String how) {
+      voiceTrace('camera consent $how ${yes ? 'yes' : 'no'}');
+      if (answered.isCompleted) return;
+      answered.complete(yes);
+      final open = dialogContext;
+      if (!closed && open != null && open.mounted) {
+        closed = true;
+        Navigator.of(open).pop();
+      }
+    }
+
+    Future<void> listen() async {
+      await _cuePlayer.play(AssistantCueKind.started);
+      await _sayNow(question, language);
+      final deadline = DateTime.now().add(const Duration(seconds: 30));
+      var asked = 1;
+      while (!answered.isCompleted &&
+          mounted &&
+          DateTime.now().isBefore(deadline)) {
+        final heard = Completer<String?>();
+        try {
+          await keywordActivationService.start(
+            extra: consentAnswerPhrases,
+            onKeyword: (keyword) {
+              if (!heard.isCompleted) heard.complete(keyword);
+            },
+            onUtterance: (wav) async {
+              String? text;
+              try {
+                text = await speechService.transcribeCommand(
+                  wav,
+                  language: language,
+                );
+              } catch (_) {
+                // Server unreachable for a moment: keep listening.
+                return;
+              }
+              final choice = consentVoiceChoice(text ?? '');
+              voiceTrace(
+                'camera consent heard="${text ?? ''}" choice=${choice ?? '-'}',
+              );
+              if (choice != null && !heard.isCompleted) heard.complete(choice);
+            },
+          );
+        } catch (_) {
+          break; // no microphone: the buttons and the timeout still work
+        }
+        final choice = await heard.future
+            .timeout(const Duration(seconds: 9), onTimeout: () => null)
+            .whenComplete(() => keywordActivationService.stop());
+        if (answered.isCompleted) return;
+        if (choice == 'yes' || choice == 'no') {
+          answer(choice == 'yes', 'voice');
+          return;
+        }
+        if (asked++ < 3 && DateTime.now().isBefore(deadline)) {
+          await _sayNow(
+            arabic
+                ? '$name بدو يشوف الكاميرا. قول إيه أو لأ.'
+                : '$name wants to see your camera. Say yes, or no.',
+            language,
+          );
+        }
+      }
+      answer(false, 'timeout');
+    }
+
+    if (mounted) {
+      unawaited(
+        showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (context) {
+            dialogContext = context;
+            return PopScope(
+              canPop: false,
+              child: AlertDialog(
+                backgroundColor: AppColors.panelRaised,
+                title: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    arabic
+                        ? '$name بدو يشوف الكاميرا'
+                        : '$name wants to see your camera',
+                    style: const TextStyle(color: Colors.white, fontSize: 24),
+                  ),
+                ),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _sosAction(
+                      arabic ? 'إيه، بقبل' : 'Yes, I accept',
+                      Icons.videocam,
+                      () => answer(true, 'button'),
+                    ),
+                    _sosAction(
+                      arabic ? 'لأ، مش هلق' : 'No, not now',
+                      Icons.videocam_off,
+                      () => answer(false, 'button'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
+    unawaited(listen());
+    final accepted = await answered.future;
+    try {
+      await keywordActivationService.stop();
+    } catch (_) {}
+    _consentPromptOpen = false;
+    return accepted;
   }
 
   void _onCameraSharingChanged(List<String> names) {
@@ -4692,7 +5342,7 @@ class _CameraScreenState extends State<CameraScreen>
                     height: 90,
                     child: FilledButton.icon(
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFFB91C1C),
+                        backgroundColor: AppColors.dangerStrong,
                         textStyle: const TextStyle(fontSize: 24),
                       ),
                       onPressed: () => unawaited(session.end()),
@@ -4796,7 +5446,7 @@ class _CameraScreenState extends State<CameraScreen>
                   }
                 });
           return AlertDialog(
-            backgroundColor: const Color(0xFF1E293B),
+            backgroundColor: AppColors.panelRaised,
             title: Semantics(
               liveRegion: true,
               child: Text(
@@ -4883,7 +5533,7 @@ class _CameraScreenState extends State<CameraScreen>
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: const Color(0xFF0F172A),
+      backgroundColor: AppColors.panel,
       barrierColor: Colors.black54,
       builder: (sheetContext) => FractionallySizedBox(
         heightFactor: 0.9,
@@ -4945,9 +5595,9 @@ class _CameraScreenState extends State<CameraScreen>
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: const Color(0xE60F172A),
+          color: AppColors.panel,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: Colors.white24),
+          border: Border.all(color: AppColors.line),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -4966,7 +5616,7 @@ class _CameraScreenState extends State<CameraScreen>
               status,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: Color(0xFFBFDBFE), fontSize: 13),
+              style: const TextStyle(color: AppColors.accent, fontSize: 13),
             ),
             const SizedBox(height: 6),
             Wrap(
@@ -5010,9 +5660,9 @@ class _CameraScreenState extends State<CameraScreen>
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: const Color(0xF20F172A),
+        color: AppColors.panel,
         borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: Colors.white24),
+        border: Border.all(color: AppColors.line),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -5047,9 +5697,11 @@ class _CameraScreenState extends State<CameraScreen>
                 ),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: _assistantActive
-                      ? const Color(0xFFB91C1C)
-                      : const Color(0xFF2563EB),
-                  foregroundColor: Colors.white,
+                      ? AppColors.dangerStrong
+                      : AppColors.accent,
+                  foregroundColor: _assistantActive
+                      ? Colors.white
+                      : AppColors.onAccent,
                   minimumSize: const Size.fromHeight(58),
                   textStyle: const TextStyle(
                     fontSize: 17,
@@ -5132,9 +5784,9 @@ class _CameraScreenState extends State<CameraScreen>
         child: Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: const Color(0xF20F172A),
+            color: AppColors.panel,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFF60A5FA)),
+            border: Border.all(color: AppColors.accent),
           ),
           child: Text(
             text,
@@ -5157,18 +5809,22 @@ class _CameraScreenState extends State<CameraScreen>
       fit: StackFit.expand,
       children: [
         ColoredBox(
-          color: Colors.black,
+          color: AppColors.background,
           child: _assistantActive && _rendererReady
               ? RepaintBoundary(
                   child: RTCVideoView(
                     _renderer,
-                    objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+                    // The whole frame, as the assistant sees it: "cover"
+                    // cropped the 16:9 picture to the tall screen and looked
+                    // zoomed in.
+                    objectFit:
+                        RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
                   ),
                 )
               : Center(
                   child: Text(
                     _ui.cameraIsOff,
-                    style: TextStyle(color: Colors.white70, fontSize: 18),
+                    style: TextStyle(color: AppColors.text, fontSize: 18),
                   ),
                 ),
         ),
@@ -5189,7 +5845,7 @@ class _CameraScreenState extends State<CameraScreen>
                       child: Container(
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: const Color(0xE67F1D1D),
+                          color: const Color(0xFF7F1D1D),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
@@ -5206,7 +5862,7 @@ class _CameraScreenState extends State<CameraScreen>
                       child: Container(
                         padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: const Color(0xE6713F12),
+                          color: const Color(0xFF713F12),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
@@ -5227,9 +5883,8 @@ class _CameraScreenState extends State<CameraScreen>
                     _ui.disclaimer,
                     textAlign: TextAlign.center,
                     style: const TextStyle(
-                      color: Colors.white,
-                      backgroundColor: Color(0xB3000000),
-                      fontSize: 11,
+                      color: AppColors.muted,
+                      fontSize: 13,
                     ),
                   ),
                 ],
@@ -5249,7 +5904,7 @@ class _CameraScreenState extends State<CameraScreen>
     return Directionality(
       textDirection: ui.arabic ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
-        backgroundColor: const Color(0xFF0F172A),
+        backgroundColor: AppColors.panel,
         extendBody: true,
         body: IndexedStack(
           index: _destination.index,
@@ -5271,10 +5926,10 @@ class _CameraScreenState extends State<CameraScreen>
         bottomNavigationBar: NavigationBar(
           key: const Key('primary-navigation'),
           selectedIndex: _destination.index,
-          backgroundColor: const Color(0xF20F172A),
-          indicatorColor: const Color(0xFF1D4ED8),
+          backgroundColor: AppColors.panel,
+          indicatorColor: AppColors.accent,
           labelTextStyle: WidgetStateProperty.all(
-            const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+            const TextStyle(color: AppColors.text, fontWeight: FontWeight.w600),
           ),
           onDestinationSelected: (index) {
             setState(() => _destination = MMDBDestination.values[index]);
@@ -5283,25 +5938,31 @@ class _CameraScreenState extends State<CameraScreen>
             NavigationDestination(
               icon: const Icon(
                 Icons.visibility_outlined,
-                color: Colors.white70,
+                color: AppColors.text,
               ),
-              selectedIcon: const Icon(Icons.visibility, color: Colors.white),
+              selectedIcon: const Icon(
+                Icons.visibility,
+                color: AppColors.onAccent,
+              ),
               label: ui.assistantTab,
             ),
             NavigationDestination(
               icon: const Icon(
                 Icons.photo_library_outlined,
-                color: Colors.white70,
+                color: AppColors.text,
               ),
               selectedIcon: const Icon(
                 Icons.photo_library,
-                color: Colors.white,
+                color: AppColors.onAccent,
               ),
               label: ui.memoriesTab,
             ),
             NavigationDestination(
-              icon: const Icon(Icons.settings_outlined, color: Colors.white70),
-              selectedIcon: const Icon(Icons.settings, color: Colors.white),
+              icon: const Icon(Icons.settings_outlined, color: AppColors.text),
+              selectedIcon: const Icon(
+                Icons.settings,
+                color: AppColors.onAccent,
+              ),
               label: ui.settingsTab,
             ),
           ],
@@ -5324,7 +5985,7 @@ class _StatusIndicator extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? const Color(0xFF86EFAC) : Colors.white60;
+    final color = active ? AppColors.accent : AppColors.muted;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [

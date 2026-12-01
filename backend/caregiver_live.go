@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"sort"
 	"strings"
@@ -445,14 +446,46 @@ func handleCaregiverMemories(
 		return
 	}
 	limit, offset := paginationValues(r.URL.Query())
-	items, err := activeMemoryStore.List(ctx, userID, limit, offset)
-	if err != nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "memory listing failed")
-		return
+	// ?q= searches by meaning ("a red chair", "كرسي"), as the user's own
+	// memory search does; without it the newest come first.
+	query := cleanAssistantText(r.URL.Query().Get("q"), 500)
+	var items []MemoryObservation
+	scores := map[string]float64{}
+	mode := "recent"
+	if query == "" {
+		listed, err := activeMemoryStore.List(ctx, userID, limit, offset)
+		if err != nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "memory listing failed")
+			return
+		}
+		items = listed
+	} else {
+		searchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		var vector []float64
+		model := ""
+		if memoryEmbeddingsEnabled() {
+			if embedding, err := requestMemoryEmbedding(searchCtx, expandMemoryQuery(query), "query"); err == nil {
+				vector, model = embedding.Values, embedding.Model
+			}
+		}
+		result, err := activeMemoryStore.Search(searchCtx, userID, query, vector, model, limit)
+		if err != nil {
+			writeJSONError(w, http.StatusServiceUnavailable, "memory search failed")
+			return
+		}
+		mode = result.Mode
+		for _, match := range result.Items {
+			items = append(items, match.Observation)
+			scores[match.Observation.ID] = match.Score
+		}
 	}
 	public := make([]map[string]any, 0, len(items))
 	for _, item := range items {
 		entry := publicMemory(item)
+		if score, ok := scores[item.ID]; ok {
+			entry["score"] = score
+		}
 		delete(entry, "mediaPath")
 		delete(entry, "embeddingModel")
 		delete(entry, "redactionVersion")
@@ -468,5 +501,6 @@ func handleCaregiverMemories(
 	}
 	writeDashboardJSON(w, http.StatusOK, map[string]any{
 		"items": public, "photosShared": photos, "locationShared": location,
+		"mode": mode, "query": query,
 	})
 }

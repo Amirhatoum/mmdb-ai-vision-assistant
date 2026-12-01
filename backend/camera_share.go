@@ -147,7 +147,7 @@ func handleCaregiverCamera(
 			if capturedAt.IsZero() || now.Sub(capturedAt) > cameraFrameMaxAge {
 				continue
 			}
-			data, err := encodeSelectedFrame(frame)
+			data, err := encodeSelectedFrame(session.viewerSafeFrame(frame, now))
 			if err != nil {
 				writeJSONError(w, http.StatusServiceUnavailable, "live frame encoding failed")
 				return
@@ -336,7 +336,7 @@ func streamCameraFrames(w http.ResponseWriter, r *http.Request, store accountSto
 			if capturedAt.IsZero() || !capturedAt.After(lastSent) || now.Sub(capturedAt) > cameraFrameMaxAge {
 				continue
 			}
-			data, err := encodeLiveFrame(frame)
+			data, err := encodeLiveFrame(session.viewerSafeFrame(frame, now))
 			if err != nil {
 				continue
 			}

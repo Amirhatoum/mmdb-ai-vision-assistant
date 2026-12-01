@@ -15,6 +15,10 @@ class QuestionAnalysisError(RuntimeError):
     """Safe provider failure that never includes credentials or image bytes."""
 
 
+class QuestionRateLimited(QuestionAnalysisError):
+    """Google answered 429: too many requests for this key right now."""
+
+
 
 def spoken_style(language: str) -> str:
     """Speech-first answer style. Arabic answers are Lebanese and short;
@@ -28,11 +32,15 @@ def spoken_style(language: str) -> str:
             "directly with the answer: no greeting, no 'sure' or 'of course', "
             "no repeating the question, no explaining what you are. Use Arabic "
             "words only; keep English only for names, brands or text read from "
-            "the image. Two short sentences are usually enough."
+            "the image. One short sentence of about 15 words, the most "
+            "important thing first; a second short sentence only if it is "
+            "really needed."
         )
     return (
         "Start directly with the answer: no greeting, no 'sure', no repeating "
-        "the question. Two short sentences are usually enough."
+        "the question. One short sentence of about 15 words, the most "
+        "important thing first; a second short sentence only if it is really "
+        "needed."
     )
 
 def _bounded_text(value: object, maximum: int) -> str:
@@ -139,7 +147,10 @@ def answer_image_question(
         "Use only visible evidence in "
         "this current image and the explicitly supplied local observations. "
         "Do not infer identities, hidden areas, exact distance, road safety, "
-        "or that a path is clear. State uncertainty when evidence is weak. "
+        "or that a path is clear. Never say that anything is safe. When the "
+        "image does not clearly show the answer (blurry, dark, too far, cut "
+        "off), say so plainly: in English start with \"I'm not sure\", in "
+        "Arabic with \"مش متأكد\", then say what you can see. "
         "Conversation history is context, not current visual evidence. "
         "Never claim an earlier observation is still present.\n\n"
         f"Current local observations:\n{observations or 'None available.'}\n\n"
@@ -168,7 +179,11 @@ def answer_image_question(
         ],
         "generationConfig": {
             "temperature": 0.1,
-            "maxOutputTokens": 320,
+            # Two short spoken sentences; fewer tokens to generate is faster.
+            "maxOutputTokens": 120,
+            # Same answers at a quarter of the image tokens (1136 -> 289) and
+            # a little faster (measured 2026-11-29).
+            "mediaResolution": "MEDIA_RESOLUTION_LOW",
             "responseMimeType": "application/json",
             "responseSchema": {
                 "type": "OBJECT",
@@ -188,9 +203,15 @@ def answer_image_question(
     )
 
     try:
-        with opener(request, timeout=20) as provider_response:
+        # A spoken answer cannot wait long: the backend answers from the
+        # local detector when this takes longer.
+        with opener(request, timeout=8) as provider_response:
             raw = provider_response.read(256 * 1024 + 1)
-    except (HTTPError, URLError, TimeoutError, OSError) as exc:
+    except HTTPError as exc:
+        if exc.code == 429:
+            raise QuestionRateLimited("Question provider rate limit (429)") from exc
+        raise QuestionAnalysisError("Question provider is unavailable") from exc
+    except (URLError, TimeoutError, OSError) as exc:
         raise QuestionAnalysisError("Question provider is unavailable") from exc
 
     if len(raw) > 256 * 1024:

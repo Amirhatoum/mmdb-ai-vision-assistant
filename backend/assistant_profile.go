@@ -152,6 +152,20 @@ type naturalVoice struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Gender string `json:"gender"`
+	// Language: "ar" or "en" for a voice made for one language (a Lebanese
+	// voice); empty for a voice used for both.
+	Language string `json:"language,omitempty"`
+}
+
+func (v naturalVoice) fits(language string) bool {
+	return v.Language == "" || v.Language == normalizedVoiceLanguage(language)
+}
+
+func normalizedVoiceLanguage(language string) string {
+	if strings.HasPrefix(strings.ToLower(language), "ar") {
+		return "ar"
+	}
+	return "en"
 }
 
 func validVoiceID(value string) bool {
@@ -170,15 +184,22 @@ func validVoiceID(value string) bool {
 }
 
 // naturalVoiceCatalog parses ELEVENLABS_VOICE_CATALOG
-// ("voiceId:Name:female|male|neutral,..."). Only voices that were tested
+// ("voiceId:Name:female|male|neutral[:ar|en],..."). Only voices that were tested
 // against the configured account belong there; invalid entries are skipped.
 func naturalVoiceCatalog() []naturalVoice {
 	voices := []naturalVoice{}
 	seen := map[string]bool{}
 	for _, entry := range strings.Split(os.Getenv("ELEVENLABS_VOICE_CATALOG"), ",") {
 		parts := strings.Split(strings.TrimSpace(entry), ":")
-		if len(parts) != 3 {
+		if len(parts) != 3 && len(parts) != 4 {
 			continue
+		}
+		language := ""
+		if len(parts) == 4 {
+			language = strings.ToLower(strings.TrimSpace(parts[3]))
+			if language != "ar" && language != "en" {
+				continue
+			}
 		}
 		id := strings.TrimSpace(parts[0])
 		name := strings.TrimSpace(parts[1])
@@ -190,18 +211,32 @@ func naturalVoiceCatalog() []naturalVoice {
 			continue
 		}
 		seen[id] = true
-		voices = append(voices, naturalVoice{ID: id, Name: name, Gender: gender})
+		voices = append(voices, naturalVoice{ID: id, Name: name, Gender: gender, Language: language})
 	}
 	return voices
 }
 
 func naturalVoiceInCatalog(id string) bool {
+	_, ok := catalogVoice(id)
+	return ok
+}
+
+func hasNativeVoices(language string) bool {
 	for _, voice := range naturalVoiceCatalog() {
-		if voice.ID == id {
+		if voice.Language == normalizedVoiceLanguage(language) {
 			return true
 		}
 	}
 	return false
+}
+
+func catalogVoice(id string) (naturalVoice, bool) {
+	for _, voice := range naturalVoiceCatalog() {
+		if voice.ID == id {
+			return voice, true
+		}
+	}
+	return naturalVoice{}, false
 }
 
 func firstVoiceWithGender(voices []naturalVoice, gender string) string {
@@ -216,14 +251,36 @@ func firstVoiceWithGender(voices []naturalVoice, gender string) string {
 // defaultVoiceForProfile applies the owner's requested default: a male
 // profile hears a female assistant voice, a female profile a male voice, and
 // an unspecified profile a neutral voice.
+//
+// Voices made for the language (the Lebanese voices for Arabic) come first,
+// so Arabic is spoken with a Lebanese accent.
 func defaultVoiceForProfile(profile AssistantProfile, language string) string {
-	voices := naturalVoiceCatalog()
+	all := naturalVoiceCatalog()
 	wanted := "neutral"
 	switch profile.GenderPreference {
 	case "male":
 		wanted = "female"
 	case "female":
 		wanted = "male"
+	}
+	native := []naturalVoice{}
+	voices := []naturalVoice{}
+	for _, voice := range all {
+		if voice.Language == normalizedVoiceLanguage(language) {
+			native = append(native, voice)
+		}
+		if voice.fits(language) {
+			voices = append(voices, voice)
+		}
+	}
+	if len(native) > 0 {
+		if id := firstVoiceWithGender(native, wanted); id != "" {
+			return id
+		}
+		if voice, ok := catalogVoice(elevenLabsVoiceID(language)); ok && voice.Language == native[0].Language {
+			return voice.ID
+		}
+		return native[0].ID
 	}
 	if id := firstVoiceWithGender(voices, wanted); id != "" {
 		return id
@@ -243,7 +300,10 @@ func resolveNaturalVoice(profile AssistantProfile, requested, language string) s
 	if requested != "" && naturalVoiceInCatalog(requested) {
 		return requested
 	}
-	if profile.VoiceID != "" && naturalVoiceInCatalog(profile.VoiceID) {
+	// The saved choice is used for the language it suits: a Lebanese voice
+	// speaks the Arabic answers, English keeps an English voice.
+	if voice, ok := catalogVoice(profile.VoiceID); ok && voice.fits(language) &&
+		(voice.Language != "" || !hasNativeVoices(language)) {
 		return profile.VoiceID
 	}
 	return defaultVoiceForProfile(profile, language)

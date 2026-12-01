@@ -18,15 +18,16 @@ import {
   type SignInResult,
 } from './accountApi'
 import { ApiError } from './api'
+import { localTime, t } from './i18n'
 
 function message(error: unknown) {
-  return error instanceof Error ? error.message : 'The request could not be completed.'
+  return error instanceof Error ? error.message : t('The request could not be completed.', 'ما قدرنا نكمّل الطلب.')
 }
 
 function when(value?: string) {
   if (!value) return '—'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? '—' : localTime(date)
 }
 
 // ------------------------------------------------------------------ sign in
@@ -50,7 +51,7 @@ export function AccountSignIn({ onSignedIn }: { onSignedIn: (result: SignInResul
     event.preventDefault()
     setError('')
     if (mode !== 'signin' && password !== confirm) {
-      setError('The two passwords do not match.')
+      setError(t('The two passwords do not match.', 'كلمتي السر مش متطابقين.'))
       return
     }
     setBusy(true)
@@ -74,39 +75,39 @@ export function AccountSignIn({ onSignedIn }: { onSignedIn: (result: SignInResul
   if (issuedCode) {
     return (
       <div className="account-form" role="region" aria-labelledby="recovery-title">
-        <h2 id="recovery-title" className="form-title">Save your recovery code</h2>
-        <p className="login-copy">This code is the only way to reset a forgotten password. It is shown once. Write it down and keep it somewhere safe.</p>
-        <p className="recovery-code" aria-label="Recovery code">{issuedCode.code}</p>
+        <h2 id="recovery-title" className="form-title">{t('Save your recovery code', 'احفظ رمز الاسترجاع')}</h2>
+        <p className="login-copy">{t('This code is the only way to reset a forgotten password. It is shown once. Write it down and keep it somewhere safe.', 'هالرمز هو الطريقة الوحيدة لترجّع كلمة السر إذا نسيتها. بيبيّن مرة وحدة. اكتبه وخبّيه بمكان آمن.')}</p>
+        <p className="recovery-code" aria-label={t('Recovery code', 'رمز الاسترجاع')}>{issuedCode.code}</p>
         <button className="primary-button login-primary" type="button" onClick={() => onSignedIn(issuedCode.result)}>
-          I saved it — continue
+          {t('I saved it — continue', 'حفظته، كمّل')}
         </button>
       </div>
     )
   }
 
   return (
-    <form className="account-form" onSubmit={submit} aria-label="Account sign-in">
-      <div className="segmented" role="tablist" aria-label="Account action">
+    <form className="account-form" onSubmit={submit} aria-label={t('Account sign-in', 'تسجيل الدخول')}>
+      <div className="segmented" role="tablist" aria-label={t('Account action', 'نوع العملية')}>
         {(['signin', 'signup', 'recover'] as Mode[]).map((item) => (
           <button key={item} type="button" role="tab" aria-selected={mode === item}
             className={mode === item ? 'active' : ''} onClick={() => { setMode(item); setError('') }}>
-            {item === 'signin' ? 'Sign in' : item === 'signup' ? 'Create account' : 'Forgot password'}
+            {item === 'signin' ? t('Sign in', 'تسجيل الدخول') : item === 'signup' ? t('Create account', 'حساب جديد') : t('Forgot password', 'نسيت كلمة السر')}
           </button>
         ))}
       </div>
       {error && <p className="error-banner" role="alert">{error}</p>}
-      <label htmlFor="account-email">Email</label>
+      <label htmlFor="account-email">{t('Email', 'البريد الإلكتروني')}</label>
       <input id="account-email" type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
       {mode === 'signup' && (
         <>
-          <label htmlFor="account-name">Your name</label>
+          <label htmlFor="account-name">{t('Your name', 'اسمك')}</label>
           <input id="account-name" autoComplete="name" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
           <fieldset className="role-choice">
-            <legend>Account type</legend>
-            <label><input type="radio" name="role" checked={role === 'caregiver'} onChange={() => setRole('caregiver')} /> Caregiver</label>
-            <label><input type="radio" name="role" checked={role === 'user'} onChange={() => setRole('user')} /> Person using MMDB Vision</label>
+            <legend>{t('Account type', 'نوع الحساب')}</legend>
+            <label><input type="radio" name="role" checked={role === 'caregiver'} onChange={() => setRole('caregiver')} /> {t('Caregiver', 'مرافق')}</label>
+            <label><input type="radio" name="role" checked={role === 'user'} onChange={() => setRole('user')} /> {t('Person using MMDB Vision', 'شخص بيستعمل MMDB Vision')}</label>
           </fieldset>
-          <label htmlFor="account-language">Language</label>
+          <label htmlFor="account-language">{t('Language', 'اللغة')}</label>
           <select id="account-language" value={language} onChange={(event) => setLanguage(event.target.value)}>
             <option value="ar">العربية</option>
             <option value="en">English</option>
@@ -115,21 +116,21 @@ export function AccountSignIn({ onSignedIn }: { onSignedIn: (result: SignInResul
       )}
       {mode === 'recover' && (
         <>
-          <label htmlFor="account-recovery">Recovery code</label>
+          <label htmlFor="account-recovery">{t('Recovery code', 'رمز الاسترجاع')}</label>
           <input id="account-recovery" autoComplete="off" spellCheck={false} required value={recoveryCode} onChange={(event) => setRecoveryCode(event.target.value)} placeholder="XXXX-XXXX-XXXX-XXXX" />
         </>
       )}
-      <label htmlFor="account-password">{mode === 'recover' ? 'New password' : 'Password'}</label>
+      <label htmlFor="account-password">{mode === 'recover' ? t('New password', 'كلمة سر جديدة') : t('Password', 'كلمة السر')}</label>
       <input id="account-password" type="password" minLength={mode === 'signin' ? 1 : 8} maxLength={72} required
         autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} value={password} onChange={(event) => setPassword(event.target.value)} />
       {mode !== 'signin' && (
         <>
-          <label htmlFor="account-confirm">Repeat password</label>
+          <label htmlFor="account-confirm">{t('Repeat password', 'عيد كلمة السر')}</label>
           <input id="account-confirm" type="password" minLength={8} maxLength={72} required autoComplete="new-password" value={confirm} onChange={(event) => setConfirm(event.target.value)} />
         </>
       )}
       <button className="primary-button login-primary" disabled={busy} type="submit">
-        {busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : mode === 'signup' ? 'Create account' : 'Reset password'}
+        {busy ? t('Please wait…', 'لحظة…') : mode === 'signin' ? t('Sign in', 'تسجيل الدخول') : mode === 'signup' ? t('Create account', 'حساب جديد') : t('Reset password', 'غيّر كلمة السر')}
       </button>
     </form>
   )
@@ -160,13 +161,13 @@ export function LocationMap({ location, label }: { location: SharedLocation; lab
   const link = `https://www.openstreetmap.org/?mlat=${location.latitude.toFixed(5)}&mlon=${location.longitude.toFixed(5)}#map=17/${location.latitude.toFixed(5)}/${location.longitude.toFixed(5)}`
   return (
     <figure className="location-map">
-      <div className="map-viewport" role="img" aria-label={`Map showing ${label} near ${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}`}>
+      <div className="map-viewport" role="img" aria-label={`${t('Map showing', 'خريطة')} ${label} ${t('near', 'قرب')} ${location.latitude.toFixed(4)}, ${location.longitude.toFixed(4)}`}>
         <div className="map-tiles">{tiles}</div>
         <span className="map-marker" aria-hidden="true" />
       </div>
       <figcaption>
-        <a href={link} target="_blank" rel="noreferrer noopener">Open in OpenStreetMap</a>
-        <span>Map data © OpenStreetMap contributors</span>
+        <a href={link} target="_blank" rel="noreferrer noopener">{t('Open in OpenStreetMap', 'افتح بـ OpenStreetMap')}</a>
+        <span>{t('Map data © OpenStreetMap contributors', 'بيانات الخريطة © OpenStreetMap')}</span>
       </figcaption>
     </figure>
   )
@@ -230,7 +231,7 @@ function CallControl({ user }: { user: LinkedUser }) {
       peer.onconnectionstatechange = () => {
         if (peer.connectionState === 'connected') setState('connected')
         if (peer.connectionState === 'failed') {
-          setNote('The audio connection failed. Both devices must be on the same network.')
+          setNote(t('The audio connection failed. Both devices must be on the same network.', 'فشل الاتصال الصوتي. لازم الجهازين يكونوا على نفس الشبكة.'))
           void end()
         }
       }
@@ -239,10 +240,10 @@ function CallControl({ user }: { user: LinkedUser }) {
       const { call } = await accountApi.startCall(user.userId, peer.localDescription?.sdp ?? '')
       callId.current = call.id
       setState('ringing')
-      setNote(`Waiting for ${user.name || 'the user'} to accept on the phone…`)
+      setNote(t(`Waiting for ${user.name || 'the user'} to accept on the phone…`, `عم ننطر ${user.name || 'الشخص'} يقبل عالتلفون…`))
       poller.current = window.setInterval(() => void poll(), 1000)
     } catch (error) {
-      setNote(error instanceof DOMException ? 'Microphone access is needed to talk.' : message(error))
+      setNote(error instanceof DOMException ? t('Microphone access is needed to talk.', 'لازم تسمح بالمايكروفون لتحكي.') : message(error))
       cleanup()
       setState('idle')
     }
@@ -262,8 +263,8 @@ function CallControl({ user }: { user: LinkedUser }) {
     const peer = connection.current
     if (!peer) return
     if (call.state === 'declined' || call.state === 'ended') {
-      setNote(call.state === 'declined' ? 'The user declined the call.'
-        : call.endedBy === 'timeout' ? 'No answer.' : 'The call ended.')
+      setNote(call.state === 'declined' ? t('The user declined the call.', 'الشخص رفض الاتصال.')
+        : call.endedBy === 'timeout' ? t('No answer.', 'ما في رد.') : t('The call ended.', 'خلص الاتصال.'))
       callId.current = ''
       cleanup()
       setState('ended')
@@ -271,7 +272,7 @@ function CallControl({ user }: { user: LinkedUser }) {
     }
     if (call.answer && !peer.remoteDescription) {
       void peer.setRemoteDescription({ type: 'answer', sdp: call.answer })
-      setNote('Connected. You are talking with the user.')
+      setNote(t('Connected. You are talking with the user.', 'انوصلتوا. عم تحكي مع الشخص.'))
     }
   }
 
@@ -290,13 +291,13 @@ function CallControl({ user }: { user: LinkedUser }) {
       {!active ? (
         <button className="primary-button" type="button" disabled={!user.allowCalls || user.online === false}
           onClick={() => void start()}
-          title={!user.allowCalls ? 'The user has not allowed calls' : user.online === false ? 'The phone is offline' : undefined}>
-          Request voice call
+          title={!user.allowCalls ? t('The user has not allowed calls', 'الشخص ما سمح بالاتصالات') : user.online === false ? t('The phone is offline', 'التلفون مش متصل') : undefined}>
+          {t('Request voice call', 'اطلب اتصال صوتي')}
         </button>
       ) : (
-        <button className="danger-button" type="button" onClick={() => void end()}>End call</button>
+        <button className="danger-button" type="button" onClick={() => void end()}>{t('End call', 'سكّر الخط')}</button>
       )}
-      {state === 'connected' && <span className="status-pill good">On call</span>}
+      {state === 'connected' && <span className="status-pill good">{t('On call', 'عالخط')}</span>}
       {note && <p className="call-note" role="status">{note}</p>}
     </div>
   )
@@ -360,10 +361,10 @@ export function CaregiverPeople() {
 
   return (
     <section aria-labelledby="people-title">
-      <div className="page-heading"><div><p className="eyebrow">Caregiver</p><h2 id="people-title">People you support</h2></div></div>
+      <div className="page-heading"><div><p className="eyebrow">{t('Caregiver', 'مرافق')}</p><h2 id="people-title">{t('People you support', 'الأشخاص اللي بتساعدهم')}</h2></div></div>
       {error && <p className="error-banner" role="alert">{error}</p>}
       {loaded && users.length === 0 && (
-        <div className="empty-state"><p>No linked people yet. Ask the person to open Settings → Link a caregiver (ربط مرافق) in the MMDB Vision app and create an invitation code, then enter it under “Link a person”.</p></div>
+        <div className="empty-state"><p>{t('No linked people yet. Ask the person to open Settings → Link a caregiver (ربط مرافق) in the MMDB Vision app and create an invitation code, then enter it under “Link a person”.', 'ما في أشخاص مربوطين بعد. خلّي الشخص يفتح الإعدادات ← ربط مرافق بتطبيق MMDB Vision ويعمل رمز دعوة، وبعدين حطّو بصفحة «ربط شخص».')}</p></div>
       )}
       <div className="card-list">
         {users.map((user) => {
@@ -372,26 +373,26 @@ export function CaregiverPeople() {
           return (
             <article key={user.userId} className={`panel person-card ${openAlerts.some((a) => a.status === 'open') ? 'has-alert' : ''}`}>
               <header className="panel-title">
-                <h3>{user.name || 'Unnamed user'}</h3>
+                <h3>{user.name || t('Unnamed user', 'بلا اسم')}</h3>
                 {user.online === undefined ? (
-                  <div className="pill-row"><span className="status-pill">Activity not shared</span></div>
+                  <div className="pill-row"><span className="status-pill">{t('Activity not shared', 'النشاط مش مشارك')}</span></div>
                 ) : (
                   <div className="pill-row">
-                    <span className={`status-pill ${user.online ? 'good' : 'warn'}`}>{user.online ? 'Phone online' : 'Offline'}</span>
-                    <span className={`status-pill ${user.assistantActive ? 'good' : 'warn'}`}>{user.assistantActive ? 'Assistant active' : 'Assistant idle'}</span>
+                    <span className={`status-pill ${user.online ? 'good' : 'warn'}`}>{user.online ? t('Phone online', 'التلفون متصل') : t('Offline', 'مش متصل')}</span>
+                    <span className={`status-pill ${user.assistantActive ? 'good' : 'warn'}`}>{user.assistantActive ? t('Assistant active', 'المساعد شغّال') : t('Assistant idle', 'المساعد مطفي')}</span>
                   </div>
                 )}
               </header>
               {user.email && <p className="muted-line">{user.email}</p>}
-              <p className="muted-line">Shared with you: {describePermissions(user.permissions)}</p>
-              {user.online === false && user.lastSeenAt && <p className="muted-line">Last seen {when(user.lastSeenAt)}</p>}
+              <p className="muted-line">{t('Shared with you', 'مشارك معك')}: {describePermissions(user.permissions)}</p>
+              {user.online === false && user.lastSeenAt && <p className="muted-line">{t('Last seen', 'آخر ظهور')} {when(user.lastSeenAt)}</p>}
               {openAlerts.map((alert) => (
                 <div key={alert.id} className="sos-banner" role="alert">
-                  <strong>{alert.kind === 'fall' ? 'Possible fall' : 'SOS'} — {alert.status === 'open' ? 'needs a response' : `acknowledged by ${alert.acknowledgedByName ?? 'a caregiver'}`}</strong>
-                  <span>Raised {when(alert.createdAt)}{alert.latitude !== undefined ? ` at ${alert.latitude.toFixed(5)}, ${alert.longitude?.toFixed(5)}` : ' (no location shared)'}</span>
+                  <strong>{alert.kind === 'fall' ? t('Possible fall', 'يمكن وقع') : t('SOS', 'طوارئ')} — {alert.status === 'open' ? t('needs a response', 'بدو رد') : `${t('acknowledged by', 'استلمه')} ${alert.acknowledgedByName ?? t('a caregiver', 'مرافق')}`}</strong>
+                  <span>{t('Raised', 'انبعت')} {when(alert.createdAt)}{alert.latitude !== undefined ? ` ${t('at', 'عند')} ${alert.latitude.toFixed(5)}, ${alert.longitude?.toFixed(5)}` : ` ${t('(no location shared)', '(بلا موقع)')}`}</span>
                   <div className="sos-actions">
-                    {alert.status === 'open' && <button className="primary-button" type="button" onClick={() => void act(alert.id, 'acknowledge')}>I'm responding</button>}
-                    <button className="ghost-button" type="button" onClick={() => void act(alert.id, 'resolve')}>Mark resolved</button>
+                    {alert.status === 'open' && <button className="primary-button" type="button" onClick={() => void act(alert.id, 'acknowledge')}>{t("I'm responding", 'عم تابع')}</button>}
+                    <button className="ghost-button" type="button" onClick={() => void act(alert.id, 'resolve')}>{t('Mark resolved', 'انحلّت')}</button>
                   </div>
                 </div>
               ))}
@@ -399,14 +400,14 @@ export function CaregiverPeople() {
                 user.location ? (
                   <>
                     <p className={`location-age ${freshness}`}>
-                      {user.permissions && !user.permissions.liveLocation ? 'Approximate last-known location (about 1 km)'
-                        : freshness === 'live' ? 'Live location' : freshness === 'recent' ? 'Recent location' : 'Stale location'} · updated {describeAge(user.locationAgeSeconds)}
+                      {user.permissions && !user.permissions.liveLocation ? t('Approximate last-known location (about 1 km)', 'آخر موقع تقريبي (حوالي ١ كم)')
+                        : freshness === 'live' ? t('Live location', 'الموقع المباشر') : freshness === 'recent' ? t('Recent location', 'موقع حديث') : t('Stale location', 'موقع قديم')} · {t('updated', 'تحدّث')} {describeAge(user.locationAgeSeconds)}
                       {user.location.accuracyM ? ` · ±${Math.round(user.location.accuracyM)} m` : ''}
                     </p>
-                    <LocationMap location={user.location} label={user.name || 'the user'} />
+                    <LocationMap location={user.location} label={user.name || t('the user', 'الشخص')} />
                   </>
-                ) : <p className="muted-line">Location sharing is allowed, but the phone has not sent a location yet.</p>
-              ) : <p className="muted-line">This person has not shared their location with you.</p>}
+                ) : <p className="muted-line">{t('Location sharing is allowed, but the phone has not sent a location yet.', 'مشاركة الموقع مسموحة، بس التلفون ما بعت موقع بعد.')}</p>
+              ) : <p className="muted-line">{t('This person has not shared their location with you.', 'هالشخص ما شارك موقعه معك.')}</p>}
               <div className="person-actions">
                 <CallControl user={user} />
                 {user.permissions?.shareCamera && <LiveCamera user={user} />}
@@ -421,17 +422,17 @@ export function CaregiverPeople() {
 }
 
 export function describePermissions(permissions?: LinkPermissions) {
-  if (!permissions) return 'nothing yet'
+  if (!permissions) return t('nothing yet', 'ولا شي بعد')
   const items = [
-    permissions.sosAlerts && 'emergency alerts',
-    permissions.liveLocation ? 'live location' : permissions.shareLocation && 'approximate location',
-    permissions.allowCalls && 'voice calls',
-    permissions.showActivity && 'activity',
-    permissions.shareMemories && 'saved memories',
-    permissions.sharePhotos && 'saved photos',
-    permissions.shareCamera && 'live camera',
+    permissions.sosAlerts && t('emergency alerts', 'تنبيهات الطوارئ'),
+    permissions.liveLocation ? t('live location', 'الموقع المباشر') : permissions.shareLocation && t('approximate location', 'الموقع التقريبي'),
+    permissions.allowCalls && t('voice calls', 'الاتصالات'),
+    permissions.showActivity && t('activity', 'النشاط'),
+    permissions.shareMemories && t('saved memories', 'الذكريات'),
+    permissions.sharePhotos && t('saved photos', 'الصور'),
+    permissions.shareCamera && t('live camera', 'الكاميرا المباشرة'),
   ].filter(Boolean)
-  return items.length === 0 ? 'nothing yet' : items.join(', ')
+  return items.length === 0 ? t('nothing yet', 'ولا شي بعد') : items.join(t(', ', '، '))
 }
 
 // Live camera: the caregiver asks, the person says yes on the phone, then
@@ -448,8 +449,11 @@ export function LiveCamera({ user }: { user: LinkedUser }) {
     let stopped = false
     const check = () => accountApi.cameraState(user.userId).then((current) => {
       if (stopped) return
-      // Declined while connecting means the phone's camera was off.
-      setState(current.state === 'declined' || (!current.cameraOn && current.state !== 'sharing') ? 'camera_off' : current.state)
+      // The phone asks the person first: declined with the camera on means
+      // they said no (or did not answer); with it off, the camera was off.
+      setState(!current.cameraOn && current.state !== 'sharing'
+        ? 'camera_off'
+        : current.state as 'requested' | 'sharing' | 'declined' | 'none')
       setCameraOn(current.cameraOn)
     }).catch(() => undefined)
     void check()
@@ -488,23 +492,24 @@ export function LiveCamera({ user }: { user: LinkedUser }) {
     <div className="live-camera">
       {state === 'none' || state === 'declined' || state === 'camera_off' ? (
         <>
-          {state === 'camera_off' && <p className="notice-banner" role="status">{user.name}'s camera is off right now. You can view it while their assistant is running.</p>}
-          <button className="primary-button" type="button" onClick={() => void request()}>{state === 'camera_off' ? 'Try again' : 'View live camera'}</button>
+          {state === 'camera_off' && <p className="notice-banner" role="status">{t(`${user.name}'s camera is off right now. You can view it while their assistant is running.`, `كاميرا ${user.name} مطفية هلق. فيك تشوفها لما يكون المساعد شغّال.`)}</p>}
+          {state === 'declined' && <p className="notice-banner" role="status">{t(`${user.name} said no, or did not answer. They may be busy; try again later.`, `${user.name} قال لأ أو ما جاوب. يمكن مشغول، جرّب بعدين.`)}</p>}
+          <button className="primary-button" type="button" onClick={() => void request()}>{state === 'none' ? t('View live camera', 'شوف الكاميرا مباشرة') : t('Ask again', 'اطلب مرة تانية')}</button>
         </>
       ) : (
         <>
-          {state === 'requested' && <p className="notice-banner" role="status">Connecting to {user.name}'s camera… Their phone announces that you are watching.</p>}
+          {state === 'requested' && <p className="notice-banner" role="status">{t(`Waiting for ${user.name} to accept on their phone… Their phone asks them out loud.`, `عم ننطر ${user.name} يقبل عالتلفون… التلفون عم يسألو بالصوت.`)}</p>}
           {state === 'sharing' && (
             <figure>
               {cameraOn ? (
-                <img key={attempt} src={`${accountApi.cameraStreamUrl(user.userId)}?n=${attempt}`} alt={`Live camera of ${user.name}`} onError={streamEnded} />
+                <img key={attempt} src={`${accountApi.cameraStreamUrl(user.userId)}?n=${attempt}`} alt={t(`Live camera of ${user.name}`, `كاميرا ${user.name} المباشرة`)} onError={streamEnded} />
               ) : (
-                <div className="empty-state"><p>{user.name}'s camera is off right now.</p></div>
+                <div className="empty-state"><p>{t(`${user.name}'s camera is off right now.`, `كاميرا ${user.name} مطفية هلق.`)}</p></div>
               )}
-              <figcaption><span className="live-dot" aria-hidden="true" /> Live. {user.name} heard that you are watching and can stop at any time.</figcaption>
+              <figcaption><span className="live-dot" aria-hidden="true" /> {t(`Live. ${user.name} accepted and can stop at any time. Faces are blurred.`, `مباشر. ${user.name} وافق وفيه يوقّف أي وقت. الوجوه مغبّشة.`)}</figcaption>
             </figure>
           )}
-          <button className="danger-button" type="button" onClick={() => void stop()}>Stop camera</button>
+          <button className="danger-button" type="button" onClick={() => void stop()}>{t('Stop camera', 'وقّف الكاميرا')}</button>
         </>
       )}
       {note && <p className="muted-line" role="status">{note}</p>}
@@ -515,29 +520,72 @@ export function LiveCamera({ user }: { user: LinkedUser }) {
 function SharedMemories({ user }: { user: LinkedUser }) {
   const [items, setItems] = useState<SharedMemory[] | null>(null)
   const [error, setError] = useState('')
+  const [query, setQuery] = useState('')
+  const [searched, setSearched] = useState('')
+  const [searching, setSearching] = useState(false)
 
-  async function load() {
+  async function load(search = searched) {
     try {
-      setItems((await accountApi.sharedMemories(user.userId)).items)
+      setItems((await accountApi.sharedMemories(user.userId, search)).items)
       setError('')
     } catch (requestError) {
       setError(message(requestError))
     }
   }
 
+  async function search(event: FormEvent) {
+    event.preventDefault()
+    setSearching(true)
+    setSearched(query.trim())
+    await load(query.trim())
+    setSearching(false)
+  }
+
+  function clearSearch() {
+    setQuery('')
+    setSearched('')
+    void load('')
+  }
+
+  // Open by default and refreshed every minute: new automatic memories (with
+  // their face-blurred photos) appear without reloading the page. Search
+  // results are not refreshed under the caregiver.
+  useEffect(() => {
+    void load()
+    const timer = window.setInterval(() => {
+      if (!searched) void load('')
+    }, 60000)
+    return () => window.clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.userId, searched])
+  const photos = (items ?? []).filter((item) => item.mediaPath)
+
   return (
-    <details className="shared-memories" onToggle={(event) => { if ((event.target as HTMLDetailsElement).open && items === null) void load() }}>
-      <summary>Saved memories shared by {user.name || 'this person'}</summary>
+    <details className="shared-memories" open>
+      <summary>{t(`Saved memories and photos shared by ${user.name || 'this person'}`, `ذكريات وصور ${user.name || 'هالشخص'}`)}{photos.length > 0 ? t(` (${photos.length} photo${photos.length === 1 ? '' : 's'})`, ` (${photos.length} صورة)`) : ''}</summary>
+      <form className="memory-search" role="search" onSubmit={(event) => void search(event)}>
+        <label htmlFor={`memory-search-${user.userId}`}>{t('Search by meaning', 'دوّر بالمعنى')}</label>
+        <input
+          id={`memory-search-${user.userId}`}
+          type="search"
+          value={query}
+          placeholder={t('e.g. keys, chair, kitchen, a red sign', 'مثلاً: مفاتيح، كرسي، مطبخ، لافتة حمرا')}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        <button type="submit" disabled={searching || !query.trim()}>{searching ? t('Searching…', 'عم دوّر…') : t('Search', 'دوّر')}</button>
+        {searched && <button type="button" className="ghost-button" onClick={clearSearch}>{t('Show newest', 'الأحدث')}</button>}
+      </form>
       {error && <p className="error-banner" role="alert">{error}</p>}
-      {items !== null && items.length === 0 && <p className="muted-line">Nothing saved yet.</p>}
+      {searched && items !== null && <p className="muted-line" role="status">{items.length === 0 ? t(`Nothing matches “${searched}”.`, `ما في شي بيطابق «${searched}».`) : t(`Best matches for “${searched}”:`, `أقرب النتائج لـ «${searched}»:`)}</p>}
+      {!searched && items !== null && items.length === 0 && <p className="muted-line">{t('Nothing saved yet.', 'ما في شي محفوظ بعد.')}</p>}
       <ul className="memory-list">
         {(items ?? []).map((item) => (
           <li key={item.id}>
             {item.mediaPath
-              ? <img src={item.mediaPath} alt={item.summary || 'Saved photo'} width={96} height={72} loading="lazy" />
-              : <span className="no-photo" aria-hidden="true">{item.mediaAvailable ? 'photo not shared' : 'no photo'}</span>}
+              ? <a href={item.mediaPath} target="_blank" rel="noreferrer"><img src={item.mediaPath} alt={t(item.summary || 'Saved photo', item.summaryAr || item.summary || 'صورة محفوظة')} width={176} height={132} loading="lazy" /></a>
+              : <span className="no-photo" aria-hidden="true">{item.mediaAvailable ? t('photo not shared', 'الصورة مش مشاركة') : t('no photo', 'بلا صورة')}</span>}
             <span>
-              <strong>{item.summary || item.sceneDescription || (item.objectLabels ?? []).join(', ') || 'Observation'}</strong>
+              <strong>{t(item.summary, item.summaryAr ?? item.summary) || item.sceneDescription || (item.objectLabels ?? []).join(', ') || t('Observation', 'مشاهدة')}</strong>
               <br /><small>{when(item.createdAt)}{item.latitude !== undefined ? ` · ${item.latitude.toFixed(4)}, ${item.longitude?.toFixed(4)}` : ''}</small>
             </span>
           </li>
@@ -589,49 +637,49 @@ export function LinkPerson({ onOpenPeople }: { onOpenPeople?: () => void } = {})
       setCode('')
     } catch (requestError) {
       setError(requestError instanceof ApiError && requestError.status === 429
-        ? 'Too many wrong codes. Wait 15 minutes, then try again.'
+        ? t('Too many wrong codes. Wait 15 minutes, then try again.', 'رموز غلط كتير. استنى ١٥ دقيقة وجرّب.')
         : message(requestError))
     } finally {
       setBusy(false)
     }
   }
 
-  const who = request?.name ?? 'The person'
+  const who = request?.name ?? t('The person', 'الشخص')
   return (
     <section aria-labelledby="link-title">
-      <div className="page-heading"><div><p className="eyebrow">Caregiver</p><h2 id="link-title">Link a person</h2></div></div>
+      <div className="page-heading"><div><p className="eyebrow">{t('Caregiver', 'مرافق')}</p><h2 id="link-title">{t('Link a person', 'ربط شخص')}</h2></div></div>
       <div className="panel narrow-panel">
         <ol className="link-steps">
-          <li>On the person's phone: <strong>Settings → Link a caregiver (ربط مرافق) → Create invitation code</strong>.</li>
-          <li>Type that code below and press <strong>Link</strong>.</li>
-          <li>The person hears your name and approves you on the phone, choosing what you may see.</li>
+          <li>{t("On the person's phone:", 'على تلفون الشخص:')} <strong>{t('Settings → Link a caregiver (ربط مرافق) → Create invitation code', 'الإعدادات ← ربط مرافق ← اعمل رمز دعوة')}</strong>.</li>
+          <li>{t('Type that code below and press', 'اكتب الرمز تحت واضغط')} <strong>{t('Link', 'اربط')}</strong>.</li>
+          <li>{t('The person hears your name and approves you on the phone, choosing what you may see.', 'الشخص بيسمع اسمك وبيوافق عالتلفون، وبيختار شو فيك تشوف.')}</li>
         </ol>
         {error && <p className="error-banner" role="alert">{error}</p>}
         {request?.status === 'pending' && (
-          <p className="notice-banner" role="status">Request sent{request.name ? ` to ${request.name}` : ''}. Waiting for approval on their phone…</p>
+          <p className="notice-banner" role="status">{t(`Request sent${request.name ? ` to ${request.name}` : ''}. Waiting for approval on their phone…`, `انبعت الطلب${request.name ? ` لـ ${request.name}` : ''}. عم ننطر الموافقة عالتلفون…`)}</p>
         )}
         {request?.status === 'active' && (
           <div className="success-banner" role="status">
-            <p>{who} approved you. You are now linked.</p>
-            {onOpenPeople && <button className="primary-button" type="button" onClick={onOpenPeople}>Open People</button>}
+            <p>{t(`${who} approved you. You are now linked.`, `${who} وافق عليك. صرتوا مربوطين.`)}</p>
+            {onOpenPeople && <button className="primary-button" type="button" onClick={onOpenPeople}>{t('Open People', 'افتح الأشخاص')}</button>}
           </div>
         )}
         {request?.status === 'declined' && (
-          <p className="error-banner" role="alert">{who} declined the request. Nothing was shared.</p>
+          <p className="error-banner" role="alert">{t(`${who} declined the request. Nothing was shared.`, `${who} رفض الطلب. ما انشارك شي.`)}</p>
         )}
         {request?.status === 'removed' && (
-          <p className="error-banner" role="alert">This link was removed.</p>
+          <p className="error-banner" role="alert">{t('This link was removed.', 'هالربط انشال.')}</p>
         )}
         {request?.status !== 'pending' && (
           <form onSubmit={submit} className="inline-form">
-            <label htmlFor="invite-code">Code from the person's phone</label>
+            <label htmlFor="invite-code">{t("Code from the person's phone", 'الرمز من تلفون الشخص')}</label>
             <input id="invite-code" autoComplete="off" spellCheck={false} required value={code} onChange={(event) => setCode(event.target.value)} placeholder="XXXX-XXXX" />
-            <button className="primary-button" disabled={busy} type="submit">{busy ? 'Linking…' : 'Link'}</button>
+            <button className="primary-button" disabled={busy} type="submit">{busy ? t('Linking…', 'عم نربط…') : t('Link', 'اربط')}</button>
           </form>
         )}
       </div>
       <details className="panel narrow-panel secondary-option">
-        <summary>Other option: the person types your code on the phone</summary>
+        <summary>{t('Other option: the person types your code on the phone', 'خيار تاني: الشخص بيكتب رمزك عالتلفون')}</summary>
         <CaregiverCode />
       </details>
     </section>
@@ -672,29 +720,29 @@ function CaregiverCode() {
 
   return (
     <div>
-      <p>Only if the person cannot read their phone's code to you. Create a code here and read it to them. On the phone they open <strong>Link a caregiver (ربط مرافق)</strong> and type it under “I have a caregiver's code”. Do not type this code on this page. It works once and expires after 30 minutes.</p>
+      <p>{t("Only if the person cannot read their phone's code to you. Create a code here and read it to them. On the phone they open Link a caregiver (ربط مرافق) and type it under “I have a caregiver's code”. Do not type this code on this page. It works once and expires after 30 minutes.", 'بس إذا الشخص ما فيه يقرألك رمز تلفونه. اعمل رمز هون واقرأه إلو. عالتلفون بيفتح «ربط مرافق» وبيكتبه تحت «معي رمز مرافق». ما تكتب هالرمز بهالصفحة. بيشتغل مرة وحدة وبيخلص بعد ٣٠ دقيقة.')}</p>
       {error && <p className="error-banner" role="alert">{error}</p>}
       {code && (
-        <p role="status">Your code: <strong className="recovery-code inline" aria-label={code.code.replace('-', '').split('').join(' ')}>{code.code}</strong> (valid until {when(code.expiresAt)})</p>
+        <p role="status">{t('Your code', 'رمزك')}: <strong className="recovery-code inline" aria-label={code.code.replace('-', '').split('').join(' ')}>{code.code}</strong> ({t('valid until', 'صالح لـ')} {when(code.expiresAt)})</p>
       )}
-      {!code && activeUntil && <p className="muted-line">A code you created earlier is valid until {when(activeUntil)}. Creating a new one replaces it.</p>}
+      {!code && activeUntil && <p className="muted-line">{t('A code you created earlier is valid until', 'في رمز عملته قبل صالح لـ')} {when(activeUntil)}. {t('Creating a new one replaces it.', 'إذا عملت واحد جديد بيحل محله.')}</p>}
       <div className="sos-actions">
-        <button className="primary-button" type="button" onClick={() => void create()}>Create my code</button>
-        {(code || activeUntil) && <button className="ghost-button" type="button" onClick={() => void cancel()}>Cancel code</button>}
+        <button className="primary-button" type="button" onClick={() => void create()}>{t('Create my code', 'اعمل رمزي')}</button>
+        {(code || activeUntil) && <button className="ghost-button" type="button" onClick={() => void cancel()}>{t('Cancel code', 'ألغي الرمز')}</button>}
       </div>
     </div>
   )
 }
 
-const permissionLabels: [keyof LinkPermissions, string][] = [
-  ['sosAlerts', 'Emergency alerts'],
-  ['shareLocation', 'Approximate location'],
-  ['liveLocation', 'Live location'],
-  ['allowCalls', 'Voice calls'],
-  ['showActivity', 'Activity'],
-  ['shareMemories', 'Saved memories'],
-  ['sharePhotos', 'Saved photos'],
-  ['shareCamera', 'Live camera (the person hears when you watch)'],
+const permissionLabels: [keyof LinkPermissions, string, string][] = [
+  ['sosAlerts', 'Emergency alerts', 'تنبيهات الطوارئ'],
+  ['shareLocation', 'Approximate location', 'الموقع التقريبي'],
+  ['liveLocation', 'Live location', 'الموقع المباشر'],
+  ['allowCalls', 'Voice calls', 'الاتصالات'],
+  ['showActivity', 'Activity', 'النشاط'],
+  ['shareMemories', 'Saved memories', 'الذكريات'],
+  ['sharePhotos', 'Saved photos', 'الصور'],
+  ['shareCamera', 'Live camera (the phone asks you first)', 'الكاميرا المباشرة (التلفون بيسألك أول)'],
 ]
 
 // ---------------------------------------------------------- account page
@@ -742,88 +790,88 @@ export function AccountPage({ role }: { role: Role }) {
 
   return (
     <section aria-labelledby="account-title">
-      <div className="page-heading"><div><p className="eyebrow">{role === 'caregiver' ? 'Caregiver account' : 'Account'}</p><h2 id="account-title">Account and privacy</h2></div></div>
+      <div className="page-heading"><div><p className="eyebrow">{role === 'caregiver' ? t('Caregiver account', 'حساب مرافق') : t('Account', 'الحساب')}</p><h2 id="account-title">{t('Account and privacy', 'الحساب والخصوصية')}</h2></div></div>
       {error && <p className="error-banner" role="alert">{error}</p>}
       {status && <p className="success-banner" role="status">{status}</p>}
       <div className="settings-grid">
-        <form className="panel account-panel" onSubmit={(event) => { event.preventDefault(); void run(() => accountApi.updateAccount(name, language), 'Profile saved.') }}>
-          <h3>Profile</h3>
+        <form className="panel account-panel" onSubmit={(event) => { event.preventDefault(); void run(() => accountApi.updateAccount(name, language), t('Profile saved.', 'انحفظ الملف.')) }}>
+          <h3>{t('Profile', 'الملف الشخصي')}</h3>
           <p className="muted-line">{account?.email}</p>
-          <label htmlFor="profile-name">Name</label>
+          <label htmlFor="profile-name">{t('Name', 'الاسم')}</label>
           <input id="profile-name" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
-          <label htmlFor="profile-language">Language</label>
+          <label htmlFor="profile-language">{t('Language', 'اللغة')}</label>
           <select id="profile-language" value={language} onChange={(event) => setLanguage(event.target.value)}>
             <option value="ar">العربية</option>
             <option value="en">English</option>
           </select>
-          <button className="primary-button" type="submit">Save profile</button>
+          <button className="primary-button" type="submit">{t('Save profile', 'احفظ')}</button>
         </form>
 
         <form className="panel account-panel" onSubmit={(event) => {
           event.preventDefault()
           void run(async () => { await accountApi.changePassword(current, next); setCurrent(''); setNext('') },
-            'Password changed. Every other signed-in device was signed out.')
+            t('Password changed. Every other signed-in device was signed out.', 'تغيّرت كلمة السر. كل الأجهزة التانية طلعت من الحساب.'))
         }}>
-          <h3>Change password</h3>
-          <label htmlFor="current-password">Current password</label>
+          <h3>{t('Change password', 'غيّر كلمة السر')}</h3>
+          <label htmlFor="current-password">{t('Current password', 'كلمة السر الحالية')}</label>
           <input id="current-password" type="password" autoComplete="current-password" required value={current} onChange={(event) => setCurrent(event.target.value)} />
-          <label htmlFor="new-password">New password (8+ characters)</label>
+          <label htmlFor="new-password">{t('New password (8+ characters)', 'كلمة سر جديدة (٨ أحرف أو أكتر)')}</label>
           <input id="new-password" type="password" autoComplete="new-password" minLength={8} maxLength={72} required value={next} onChange={(event) => setNext(event.target.value)} />
-          <button className="primary-button" type="submit">Change password</button>
+          <button className="primary-button" type="submit">{t('Change password', 'غيّر كلمة السر')}</button>
         </form>
 
         <form className="panel account-panel" onSubmit={(event) => {
           event.preventDefault()
           void run(async () => { const result = await accountApi.newRecoveryCode(recoveryPassword); setRecoveryCode(result.recoveryCode); setRecoveryPassword('') },
-            'New recovery code created. The old one no longer works.')
+            t('New recovery code created. The old one no longer works.', 'انعمل رمز استرجاع جديد. القديم ما عاد يشتغل.'))
         }}>
-          <h3>Recovery code</h3>
-          <p className="muted-line">Lost your code? Create a new one. You need your password.</p>
+          <h3>{t('Recovery code', 'رمز الاسترجاع')}</h3>
+          <p className="muted-line">{t('Lost your code? Create a new one. You need your password.', 'ضيّعت الرمز؟ اعمل واحد جديد بكلمة السر.')}</p>
           {recoveryCode && <p className="recovery-code">{recoveryCode}</p>}
-          <label htmlFor="recovery-password">Password</label>
+          <label htmlFor="recovery-password">{t('Password', 'كلمة السر')}</label>
           <input id="recovery-password" type="password" autoComplete="current-password" required value={recoveryPassword} onChange={(event) => setRecoveryPassword(event.target.value)} />
-          <button className="ghost-button" type="submit">Create new recovery code</button>
+          <button className="ghost-button" type="submit">{t('Create new recovery code', 'اعمل رمز جديد')}</button>
         </form>
 
         <div className="panel account-panel">
-          <h3>Signed-in devices</h3>
+          <h3>{t('Signed-in devices', 'الأجهزة المسجّلة')}</h3>
           <ul className="plain-list">
             {sessions.map((session) => (
               <li key={session.id}>
-                <span>{session.client === 'mobile' ? 'Phone app' : 'Browser'}{session.current ? ' (this one)' : ''} · last used {when(session.lastSeenAt)}</span>
-                {!session.current && <button className="ghost-button small" type="button" onClick={() => void run(() => accountApi.endSession(session.id), 'Device signed out.')}>Sign out</button>}
+                <span>{session.client === 'mobile' ? t('Phone app', 'تطبيق التلفون') : t('Browser', 'متصفح')}{session.current ? t(' (this one)', ' (هيدا)') : ''} · {t('last used', 'آخر استعمال')} {when(session.lastSeenAt)}</span>
+                {!session.current && <button className="ghost-button small" type="button" onClick={() => void run(() => accountApi.endSession(session.id), t('Device signed out.', 'الجهاز طلع من الحساب.'))}>{t('Sign out', 'تسجيل الخروج')}</button>}
               </li>
             ))}
           </ul>
         </div>
 
         <div className="panel account-panel wide">
-          <h3>{role === 'caregiver' ? 'People you are linked to' : 'Caregivers'}</h3>
+          <h3>{role === 'caregiver' ? t('People you are linked to', 'الأشخاص المربوطين فيك') : t('Caregivers', 'المرافقين')}</h3>
           {role === 'user' && (
             <div className="invite-row">
-              <button className="primary-button" type="button" onClick={() => void run(async () => setInvite(await accountApi.invite()), 'Invitation created.')}>Create invitation code</button>
-              {invite && <p>Give this code to your caregiver: <strong className="recovery-code inline">{invite.code}</strong> (valid until {when(invite.expiresAt)})</p>}
+              <button className="primary-button" type="button" onClick={() => void run(async () => setInvite(await accountApi.invite()), t('Invitation created.', 'انعملت الدعوة.'))}>{t('Create invitation code', 'اعمل رمز دعوة')}</button>
+              {invite && <p>{t('Give this code to your caregiver', 'عطي هالرمز للمرافق')}: <strong className="recovery-code inline">{invite.code}</strong> ({t('valid until', 'صالح لـ')} {when(invite.expiresAt)})</p>}
             </div>
           )}
-          {links.filter((link) => link.status !== 'invited').length === 0 && <p className="muted-line">No caregiver links.</p>}
+          {links.filter((link) => link.status !== 'invited').length === 0 && <p className="muted-line">{t('No caregiver links.', 'ما في مرافقين مربوطين.')}</p>}
           <ul className="plain-list">
             {links.filter((link) => link.status !== 'invited').map((link) => (
               <li key={link.id} className="link-row">
-                <span><strong>{role === 'user' ? link.caregiverName || 'Caregiver' : link.userName || 'User'}</strong> · {link.status === 'pending' ? 'waiting for approval' : 'active'}
+                <span><strong>{role === 'user' ? link.caregiverName || t('Caregiver', 'مرافق') : link.userName || t('User', 'مستخدم')}</strong> · {link.status === 'pending' ? t('waiting for approval', 'عم ينطر الموافقة') : t('active', 'فعّال')}
                   {(role === 'user' ? link.caregiverEmail : link.userEmail) && ` (${role === 'user' ? link.caregiverEmail : link.userEmail})`}
-                  {link.status === 'active' && ` · shares ${describePermissions(permissionsOf(link))}`}</span>
+                  {link.status === 'active' && ` · ${t('shares', 'بيشارك')} ${describePermissions(permissionsOf(link))}`}</span>
                 <span className="link-actions">
-                  {role === 'user' && link.status === 'active' && permissionLabels.map(([key, label]) => (
+                  {role === 'user' && link.status === 'active' && permissionLabels.map(([key, label, arabicLabel]) => (
                     <label key={key}><input type="checkbox" checked={link[key]} disabled={key === 'sharePhotos' && !link.shareMemories}
-                      onChange={(event) => void run(() => accountApi.setPermissions(link.id, { ...permissionsOf(link), [key]: event.target.checked }), 'Permissions updated.')} /> {label}</label>
+                      onChange={(event) => void run(() => accountApi.setPermissions(link.id, { ...permissionsOf(link), [key]: event.target.checked }), t('Permissions updated.', 'تحدّثت الأذونات.'))} /> {t(label, arabicLabel)}</label>
                   ))}
                   {role === 'user' && link.status === 'pending' && (
                     <>
-                      <button className="primary-button small" type="button" onClick={() => void run(() => accountApi.setPermissions(link.id, { ...noPermissions, sosAlerts: true }), 'Caregiver approved with emergency alerts only. Add more below if you want.')}>Approve (alerts only)</button>
-                      <button className="ghost-button small" type="button" onClick={() => void run(() => accountApi.rejectLink(link.id), 'Request rejected.')}>Reject</button>
+                      <button className="primary-button small" type="button" onClick={() => void run(() => accountApi.setPermissions(link.id, { ...noPermissions, sosAlerts: true }), t('Caregiver approved with emergency alerts only. Add more below if you want.', 'وافقت عالمرافق للطوارئ بس. فيك تزيد تحت.'))}>{t('Approve (alerts only)', 'وافق (طوارئ بس)')}</button>
+                      <button className="ghost-button small" type="button" onClick={() => void run(() => accountApi.rejectLink(link.id), t('Request rejected.', 'انرفض الطلب.'))}>{t('Reject', 'ارفض')}</button>
                     </>
                   )}
-                  <button className="danger-button small" type="button" onClick={() => void run(() => accountApi.revokeLink(link.id), 'Link removed.')}>Remove</button>
+                  <button className="danger-button small" type="button" onClick={() => void run(() => accountApi.revokeLink(link.id), t('Link removed.', 'انشال الربط.'))}>{t('Remove', 'شيل')}</button>
                 </span>
               </li>
             ))}

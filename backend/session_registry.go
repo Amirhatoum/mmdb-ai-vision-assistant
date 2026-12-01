@@ -23,6 +23,9 @@ func registerVisionSession(session *VisionSession) {
 }
 
 func unregisterVisionSession(session *VisionSession) {
+	forgetVLMPrefetch(session)
+	forgetWarmUp(session)
+	forgetVLMMemory(session)
 	visionSessions.Lock()
 	defer visionSessions.Unlock()
 	owned := visionSessions.byOwner[session.userID]

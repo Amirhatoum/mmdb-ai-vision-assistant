@@ -75,6 +75,12 @@ class SceneAlertCoordinator {
   Future<void> get idle => _speechChain;
   bool get muted => _muted;
 
+  /// True while the server's distance warnings ("Careful, a couch ahead,
+  /// about 1 meter") are on. They describe the same objects, so the
+  /// generic "may obstruct your path" warning stays silent: on the TECNO
+  /// both spoke about one couch, one over the other.
+  bool distanceWarningsActive = false;
+
   void startSession({String language = 'en'}) {
     _sessionGeneration++;
     _speechGeneration++;
@@ -160,7 +166,7 @@ class SceneAlertCoordinator {
   void processDetections(VisionResult result) {
     if (!_active || _muted || !_isFresh(result.capturedAt)) return;
 
-    _processPriorityObstacle(result);
+    if (!distanceWarningsActive) _processPriorityObstacle(result);
     _processTrafficSign(result);
 
     final dogs = result.objects.where(

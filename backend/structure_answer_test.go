@@ -10,7 +10,7 @@ func structureMatch(name, position string, confidence float64) Detection {
 }
 
 func TestWallAheadIsDescribedWhenCocoSeesNothing(t *testing.T) {
-	local := AssistantProviderAnswer{Answer: "The object detector did not identify supported objects in the latest camera frame. This does not mean the area is clear or safe.", Source: "local:yolo"}
+	local := AssistantProviderAnswer{Answer: nothingSeenEnglish, Source: "local:yolo"}
 	got := mergeStructureAnswer("What is in front of me?", local, []Detection{structureMatch("wall", "center", 0.62)}, false)
 	if !strings.Contains(got.Answer, "a wall ahead") || strings.Contains(got.Answer, "did not identify supported") {
 		t.Fatalf("unexpected answer %q", got.Answer)

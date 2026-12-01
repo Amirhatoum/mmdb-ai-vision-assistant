@@ -39,15 +39,26 @@ class LocationService {
   /// recent last-known fix. Throws [LocationFixTimeout] when none exists.
   Future<DeviceLocation> getApproximateLocation() async {
     await _ensureLocationAllowed();
-    for (final accuracy in const [
-      LocationAccuracy.high,
-      LocationAccuracy.medium,
+    // A position from the last minute answers at once ("where am I" was
+    // slow when every question waited for a fresh GPS fix).
+    final recent = await Geolocator.getLastKnownPosition();
+    if (recent != null) {
+      try {
+        return _fromPosition(recent, const Duration(minutes: 1));
+      } on StateError {
+        // Older: get a fresh one below.
+      }
+    }
+    // Network position first (about a second, works indoors), GPS second.
+    for (final (accuracy, seconds) in const [
+      (LocationAccuracy.medium, 3),
+      (LocationAccuracy.high, 4),
     ]) {
       try {
         final position = await Geolocator.getCurrentPosition(
           locationSettings: LocationSettings(
             accuracy: accuracy,
-            timeLimit: const Duration(seconds: 5),
+            timeLimit: Duration(seconds: seconds),
           ),
         );
         return _fromPosition(position, maximumApproximateAge);

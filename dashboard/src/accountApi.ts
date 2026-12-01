@@ -101,6 +101,7 @@ export type LinkedUser = {
 }
 
 export type SharedMemory = {
+  summaryAr?: string
   id: string
   createdAt: string
   summary: string
@@ -190,9 +191,11 @@ export const accountApi = {
   caregiverCode: () => send<{ active: boolean; expiresAt?: string }>('/account/links/caregiver-code'),
   createCaregiverCode: () => send<{ code: string; expiresAt: string }>('/account/links/caregiver-code', 'POST'),
   cancelCaregiverCode: () => send<{ active: boolean }>('/account/links/caregiver-code', 'DELETE'),
-  sharedMemories: (userId: string) =>
-    send<{ items: SharedMemory[]; photosShared: boolean; locationShared: boolean }>(
-      `/account/caregiver/users/${encodeURIComponent(userId)}/memories?limit=20`),
+  // With a query: search by meaning ("red chair", "كرسي"), best matches first.
+  sharedMemories: (userId: string, query = '') =>
+    send<{ items: SharedMemory[]; photosShared: boolean; locationShared: boolean; mode?: string }>(
+      `/account/caregiver/users/${encodeURIComponent(userId)}/memories?limit=20${
+        query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ''}`),
   revokeLink: (id: string) => send<{ status: string }>(`/account/links/${encodeURIComponent(id)}`, 'DELETE'),
   linkedUsers: () => send<{ users: LinkedUser[]; checkedAt: string }>('/account/caregiver/users'),
   alerts: () => send<{ alerts: SosAlert[] }>('/account/sos'),

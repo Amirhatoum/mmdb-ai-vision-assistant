@@ -15,6 +15,8 @@ class AssistantPreferences {
     this.signRepeatSeconds = 60,
     this.caregiverPhone = '',
     this.fallCheckEnabled = false,
+    this.obstacleWarningsEnabled = true,
+    this.cloudArabicSpeech = false,
   });
 
   final String speechLanguage;
@@ -34,6 +36,13 @@ class AssistantPreferences {
 
   /// Experimental suspected-fall check; off unless the user turns it on.
   final bool fallCheckEnabled;
+
+  /// Spoken "careful, a chair ahead" warnings from depth; on by default.
+  final bool obstacleWarningsEnabled;
+
+  /// Arabic questions transcribed by ElevenLabs instead of the local
+  /// Whisper; off unless the user turns it on (the audio leaves the server).
+  final bool cloudArabicSpeech;
 
   AssistantPreferences normalized() {
     final language = const {'auto', 'ar', 'en'}.contains(speechLanguage)
@@ -57,6 +66,8 @@ class AssistantPreferences {
           ? caregiverPhone.trim()
           : '',
       fallCheckEnabled: fallCheckEnabled,
+      obstacleWarningsEnabled: obstacleWarningsEnabled,
+      cloudArabicSpeech: cloudArabicSpeech,
     );
   }
 }
@@ -106,6 +117,8 @@ class AssistantPreferencesService {
   static const _signRepeatSeconds = '${_prefix}signRepeatSeconds';
   static const _caregiverPhone = '${_prefix}caregiverPhone';
   static const _fallCheck = '${_prefix}fallCheckEnabled';
+  static const _obstacleWarnings = '${_prefix}obstacleWarningsEnabled';
+  static const _cloudArabicSpeech = '${_prefix}cloudArabicSpeech';
 
   AssistantPreferenceStore? _store;
   Future<void> _pendingSave = Future<void>.value();
@@ -128,6 +141,8 @@ class AssistantPreferencesService {
       _activeStore.getString(_signRepeatSeconds),
       _activeStore.getString(_caregiverPhone),
       _activeStore.getBool(_fallCheck),
+      _activeStore.getBool(_obstacleWarnings),
+      _activeStore.getBool(_cloudArabicSpeech),
     ]);
     return AssistantPreferences(
       speechLanguage: values[0] as String? ?? 'en',
@@ -143,6 +158,8 @@ class AssistantPreferencesService {
       signRepeatSeconds: int.tryParse(values[10] as String? ?? '') ?? 60,
       caregiverPhone: values[11] as String? ?? '',
       fallCheckEnabled: values[12] as bool? ?? false,
+      obstacleWarningsEnabled: values[13] as bool? ?? true,
+      cloudArabicSpeech: values[14] as bool? ?? false,
     ).normalized();
   }
 
@@ -174,6 +191,8 @@ class AssistantPreferencesService {
       ),
       _activeStore.setString(_caregiverPhone, value.caregiverPhone),
       _activeStore.setBool(_fallCheck, value.fallCheckEnabled),
+      _activeStore.setBool(_obstacleWarnings, value.obstacleWarningsEnabled),
+      _activeStore.setBool(_cloudArabicSpeech, value.cloudArabicSpeech),
     ]);
   }
 }

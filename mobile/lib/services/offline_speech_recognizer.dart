@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -8,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import 'auth_service.dart';
+import 'barge_in_listener.dart' show wavFromPcm16;
 import 'development_config_service.dart';
 import 'hands_free_watchdog.dart' show voiceTrace;
 import 'speech_turn_filter.dart';
@@ -25,13 +27,17 @@ class OfflineRecognitionUnavailable implements Exception {
 /// amplitude, and sends the transient WAV to the authenticated whisper.cpp
 /// backend. The temporary file is deleted after every outcome.
 class OfflineSpeechRecognizer {
+  /// The user's choice to have Arabic speech transcribed by ElevenLabs
+  /// (the server only does it for Arabic and falls back to Whisper).
+  static bool cloudArabicSpeech = false;
+
   OfflineSpeechRecognizer({
     http.Client? client,
     AuthService? authService,
     DevelopmentConfigService? developmentConfigService,
     this.endpoint,
     this.maximumUtterance = maximumSpeechDuration,
-    this.endOfSpeechSilence = const Duration(milliseconds: 1200),
+    this.endOfSpeechSilence = const Duration(milliseconds: 900),
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null,
        _authService = authService ?? AuthService(),
@@ -56,6 +62,22 @@ class OfflineSpeechRecognizer {
   /// the result and the server is not asked (fast English Start/Stop).
   Future<String?> Function(Uint8List wav)? localCommandSpotter;
 
+  /// With a saved voiceprint: only the owner's questions (and start/stop
+  /// heard during a question) are used. Anyone else's speech is dropped on
+  /// the phone, before it is sent anywhere (null: anyone).
+  Future<bool> Function(Uint8List pcm16)? questionSpeakerGate;
+
+  /// Hears start/stop phrases WHILE the question is recorded: the recording
+  /// is read as it grows (every 100 ms) and a phrase acts at once, without
+  /// waiting for the end of the sentence or for the server.
+  LiveCommandListener? Function()? liveCommandListener;
+
+  /// Called once per turn, the moment the person starts speaking (used to
+  /// start looking at the picture while they are still asking).
+  void Function()? onSpeechStarted;
+  LiveCommandListener? _live;
+  int _liveOffset = 44;
+
   final http.Client _client;
   final bool _ownsClient;
   final AuthService _authService;
@@ -76,6 +98,9 @@ class OfflineSpeechRecognizer {
   File? _temporaryAudio;
   DateTime? _startedAt;
   DateTime? _speechStartedAt;
+
+  /// The person started speaking in the current listening turn.
+  bool get speechInProgress => _listening && _speechStartedAt != null;
   DateTime? _lastSpeechAt;
   bool _listening = false;
   bool _finishing = false;
@@ -163,6 +188,9 @@ class OfflineSpeechRecognizer {
     _lastSpeechAt = null;
     _finishing = false;
     _listening = true;
+    _live?.close();
+    _live = liveCommandListener?.call();
+    _liveOffset = 44;
     onStatus('listening');
 
     try {
@@ -214,10 +242,14 @@ class OfflineSpeechRecognizer {
     final now = DateTime.now();
     final started = _startedAt ?? now;
     final elapsed = now.difference(started);
+    if (await _spotLive(generation, context, onResult)) return;
     try {
       final amplitude = await _recorder!.getAmplitude();
       if (amplitude.current >= -42) {
-        _speechStartedAt ??= now;
+        if (_speechStartedAt == null) {
+          _speechStartedAt = now;
+          onSpeechStarted?.call();
+        }
         _lastSpeechAt = now;
       }
       final hasSpeech = _speechStartedAt != null;
@@ -284,6 +316,8 @@ class OfflineSpeechRecognizer {
     _endpointTimer?.cancel();
     _endpointTimer = null;
     _listening = false;
+    _live?.close();
+    _live = null;
     try {
       final path = await _recorder?.stop();
       if (generation != _generation) return;
@@ -293,7 +327,37 @@ class OfflineSpeechRecognizer {
         onError(noSpeechMessage(language));
         return;
       }
-      final wav = await File(path).readAsBytes();
+      final recorded = await File(path).readAsBytes();
+      // Only the spoken part goes on: silence before the person spoke was
+      // recorded too and cost seconds in both the command check and Whisper.
+      final started = _startedAt;
+      final spokeAt = _speechStartedAt;
+      final lastSpoke = _lastSpeechAt;
+      final wav = started != null && spokeAt != null && lastSpoke != null
+          ? trimWavToSpeech(
+              recorded,
+              speechStart: spokeAt.difference(started),
+              speechEnd: lastSpoke.difference(started),
+            )
+          : recorded;
+      final gate = questionSpeakerGate;
+      if (gate != null && context == 'question' && wav.length > 44) {
+        final owner = await gate(Uint8List.sublistView(wav, 44));
+        if (generation != _generation) return;
+        if (!owner) {
+          voiceTrace('question ignored: not the owner voice');
+          onError(noSpeechMessage(language));
+          return;
+        }
+      }
+      // Whisper starts at once; the on-phone command check runs meanwhile
+      // and wins when it hears "start/stop assistant".
+      final transcription = transcribeWav(
+        wav,
+        language: language,
+        context: context,
+        onStatus: onStatus,
+      );
       final spotter = localCommandSpotter;
       if (spotter != null) {
         String? command;
@@ -302,8 +366,12 @@ class OfflineSpeechRecognizer {
         } catch (_) {
           command = null;
         }
-        if (generation != _generation) return;
+        if (generation != _generation) {
+          transcription.ignore();
+          return;
+        }
         if (command != null) {
+          transcription.ignore();
           voiceTrace(
             'spotted locally context=$context command="$command" '
             'ms=${DateTime.now().difference(finishedAt).inMilliseconds}',
@@ -312,15 +380,11 @@ class OfflineSpeechRecognizer {
           return;
         }
       }
-      final transcript = await transcribeWav(
-        wav,
-        language: language,
-        context: context,
-        onStatus: onStatus,
-      );
+      final transcript = await transcription;
       voiceTrace(
         'transcribed context=$context language=$language '
         'ms=${DateTime.now().difference(finishedAt).inMilliseconds} '
+        'audio=${(wav.length - 44) ~/ 32}ms of ${(recorded.length - 44) ~/ 32}ms '
         'text="${transcript ?? ''}"',
       );
       if (transcript == null) {
@@ -362,6 +426,7 @@ class OfflineSpeechRecognizer {
             'Accept': 'application/json',
             'X-MMDB-Speech-Language': requestLanguage(language),
             'X-MMDB-Speech-Context': requestContext(context),
+            if (cloudArabicSpeech) 'X-MMDB-Cloud-Speech': 'true',
           },
           body: wav,
         )
@@ -376,7 +441,7 @@ class OfflineSpeechRecognizer {
     }
     final payload = jsonDecode(response.body);
     if (payload is! Map<String, dynamic> ||
-        payload['provider'] != 'whisper.cpp' ||
+        !const {'whisper.cpp', 'elevenlabs'}.contains(payload['provider']) ||
         payload['text'] is! String) {
       throw const FormatException('Invalid transcription response');
     }
@@ -413,11 +478,80 @@ class OfflineSpeechRecognizer {
     }
   }
 
+  /// Feeds what was recorded since the last tick to the live listener.
+  /// Returns true when it heard start/stop and the turn was ended with it.
+  Future<bool> _spotLive(
+    int generation,
+    String context,
+    void Function(String transcript) onResult,
+  ) async {
+    final live = _live;
+    final file = _temporaryAudio;
+    if (live == null || file == null) return false;
+    try {
+      final length = await file.length();
+      if (length - _liveOffset < 640) return false;
+      final reader = await file.open();
+      try {
+        await reader.setPosition(_liveOffset);
+        final bytes = await reader.read((length - _liveOffset) & ~1);
+        _liveOffset += bytes.length;
+        final command = live.feed(bytes);
+        if (command == null ||
+            generation != _generation ||
+            _finishing ||
+            !_listening) {
+          return false;
+        }
+        final gate = questionSpeakerGate;
+        if (gate != null && context == 'question') {
+          // The last 2.5 s of the recording: the command just said.
+          final start = math.max(44, length - 80000) & ~1;
+          await reader.setPosition(start);
+          final recent = await reader.read((length - start) & ~1);
+          final owner = await gate(recent);
+          if (generation != _generation || _finishing || !_listening) {
+            return false;
+          }
+          if (!owner) {
+            voiceTrace('live command ignored: not the owner voice');
+            return false;
+          }
+        }
+        voiceTrace(
+          'spotted live context=$context command="$command" '
+          'ms=${DateTime.now().difference(_startedAt ?? DateTime.now()).inMilliseconds}',
+        );
+        _finishing = true;
+        _endpointTimer?.cancel();
+        _endpointTimer = null;
+        _listening = false;
+        _live = null;
+        live.close();
+        try {
+          await _recorder?.stop();
+        } catch (_) {}
+        await _deleteTemporaryAudio();
+        _finishing = false;
+        onResult(command.toLowerCase());
+        return true;
+      } finally {
+        await reader.close();
+      }
+    } catch (_) {
+      // The file may not be readable while recording on some phones: the
+      // check at the end of the utterance still runs.
+      return false;
+    }
+  }
+
   Future<void> stop() async {
     _generation++;
     _endpointTimer?.cancel();
     _endpointTimer = null;
     _listening = false;
+    _live?.close();
+    _live = null;
     try {
       if (await (_recorder?.isRecording() ?? Future.value(false))) {
         await _recorder?.cancel();
@@ -436,4 +570,53 @@ class OfflineSpeechRecognizer {
     _recorder = null;
     if (_ownsClient) _client.close();
   }
+}
+
+/// Cuts a 16 kHz mono PCM16 WAV to the spoken part, with [margin] on both
+/// sides (the recorder starts a little after [speechStart] is measured
+/// from). Returns [wav] unchanged when it cannot be parsed.
+Uint8List trimWavToSpeech(
+  Uint8List wav, {
+  required Duration speechStart,
+  required Duration speechEnd,
+  Duration margin = const Duration(milliseconds: 500),
+}) {
+  // Find the "data" chunk (usually at byte 36, but not always).
+  var dataOffset = -1;
+  var dataLength = 0;
+  for (var index = 12; index + 8 <= wav.length && index < 512; index++) {
+    if (wav[index] == 0x64 &&
+        wav[index + 1] == 0x61 &&
+        wav[index + 2] == 0x74 &&
+        wav[index + 3] == 0x61) {
+      dataOffset = index + 8;
+      dataLength = ByteData.sublistView(
+        wav,
+        index + 4,
+        index + 8,
+      ).getUint32(0, Endian.little);
+      break;
+    }
+  }
+  if (dataOffset < 0) return wav;
+  final available = wav.length - dataOffset;
+  if (dataLength <= 0 || dataLength > available) dataLength = available;
+  const bytesPerMillisecond = 32;
+  var from = (speechStart - margin).inMilliseconds * bytesPerMillisecond;
+  var to = (speechEnd + margin).inMilliseconds * bytesPerMillisecond;
+  from = from.clamp(0, dataLength) & ~1;
+  to = to.clamp(from, dataLength) & ~1;
+  // Not worth it for less than half a second saved.
+  if (dataLength - (to - from) < 500 * bytesPerMillisecond) return wav;
+  return wavFromPcm16(
+    Uint8List.sublistView(wav, dataOffset + from, dataOffset + to),
+  );
+}
+
+/// A start/stop listener fed with raw 16 kHz mono PCM16 as it is recorded.
+abstract class LiveCommandListener {
+  /// Returns 'START ASSISTANT' / 'STOP ASSISTANT' once heard, else null.
+  String? feed(Uint8List pcm16);
+
+  void close();
 }

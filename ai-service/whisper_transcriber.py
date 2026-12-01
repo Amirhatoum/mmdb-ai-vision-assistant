@@ -88,6 +88,19 @@ class WhisperCppTranscriber:
             return
         with self._cache_lock:
             self._copy_model_to_cache(target)
+        # Docker's VM drops cached files when the computer is idle; the first
+        # question afterwards waited 5-12 s for the model to load from disk
+        # (later ones 1.5-3 s). Reading the copy every 30 s keeps it in
+        # memory, which costs a fraction of a second when it is cached.
+        interval = float(os.getenv("MMDB_WHISPER_KEEP_WARM_SECONDS", "30") or 0)
+        while interval > 0 and self._cached_model is not None:
+            time.sleep(interval)
+            try:
+                with open(self._cached_model, "rb") as model_file:
+                    while model_file.read(8 * 1024 * 1024):
+                        pass
+            except OSError:
+                return
 
     def _copy_model_to_cache(self, target: Path) -> None:
         try:
@@ -187,7 +200,10 @@ class WhisperCppTranscriber:
         del speech_context
         decoding: list[str] = []
         if self.fast_decoding:
-            decoding = ["-bs", "1", "-bo", "1"]
+            # -nf: no temperature fallback. On unclear audio whisper.cpp
+            # otherwise decodes the clip up to five more times; on the TECNO
+            # 1.6 s of mumbled Arabic took 14.6 s and still came out wrong.
+            decoding = ["-bs", "1", "-bo", "1", "-nf"]
             if duration_seconds is not None:
                 decoding += ["-ac", str(self.audio_context(duration_seconds))]
         return [

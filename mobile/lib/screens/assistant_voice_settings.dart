@@ -1,3 +1,5 @@
+import '../theme/app_theme.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -129,23 +131,23 @@ class _AssistantVoiceSettingsState extends State<AssistantVoiceSettings> {
   static final ButtonStyle _segmentStyle = ButtonStyle(
     foregroundColor: WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.selected)
-          ? const Color(0xFF0F172A)
+          ? AppColors.panel
           : states.contains(WidgetState.disabled)
-          ? Colors.white38
+          ? AppColors.muted
           : Colors.white,
     ),
     backgroundColor: WidgetStateProperty.resolveWith(
       (states) => states.contains(WidgetState.selected)
-          ? const Color(0xFFBFDBFE)
+          ? AppColors.accent
           : Colors.transparent,
     ),
-    side: WidgetStateProperty.all(const BorderSide(color: Colors.white38)),
+    side: WidgetStateProperty.all(const BorderSide(color: AppColors.muted)),
   );
 
   @override
   Widget build(BuildContext context) {
     const label = TextStyle(color: Colors.white);
-    const hint = TextStyle(color: Colors.white60);
+    const hint = TextStyle(color: AppColors.muted);
     final catalog = _catalog;
     final voices = catalog?.voices ?? const <NaturalVoiceOption>[];
     final available = catalog?.enabled == true && voices.isNotEmpty;
@@ -214,7 +216,7 @@ class _AssistantVoiceSettingsState extends State<AssistantVoiceSettings> {
           DropdownButtonFormField<String>(
             key: const Key('assistant-voice-selector'),
             initialValue: _profile.voiceId,
-            dropdownColor: const Color(0xFF1E293B),
+            dropdownColor: AppColors.panelRaised,
             style: label,
             decoration: InputDecoration(
               labelText: _ar ? 'صوت المساعد' : 'Assistant voice',

@@ -107,7 +107,7 @@ def _extract_json(response: object) -> object:
 def analyze_scene(jpeg_data: bytes, *, opener=urlopen) -> dict:
     """Send one JPEG to Gemini using backend-only configuration."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 
     if not api_key:
         raise SceneAnalysisError("Scene analysis is not configured")

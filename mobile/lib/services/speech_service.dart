@@ -80,7 +80,14 @@ class SpeechService {
        _naturalOutput =
            naturalOutputProvider ?? ElevenLabsSpeechOutputProvider(),
        _offlineInput = offlineSpeechRecognizer ?? OfflineSpeechRecognizer(),
-       _bargeIn = bargeInCapture ?? BargeInListener();
+       _bargeIn = bargeInCapture ?? BargeInListener() {
+    final bargeIn = _bargeIn;
+    final natural = _naturalOutput;
+    if (bargeIn is BargeInListener &&
+        natural is ElevenLabsSpeechOutputProvider) {
+      bargeIn.onDuck = natural.setDucked;
+    }
+  }
 
   final stt.SpeechToText _speech = stt.SpeechToText();
   final SpeechOutputProvider _output;
@@ -105,6 +112,39 @@ class SpeechService {
   /// choose a voice themselves.
   bool naturalVoicePreferred = false;
 
+  /// Set when the server's daily natural-voice budget is used up: until the
+  /// next UTC day every message uses the phone voice, so the assistant does
+  /// not switch voices between cached and new phrases.
+  DateTime? _naturalSuspendedUntil;
+
+  /// Only the owner's voice may interrupt an answer (null: anyone may).
+  set speakerGate(Future<bool> Function(Uint8List pcm16)? value) {
+    final bargeIn = _bargeIn;
+    if (bargeIn is BargeInListener) bargeIn.speakerGate = value;
+  }
+
+  /// Strict owner check on a lowered answer: only the owner interrupts
+  /// (null: [speakerGate] alone decides).
+  set ownerVoiceGate(Future<bool> Function(Uint8List pcm16)? value) {
+    final bargeIn = _bargeIn;
+    if (bargeIn is BargeInListener) bargeIn.ownerGate = value;
+  }
+
+  /// Only the owner's questions are answered (null: anyone's).
+  set questionSpeakerGate(Future<bool> Function(Uint8List pcm16)? value) {
+    _offlineInput.questionSpeakerGate = value;
+  }
+
+  /// Gender of the natural voice; the phone voice is chosen to match it.
+  set phoneVoiceGender(String? value) {
+    final output = _output;
+    if (output is FlutterTtsSpeechOutputProvider) {
+      output.preferredGender = value == 'male' || value == 'female'
+          ? value
+          : null;
+    }
+  }
+
   /// On-phone Start/Stop check run on each recorded utterance (questions
   /// and speech over an answer) before server transcription.
   set localCommandSpotter(Future<String?> Function(Uint8List wav)? value) {
@@ -113,6 +153,16 @@ class SpeechService {
   }
 
   Future<String?> Function(Uint8List wav)? _localCommandSpotter;
+
+  /// The person started speaking a question.
+  set onQuestionSpeechStarted(void Function()? value) {
+    _offlineInput.onSpeechStarted = value;
+  }
+
+  /// Start/stop heard live while a question is recorded.
+  set liveCommandListener(LiveCommandListener? Function()? value) {
+    _offlineInput.liveCommandListener = value;
+  }
 
   /// Transcribes one short captured command (idle Arabic start phrases).
   Future<String?> transcribeCommand(
@@ -135,6 +185,11 @@ class SpeechService {
   bool get isListening =>
       _speech.isListening || _offlineInput.isListening || _bargeIn.isActive;
   bool get muted => _output.muted;
+
+  /// The person is talking or their words are being transcribed: alerts
+  /// must wait (cutting in threw the question away).
+  bool get userSpeaking =>
+      _offlineInput.speechInProgress || _offlineInput.isBusy;
 
   /// True while a question/wake recogniser owns the microphone or is still
   /// transcribing a captured utterance (barge-in capture excluded).
@@ -553,14 +608,24 @@ class SpeechService {
   /// echo, playback stops ([onSpeechDetected] fires), the utterance is
   /// transcribed, and an accepted transcript is handed to [onInterruption]
   /// before this method returns.
+  /// Something is being spoken right now (answer, warning, sign, cue text).
+  bool get isSpeaking => _activeSpeech > 0;
+
   Future<void> speak(
     String message, {
     String language = 'en',
     bool? preferNatural,
+    bool cacheable = false,
     FutureOr<void> Function(String transcript)? onInterruption,
     void Function()? onSpeechDetected,
   }) async {
-    final useNatural = preferNatural ?? naturalVoicePreferred;
+    final suspended = _naturalSuspendedUntil;
+    if (suspended != null && DateTime.now().toUtc().isAfter(suspended)) {
+      _naturalSuspendedUntil = null;
+    }
+    final useNatural =
+        (preferNatural ?? naturalVoicePreferred) &&
+        _naturalSuspendedUntil == null;
     final generation = ++_outputGeneration;
     _cancelPendingInterruption();
     if (_activeSpeech > 0) {
@@ -578,6 +643,7 @@ class SpeechService {
         generation: generation,
         language: language,
         useNatural: useNatural,
+        cacheable: cacheable,
         onInterruption: onInterruption,
         onSpeechDetected: onSpeechDetected,
       );
@@ -591,6 +657,7 @@ class SpeechService {
     required int generation,
     required String language,
     required bool useNatural,
+    bool cacheable = false,
     FutureOr<void> Function(String transcript)? onInterruption,
     void Function()? onSpeechDetected,
   }) async {
@@ -652,10 +719,31 @@ class SpeechService {
         if (useNatural) {
           try {
             voiceTrace('voice natural chars=${message.length}');
-            await _naturalOutput.speak(message, language: language);
+            final natural = _naturalOutput;
+            if (natural is ElevenLabsSpeechOutputProvider) {
+              await natural.speak(
+                message,
+                language: language,
+                cacheable: cacheable,
+              );
+            } else {
+              await natural.speak(message, language: language);
+            }
             return;
           } catch (error) {
             voiceTrace('voice natural failed: ${error.runtimeType}');
+            if (error is NaturalVoiceBudgetExhausted) {
+              final now = DateTime.now().toUtc();
+              _naturalSuspendedUntil = DateTime.utc(
+                now.year,
+                now.month,
+                now.day + 1,
+              );
+              voiceTrace(
+                'voice natural budget used up: phone voice until '
+                '$_naturalSuspendedUntil',
+              );
+            }
             if (generation != _outputGeneration || _closed) return;
             // Natural voice is optional and paid. A missing key, budget
             // limit, or network failure must degrade to the phone TTS.

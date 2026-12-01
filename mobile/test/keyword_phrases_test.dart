@@ -4,6 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/services/command_phrases.dart';
 import 'package:mobile/services/keyword_activation_service.dart';
 
+/// The keyword model is downloaded, not kept in Git (GitHub checks use an
+/// empty placeholder): without it these vocabulary checks are skipped.
+final bool _keywordModelMissing = () {
+  final file = File(
+    'assets/models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/tokens.txt',
+  );
+  return !file.existsSync() || file.lengthSync() == 0;
+}();
+
 void main() {
   test('phrase tokens read back as the words the spotter reports', () {
     expect(keywordText('▁HELP ▁ME'), 'HELP ME');
@@ -33,19 +42,23 @@ void main() {
     expect(keywordResult('HELP', const {}), isNull);
   });
 
-  test('every phrase token is in the model vocabulary', () async {
-    final tokens = (await _tokens()).toSet();
-    for (final phrase in {
-      ...interruptPhrases.keys,
-      ...arabicStopPhrases.keys,
-      ...fallAnswerPhrases.keys,
-      ...consentAnswerPhrases.keys,
-    }) {
-      for (final token in phrase.split(' ')) {
-        expect(tokens, contains(token), reason: phrase);
+  test(
+    'every phrase token is in the model vocabulary',
+    skip: _keywordModelMissing,
+    () async {
+      final tokens = (await _tokens()).toSet();
+      for (final phrase in {
+        ...interruptPhrases.keys,
+        ...arabicStopPhrases.keys,
+        ...fallAnswerPhrases.keys,
+        ...consentAnswerPhrases.keys,
+      }) {
+        for (final token in phrase.split(' ')) {
+          expect(tokens, contains(token), reason: phrase);
+        }
       }
-    }
-  });
+    },
+  );
 }
 
 Future<List<String>> _tokens() async {

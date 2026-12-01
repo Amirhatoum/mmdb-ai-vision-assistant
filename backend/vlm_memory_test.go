@@ -39,6 +39,12 @@ func TestGeminiAnswerIsRememberedAndFoundByAnArabicQuestion(t *testing.T) {
 
 	session := newVisionSession(memoryOwnerOne)
 	defer unregisterVisionSession(session)
+	// Saves run in the background: wait for them before the store is
+	// swapped back (the race detector caught that on GitHub).
+	t.Cleanup(func() {
+		session.memorySlots <- struct{}{}
+		<-session.memorySlots
+	})
 	session.configureMemory(true, false, false, false)
 	now := time.Now().UTC()
 	snapshot := assistantSnapshot{frameAt: now}

@@ -45,7 +45,9 @@ def is_metric_model(model_path: Path | None) -> bool:
     return str(config.get("depth_estimation_type", "")).lower() == "metric"
 
 
-def _region(depth: np.ndarray, columns: tuple[float, float], rows: tuple[float, float]) -> np.ndarray:
+def _region(
+    depth: np.ndarray, columns: tuple[float, float], rows: tuple[float, float]
+) -> np.ndarray:
     height, width = depth.shape
     left = int(columns[0] * width)
     right = max(left + 1, int(columns[1] * width))
@@ -70,7 +72,9 @@ def distances_for_boxes(depth: np.ndarray, boxes: list[dict]) -> list[float | No
         top, bottom = float(box["top"]), float(box["bottom"])
         inset_x = (right - left) * 0.2
         inset_y = (bottom - top) * 0.2
-        values = _region(depth, (left + inset_x, right - inset_x), (top + inset_y, bottom - inset_y))
+        values = _region(
+            depth, (left + inset_x, right - inset_x), (top + inset_y, bottom - inset_y)
+        )
         results.append(_rounded(np.percentile(values, 20)) if values.size >= 4 else None)
     return results
 

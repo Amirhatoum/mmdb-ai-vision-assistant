@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from depth_estimator import DepthEstimator
+from metric_depth import distances_for_boxes, is_metric_model, path_summary, proximity_rank
 from perception_config import (
     ModelSpec,
     configured_depth_path,
@@ -21,7 +22,6 @@ from perception_config import (
     configured_profile,
     extended_vocabulary_every,
 )
-from metric_depth import distances_for_boxes, is_metric_model, path_summary, proximity_rank
 from relative_depth import relative_proximity_for_boxes
 
 _log = logging.getLogger(__name__)

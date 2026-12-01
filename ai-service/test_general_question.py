@@ -15,7 +15,8 @@ def _gemini(answer):
 
 class GeneralQuestionTests(unittest.TestCase):
     def test_disabled_without_opt_in(self):
-        with patch.dict(os.environ, {"MMDB_TEXT_QUESTIONS_ENABLED": "false", "GEMINI_API_KEY": "k"}):
+        disabled = {"MMDB_TEXT_QUESTIONS_ENABLED": "false", "GEMINI_API_KEY": "k"}
+        with patch.dict(os.environ, disabled):
             with self.assertRaisesRegex(QuestionAnalysisError, "disabled"):
                 answer_text_question({"question": "Who wrote Hamlet?", "language": "en"})
 

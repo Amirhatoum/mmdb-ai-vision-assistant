@@ -64,6 +64,13 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Placeholder speech models (model files are not in Git)
+        run: |
+          grep -oE 'assets/models/[^ ]+' pubspec.yaml | while read -r file; do
+            mkdir -p "$(dirname "$file")"
+            [ -f "$file" ] || : > "$file"
+          done
+
       - name: Resolve Flutter dependencies
         run: flutter pub get
 
@@ -146,6 +153,10 @@ jobs:
       - name: Build Android debug APK
         working-directory: mobile
         run: |
+          grep -oE 'assets/models/[^ ]+' pubspec.yaml | while read -r file; do
+            mkdir -p "$(dirname "$file")"
+            [ -f "$file" ] || : > "$file"
+          done
           flutter pub get
           flutter build apk --debug
       - uses: actions/upload-artifact@v4

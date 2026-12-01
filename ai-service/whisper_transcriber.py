@@ -79,7 +79,7 @@ class WhisperCppTranscriber:
         self._cache_target = Path(cache_root) / self.model.name if cache_root else None
         if self._cache_target is not None and self.model.is_file():
             threading.Thread(
-                target=self._populate_model_cache, name="whisper-model-cache", daemon=True
+                target=self._prepare_model, name="whisper-model-cache", daemon=True
             ).start()
 
     def _populate_model_cache(self) -> None:
@@ -88,6 +88,12 @@ class WhisperCppTranscriber:
             return
         with self._cache_lock:
             self._copy_model_to_cache(target)
+
+    def _prepare_model(self) -> None:
+        self._populate_model_cache()
+        self._keep_model_warm()
+
+    def _keep_model_warm(self) -> None:
         # Docker's VM drops cached files when the computer is idle; the first
         # question afterwards waited 5-12 s for the model to load from disk
         # (later ones 1.5-3 s). Reading the copy every 30 s keeps it in

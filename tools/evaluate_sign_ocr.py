@@ -3,8 +3,7 @@
 Two sources, both scored the same way:
 
 * ``--photos DIR``: real photographs with ``labels.csv`` (file,text,kind),
-  the format for sign photos the owner supplies (see
-  docs/sign_photos/README.md).
+  the format for sign photos the owner supplies.
 * ``--synthetic``: rendered signs (Arabic, English, mixed, room numbers,
   directions and non-signs) under clean, small, dark, tilted, blurred and
   cluttered conditions. Synthetic results are a lower bound on difficulty

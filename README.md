@@ -131,8 +131,6 @@ dashboard/    React dashboard
 mobile/       Flutter app
 db/           PostgreSQL init scripts and database tests
 tools/        model downloads, phone launcher, keyword list generator, evaluation scripts
-docs/         speech recognition benchmark, sign photo set for OCR evaluation,
-              and a brief for building the presentation (PRESENTATION_PROMPT.md)
 compose.yml   the Docker Compose stack
 mmdb.ps1      start / stop / status / logs / test
 ```
@@ -262,8 +260,7 @@ AI service 78 tests.
 On the TECNO KF8 phone and the project laptop, 2026-12-01/02.
 
 - **Speech recognition** (20 assistant questions, Lebanese Arabic and
-  English, clean and with room noise;
-  [docs/SPEECH_RECOGNITION_BENCHMARK_2026-12-01.md](docs/SPEECH_RECOGNITION_BENCHMARK_2026-12-01.md)):
+  English, clean and with room noise):
   Arabic word error 29% (Scribe) vs 49% (Whisper), with noise 30% vs 72%;
   English 0% for both; about 1 s either way.
 - **Answer time:** about 2.1 s from the end of the question to the start of

@@ -609,11 +609,22 @@ function SharedMemories({ user }: { user: LinkedUser }) {
   )
 }
 
+// Photos are stored when the scene changes, so the nearest one may be a few
+// seconds away from the frame the answer used: say so.
+function photoTiming(offset?: number) {
+  const seconds = Math.abs(offset ?? 0)
+  if (seconds <= 2) return t('Photo from that moment', 'صورة من نفس اللحظة')
+  return (offset ?? 0) > 0
+    ? t(`Photo from ${seconds} s later`, `صورة بعد ${seconds} ثانية`)
+    : t(`Photo from ${seconds} s earlier`, `صورة قبل ${seconds} ثانية`)
+}
+
 // What the person asked the assistant and what it answered, read-only. It
 // comes with the saved-memories permission and is refreshed every minute.
 function SharedConversations({ user }: { user: LinkedUser }) {
   const [items, setItems] = useState<SharedConversation[] | null>(null)
   const [error, setError] = useState('')
+  const [viewing, setViewing] = useState<SharedConversation | null>(null)
 
   useEffect(() => {
     let active = true
@@ -647,13 +658,32 @@ function SharedConversations({ user }: { user: LinkedUser }) {
                   <span>{item.source}</span>
                   {item.usedCloud && <span>{t('Cloud reasoning', 'تحليل سحابي')}</span>}
                 </div>
-                <p className="question">{item.question}</p>
-                <p className="answer">{item.answer}</p>
+                <div className="conversation-body">
+                  {item.photoPath && (
+                    <button className="memory-image-button" type="button" onClick={() => setViewing(item)} aria-label={t('Open photo', 'افتح الصورة')}>
+                      <img src={item.photoPath} alt={t('Photo near this question', 'صورة قريبة من السؤال')} width={120} height={90} loading="lazy" />
+                      <small>{photoTiming(item.photoOffsetSeconds)}</small>
+                    </button>
+                  )}
+                  <div>
+                    <p className="question">{item.question}</p>
+                    <p className="answer">{item.answer}</p>
+                  </div>
+                </div>
               </div>
             </article>
           ))}
         </div>
       )}
+      {viewing?.photoPath && <div className="memory-viewer-backdrop" role="presentation" onClick={() => setViewing(null)}>
+        <section className="memory-viewer" role="dialog" aria-modal="true" aria-label={t('Saved photo', 'صورة محفوظة')} onClick={(event) => event.stopPropagation()}>
+          <img src={viewing.photoPath} alt={t('Photo near this question', 'صورة قريبة من السؤال')} />
+          <p><strong>{viewing.question}</strong><br />{viewing.answer}<br /><small>{when(viewing.createdAt)} · {photoTiming(viewing.photoOffsetSeconds)}</small></p>
+          <div className="memory-viewer-actions">
+            <button className="ghost-button" type="button" onClick={() => setViewing(null)}>{t('Close', 'سكّر')}</button>
+          </div>
+        </section>
+      </div>}
     </details>
   )
 }

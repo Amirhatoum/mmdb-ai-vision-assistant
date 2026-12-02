@@ -122,6 +122,10 @@ export type SharedConversation = {
   language: string
   source: string
   usedCloud: boolean
+  // The stored face-blurred photo nearest to the frame the answer used
+  // (only when photos are shared); seconds after (+) or before (-) it.
+  photoPath?: string
+  photoOffsetSeconds?: number
 }
 
 export type Call = {

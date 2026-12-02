@@ -539,15 +539,93 @@ func handleCaregiverConversations(
 		writeJSONError(w, http.StatusServiceUnavailable, "conversation listing failed")
 		return
 	}
+	// The face-blurred photo nearest to the frame each answer used, served
+	// by the shared-memories photo route, only with the "photos" permission.
+	photos, _ := store.LinkAllows(r.Context(), actor, userID, "photos")
+	var matched map[string]photoMatch
+	if photos {
+		matched = nearestSharedPhotos(r.Context(), userID, items)
+	}
+	base := "/api/v1/account/caregiver/users/" + userID + "/memories/"
 	public := make([]map[string]any, 0, len(items))
 	for _, item := range items {
-		public = append(public, map[string]any{
+		entry := map[string]any{
 			"id": item.ID, "createdAt": item.CreatedAt, "question": item.Question,
 			"answer": item.Answer, "language": item.Language, "source": item.Source,
 			"usedCloud": item.UsedCloud,
-		})
+		}
+		if match, ok := matched[item.ID]; ok {
+			entry["photoPath"] = base + match.memoryID + "/media"
+			entry["photoOffsetSeconds"] = match.offsetSeconds
+		}
+		public = append(public, entry)
 	}
 	writeDashboardJSON(w, http.StatusOK, map[string]any{
-		"items": public, "limit": limit, "offset": offset,
+		"items": public, "limit": limit, "offset": offset, "photosShared": photos,
 	})
+}
+
+// sharedPhotoWindow is how far a stored photo may be from the frame an answer
+// used. Photos are stored when the scene changes, not for every question.
+const sharedPhotoWindow = 30 * time.Second
+
+type photoMatch struct {
+	memoryID      string
+	offsetSeconds int
+}
+
+// nearestSharedPhotos pairs each answer with the stored, face-redacted photo
+// closest in time to the frame it used, within sharedPhotoWindow. Any error
+// simply leaves the answers without photos.
+func nearestSharedPhotos(ctx context.Context, userID string, turns []ConversationTurn) map[string]photoMatch {
+	result := map[string]photoMatch{}
+	if activeMemoryStore == nil {
+		return result
+	}
+	oldest := time.Time{}
+	for _, turn := range turns {
+		if !turn.CapturedAt.IsZero() && (oldest.IsZero() || turn.CapturedAt.Before(oldest)) {
+			oldest = turn.CapturedAt
+		}
+	}
+	if oldest.IsZero() {
+		return result
+	}
+	var photos []MemoryObservation
+	for page := 0; page < 10; page++ {
+		items, err := activeMemoryStore.List(ctx, userID, 100, page*100)
+		if err != nil {
+			return result
+		}
+		for _, item := range items {
+			if item.MediaStorageKey != "" && item.MediaContentType == "image/jpeg" &&
+				!item.FaceRedactedAt.IsZero() && item.RedactionVersion != "" {
+				photos = append(photos, item)
+			}
+		}
+		if len(items) < 100 || items[len(items)-1].CreatedAt.Before(oldest.Add(-sharedPhotoWindow)) {
+			break
+		}
+	}
+	for _, turn := range turns {
+		if turn.CapturedAt.IsZero() {
+			continue
+		}
+		best, bestGap := "", sharedPhotoWindow+time.Nanosecond
+		offset := time.Duration(0)
+		for _, photo := range photos {
+			difference := photo.CreatedAt.Sub(turn.CapturedAt)
+			gap := difference
+			if gap < 0 {
+				gap = -gap
+			}
+			if gap < bestGap {
+				best, bestGap, offset = photo.ID, gap, difference
+			}
+		}
+		if best != "" {
+			result[turn.ID] = photoMatch{memoryID: best, offsetSeconds: int(offset.Round(time.Second) / time.Second)}
+		}
+	}
+	return result
 }

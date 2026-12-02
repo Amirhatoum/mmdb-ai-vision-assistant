@@ -259,6 +259,11 @@ dd { margin: 0; }
 
 .shared-memories, .shared-conversations { margin-top: 12px; }
 .shared-conversations .timeline { margin-top: 8px; max-height: 420px; overflow-y: auto; padding-top: 4px; padding-bottom: 4px; }
+.conversation-body { display: flex; gap: 14px; align-items: flex-start; }
+.conversation-body .memory-image-button { flex: 0 0 auto; text-align: center; color: #b8cbd8; }
+.conversation-body .memory-image-button img { border-radius: 8px; object-fit: contain; background: #02060b; display: block; }
+.conversation-body .memory-image-button small { display: block; margin-top: 4px; font-size: .75rem; }
+.conversation-body .question { margin-top: 0; }
 .memory-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 .memory-search label { font-weight: 600; flex-basis: 100%; }
 .memory-search input { flex: 1 1 220px; min-height: 44px; padding: 0 12px; font-size: 1rem; }

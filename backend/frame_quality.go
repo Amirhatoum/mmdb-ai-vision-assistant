@@ -7,10 +7,8 @@ import (
 
 // Dark and shaky frames before a camera question is answered.
 //
-// The 2026-12-01 benchmark (docs/VISION_BENCHMARKS_2026-12-01.md) showed that
-// brightening or sharpening a frame barely helps detection, and nothing
-// recovers a shaky frame (YOLO11n recall 51% -> 15%). So the frame is
-// checked instead of repaired:
+// A shaky frame costs detection the most (YOLO11n recall 51% -> 15%), so
+// the frame is checked before it is used:
 //
 //   - Darkness from the brightness histogram (mean level). Very dark: say so
 //     and ask for light instead of guessing. Dim: answer, but say that things

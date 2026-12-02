@@ -34,8 +34,7 @@ def face_score_threshold() -> float:
 
     0.5 (was 0.75): on 400 WIDER FACE photos at phone size it found 78% of
     faces of 24 px or more instead of 66%; the cost is a few blurred patches
-    that are not faces, the safe direction for privacy
-    (docs/VISION_BENCHMARKS_2026-12-01.md).
+    that are not faces, the safe direction for privacy.
     """
     try:
         value = float(os.getenv("MMDB_FACE_SCORE_THRESHOLD", "0.5"))

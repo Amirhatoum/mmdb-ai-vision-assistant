@@ -131,7 +131,7 @@ dashboard/    React dashboard
 mobile/       Flutter app
 db/           PostgreSQL init scripts and database tests
 tools/        model downloads, phone launcher, keyword list generator, evaluation scripts
-docs/         speech and vision benchmarks, sign photo set for OCR evaluation,
+docs/         speech recognition benchmark, sign photo set for OCR evaluation,
               and a brief for building the presentation (PRESENTATION_PROMPT.md)
 compose.yml   the Docker Compose stack
 mmdb.ps1      start / stop / status / logs / test

@@ -533,10 +533,9 @@ class _CameraScreenState extends State<CameraScreen>
     await _speakAlertAndRearm(text, language);
   }
 
-  /// Obstacle and too-close warnings. A close obstacle (within about 1.2 m)
-  /// cuts into an answer that is playing; other warnings wait up to 2 s for
-  /// the conversation and are dropped after that (the backend repeats an
-  /// obstacle that gets closer).
+  /// Obstacle and too-close warnings. While the user asks or the assistant
+  /// answers, only the newest warning waits (up to 20 s) and is then said in
+  /// the natural voice; the backend repeats an obstacle that gets closer.
   Future<void> _announceVisionAlert(
     VisionAlert alert,
     int session, {

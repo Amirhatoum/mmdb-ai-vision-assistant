@@ -17,16 +17,16 @@ aid, and it never tells the user that something is "safe".
 |---|---|
 | Live video | The phone camera streams over WebRTC (VP8, 540x960) directly to the Go server, which decodes it with FFmpeg. |
 | Seeing | YOLO11n object detection with direction and distance (Depth Anything V2 metric depth), open-vocabulary search for things like keys, wallet, door or stairs (YOLOE), and Arabic/English text (PaddleOCR). |
-| Questions | Gemini is the primary engine for visual questions: it gets the current frame (faces blurred) plus the local detections and sign text as evidence and answers in one short sentence. Uncertain answers start with "I'm not sure" / «مش متأكد». Without cloud consent, or if Gemini fails, the local detectors answer and say so out loud. |
+| Questions | Gemini is the primary engine for visual questions: it gets the current frame (faces blurred) plus the local detections and sign text as evidence and answers in one short sentence. Uncertain answers start with "I'm not sure" / «مش متأكد». Questions about a specific thing to read ("what's written on the door?", «شو مكتوب عالباب؟») also go to Gemini, so the answer is about that thing and not every word in view. Without cloud consent, or if Gemini fails, the local detectors answer and say so out loud. Optional text-only general questions (`MMDB_TEXT_QUESTIONS_ENABLED`, no image or location sent). |
 | Good frames only | Before a camera answer the frame is checked: very dark → "it's too dark, try a light"; dim → the answer starts "It's dim, so I may miss things"; shaky → a sharper frame from the next second is used, or "hold the phone still". |
-| Warnings without asking | Walls and closed doors from about 2 m, chairs, people and other obstacles within 2 m, and a camera that is covered or too close. Close warnings are spoken at once in the phone's own voice, even while someone is talking. |
-| Memory | Frames are stored in PostgreSQL with their objects, text, time, place and a multilingual embedding (pgvector). "Where did I see the mouse?" first checks this session (the last 15 minutes, including what Gemini said about the object, e.g. "on a paper, with a bottle nearby"), then searches the stored memories by meaning. Memories expire after 30 days. |
-| Reading | "Read this" reads text aloud (Arabic or English); the owner can interrupt the reading like any answer. |
+| Warnings without asking | Walls and closed doors from about 2 m, chairs, people and other obstacles within 2 m, and a camera that is covered or too close. Warnings never talk over the user's question or the assistant's answer: the newest one is held and said right after, in the same natural voice (dropped if the conversation goes on for more than 20 s). |
+| Memory | Frames are stored in PostgreSQL with their objects, text, time, place and a multilingual embedding (pgvector). "Where did I see the mouse?" first checks this session (the last 15 minutes, including what Gemini said about the object, e.g. "on a paper, with a bottle nearby"), then searches the stored memories by meaning. Every confident Gemini answer is saved with the exact frame it was about (faces blurred), so a later question about it finds the right photo. Memories expire after 30 days. |
+| Reading | "Read this" reads all the text in view aloud with PaddleOCR (Arabic or English); for OCR only, a dark or small frame is retried with contrast enhancement (CLAHE), enlarging and Otsu thresholding. The owner can interrupt the reading like any answer. |
 | Two languages | English and Lebanese Arabic for questions, answers, warnings, the dashboard and the phone. Natural ElevenLabs voices (including Lebanese voices); the voice picked in Settings speaks every answer. |
 | Your voice only | A voiceprint on the phone: only the owner can start the assistant, ask questions or interrupt. Other voices are ignored on the phone and never sent anywhere. |
 | Fall check | Optional (Settings → Fall check). A drop with impact, or a fall to the floor, makes the assistant ask "are you okay?". "I'm okay" ends it; "help" or no answer within about 30 s alerts the linked caregivers. Emergency services are never called automatically. |
 | Caregivers | Linked caregiver accounts, shared location, SOS, fall alerts, and live camera viewing only after the user says yes. |
-| Dashboard | Arabic and English. The user's own account: overview (service status, detections, Gemini usage), live camera (faces blurred), a memory gallery with search by meaning and a photo viewer, past questions and answers, settings. A caregiver's account: the linked person's location, SOS and possible-fall alerts, voice calls (if the user allows), live camera only after the user says yes, shared memories with their questions and answers (read-only, only when the user shares memories), and linking by invitation code. |
+| Dashboard | Arabic and English. The user's own account: overview (service status, detections, Gemini usage), live camera (faces blurred), a memory gallery with search by meaning and a photo viewer, past questions and answers, settings. A caregiver's account: the linked person's location, SOS and possible-fall alerts, voice calls (if the user allows), live camera only after the user says yes, the linked person's questions and the assistant's answers (read-only, only when the user shares memories), each with the face-blurred photo from that moment (only when the user also shares photos), shared memories, and linking by invitation code. |
 
 ## How it works
 
@@ -107,7 +107,7 @@ A question, step by step:
    search, or a visual question.
 5. The frame is checked (dark, dim, shaky), then Gemini answers (a confirmed
    close obstacle first) or the local detectors do. One spoken answer, in one
-   voice; urgent warnings can interrupt it, and so can the owner.
+   voice; the owner can interrupt it, and warnings wait until it ends.
 
 ## Technology
 
@@ -132,7 +132,8 @@ dashboard/    React dashboard
 mobile/       Flutter app
 db/           PostgreSQL init scripts and database tests
 tools/        model downloads, phone launcher, keyword list generator, evaluation scripts
-docs/         speech and vision benchmarks, sign photo set for OCR evaluation
+docs/         speech and vision benchmarks, sign photo set for OCR evaluation,
+              and a brief for building the presentation (PRESENTATION_PROMPT.md)
 compose.yml   the Docker Compose stack
 mmdb.ps1      start / stop / status / logs / test
 ```
@@ -213,9 +214,12 @@ Other commands: `.\mmdb.ps1 status`, `.\mmdb.ps1 logs -Service backend -Follow`,
 - **Ask:** "What is in front of me?", "Can you read this?", "Where did we see
   the mouse?", "Where am I?", "What's the weather?", «شو في قدامي؟»,
   «وين حطيت المفاتيح؟».
-- **Interrupt:** start talking while an answer or a text is being read. It is
-  turned down for a second while the voice is checked, then stops for the
-  owner and continues for anyone else.
+- **Interrupt:** start talking while an answer or a text is being read, with
+  a full short sentence («خلص، وقّف»). It is turned down for a second while
+  the voice is checked, then stops for the owner and continues for anyone
+  else. While the phone is playing an answer the voice check is less sure, so
+  an interruption is sometimes ignored; saying "stop" after the answer
+  always works.
 - **Your voice:** record the voiceprint once in Settings (three short
   recordings).
 - **Settings on the phone** (cloud features are off until switched on):
@@ -288,8 +292,13 @@ On the TECNO KF8 phone and the project laptop, 2026-12-01/02.
 
 - Distances come from one camera and are estimates ("about 1 meter").
 - Lebanese words with several spellings (هلق / هلأ) still trip both speech
-  recognisers; very short interruptions (under about 0.8 s) cannot be voice
-  checked and are ignored.
+  recognisers.
+- Interrupting an answer is unreliable: very short interruptions (under about
+  0.8 s) cannot be voice checked, and while an answer plays the owner's voice
+  scored about 0.2–0.24 against the 0.35 needed (0.44–0.75 for normal
+  questions), so many interruptions are ignored. Checking only the audio
+  recorded after the answer was turned down was tried on the phone and did
+  not help, so it was not added.
 - Without the cloud switches, answers come from the local detectors and
   Arabic recognition uses the local Whisper, which is weaker.
 - The fall check is experimental and not validated on real falls of a person.

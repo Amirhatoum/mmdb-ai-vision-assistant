@@ -3,7 +3,6 @@ package main
 import (
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -14,13 +13,12 @@ import (
 // answer names are saved like a detector memory ("Observed plate, spoon.")
 // with Gemini's sentence as the scene description, under the same consents
 // (text embedding, protected photo, location) as every automatic memory.
-
-const vlmMemoryInterval = 20 * time.Second
-
-var (
-	vlmMemoryMu   sync.Mutex
-	vlmMemoryLast = map[*VisionSession]time.Time{}
-)
+//
+// Every confident answer is saved with the exact face-blurred frame Gemini
+// looked at, also when it names no known object ("an armchair with a leopard
+// pattern"): the caregiver's question list showed a photo from seconds
+// earlier, of something else, because these answers were skipped. The same
+// description within 10 minutes is still skipped as a duplicate.
 
 // objectsNamedIn returns the object classes an answer mentions, in English
 // or Arabic ("في صحن وملعقة على الطاولة" -> dining table, plate, spoon).
@@ -62,19 +60,16 @@ func (s *VisionSession) rememberVLMAnswer(answer string, snapshot assistantSnaps
 		return
 	}
 	labels := objectsNamedIn(answer)
-	if len(labels) == 0 {
-		return
-	}
 	if len(labels) > autoMemoryMaximumLabels {
 		labels = labels[:autoMemoryMaximumLabels]
 	}
-	vlmMemoryMu.Lock()
-	if now.Sub(vlmMemoryLast[s]) < vlmMemoryInterval {
-		vlmMemoryMu.Unlock()
+	summary := cleanAssistantText(answer, 160)
+	if len(labels) > 0 {
+		summary = "Observed " + strings.Join(labels, ", ") + "."
+	}
+	if summary == "" {
 		return
 	}
-	vlmMemoryLast[s] = now
-	vlmMemoryMu.Unlock()
 
 	createdAt := snapshot.frameAt
 	if createdAt.IsZero() {
@@ -85,7 +80,7 @@ func (s *VisionSession) rememberVLMAnswer(answer string, snapshot assistantSnaps
 		CreatedAt:        createdAt,
 		Source:           "gemini:vision",
 		ObjectLabels:     labels,
-		Summary:          "Observed " + strings.Join(labels, ", ") + ".",
+		Summary:          summary,
 		SceneDescription: cleanAssistantText(answer, 500),
 		LocationStatus:   "not_requested",
 	}
@@ -105,11 +100,8 @@ func (s *VisionSession) rememberVLMAnswer(answer string, snapshot assistantSnaps
 		frameCopy := snapshot.frame
 		frame = &frameCopy
 	}
-	s.rememberObservation(observation, semanticConsent, mediaConsent, frame)
+	s.rememberObservationWaiting(observation, semanticConsent, mediaConsent, frame)
 }
 
-func forgetVLMMemory(s *VisionSession) {
-	vlmMemoryMu.Lock()
-	delete(vlmMemoryLast, s)
-	vlmMemoryMu.Unlock()
-}
+// forgetVLMMemory is kept for session cleanup; nothing is held per session.
+func forgetVLMMemory(*VisionSession) {}

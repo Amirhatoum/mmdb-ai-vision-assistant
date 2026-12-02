@@ -51,7 +51,6 @@ func TestGeminiAnswerIsRememberedAndFoundByAnArabicQuestion(t *testing.T) {
 
 	session.rememberVLMAnswer("I'm not sure, it may be a plate.", snapshot, now)
 	session.rememberVLMAnswer("A white plate with a spoon on a wooden table.", snapshot, now)
-	session.rememberVLMAnswer("A plate again.", snapshot, now.Add(5*time.Second)) // within 20 s
 	deadline := time.Now().Add(3 * time.Second)
 	var result MemorySearchResult
 	for time.Now().Before(deadline) {
@@ -63,6 +62,25 @@ func TestGeminiAnswerIsRememberedAndFoundByAnArabicQuestion(t *testing.T) {
 	}
 	if len(result.Items) != 1 {
 		t.Fatalf("want exactly the one confident description, got %#v %v", result.Items, err)
+	}
+	// An answer that names no known object is kept too, under its own words,
+	// so the question it answered has its exact photo. (Saves run one at a
+	// time per session, so it is asked after the first one is stored.)
+	session.rememberVLMAnswer("An armchair with a leopard pattern.", snapshot, now.Add(5*time.Second))
+	var leopard []MemoryObservation
+	for time.Now().Before(deadline) {
+		leopard, _ = store.List(context.Background(), memoryOwnerOne, 10, 0)
+		if len(leopard) == 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	found := false
+	for _, item := range leopard {
+		found = found || item.Summary == "An armchair with a leopard pattern."
+	}
+	if len(leopard) != 2 || !found {
+		t.Fatalf("answer without a known object not kept: %#v", leopard)
 	}
 	saved := result.Items[0].Observation
 	if saved.Source != "gemini:vision" || saved.Summary != "Observed dining table, plate, spoon." ||

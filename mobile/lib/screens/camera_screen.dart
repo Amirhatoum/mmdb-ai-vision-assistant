@@ -541,6 +541,7 @@ class _CameraScreenState extends State<CameraScreen>
     VisionAlert alert,
     int session, {
     int attempt = 0,
+    int? serial,
   }) async {
     if (!mounted ||
         session != _sessionId ||
@@ -550,45 +551,58 @@ class _CameraScreenState extends State<CameraScreen>
       return;
     }
     if (!_obstacleWarningsEnabled && alert.kind != 'too_close') return;
-    // Walls and doors arrive only once the server confirmed one within 2 m
-    // ahead, so they are always urgent; objects within 1.5 m.
-    final urgent =
-        alert.kind == 'wall' ||
-        alert.kind == 'door' ||
-        (alert.kind != 'too_close' &&
-            alert.distanceM != null &&
-            alert.distanceM! <= 1.5);
-    final userTalking =
+    // Only the newest warning waits: older ones held during a conversation
+    // are replaced, so the user does not hear a backlog afterwards.
+    final mine = serial ?? ++_alertSerial;
+    if (mine != _alertSerial) return;
+    final questionJustAsked =
+        _lastQuestionRoutedAt != null &&
+        DateTime.now().difference(_lastQuestionRoutedAt!) <
+            const Duration(seconds: 2);
+    final conversationBusy =
         speechService.userSpeaking ||
         _voiceUnderstanding ||
+        _voiceSpeaking ||
         _voiceState == VoiceInteractionState.transcribing ||
-        _voiceState == VoiceInteractionState.understanding ||
-        _liveTranscript.trim().isNotEmpty;
-    // A close obstacle or wall is said at once, even while someone is
-    // talking: on the TECNO wall warnings were dropped as "conversation
-    // busy" because other people's voices kept the microphone busy, and the
-    // user walked into the wall in silence.
-    if (!urgent && (userTalking || _voiceSpeaking)) {
-      if (attempt >= 4) {
+        _liveTranscript.trim().isNotEmpty ||
+        questionJustAsked;
+    // Depth warnings (walls, doors, close objects, a covered camera) never
+    // talk over the user's question or the assistant's answer: on the TECNO
+    // a wall warning cut into answers and closed a question turn, so the
+    // question was lost. The newest warning is said right after, in the
+    // same natural voice, if the conversation ends within 20 s.
+    if (conversationBusy) {
+      if (attempt == 0) {
         voiceTrace(
           'alert ${alert.kind} distance=${alert.distanceM ?? '-'} '
-          'dropped: conversation busy',
+          'held: conversation',
+        );
+      }
+      if (attempt >= 40) {
+        voiceTrace(
+          'alert ${alert.kind} distance=${alert.distanceM ?? '-'} '
+          'dropped: conversation went on',
         );
         return;
       }
       await Future<void>.delayed(const Duration(milliseconds: 500));
-      return _announceVisionAlert(alert, session, attempt: attempt + 1);
+      return _announceVisionAlert(
+        alert,
+        session,
+        attempt: attempt + 1,
+        serial: mine,
+      );
     }
     final language = _effectiveInterfaceLanguage;
     voiceTrace(
-      'alert ${alert.kind} distance=${alert.distanceM ?? '-'} urgent=$urgent',
+      'alert ${alert.kind} distance=${alert.distanceM ?? '-'} '
+      'after=${attempt * 500}ms',
     );
-    await _speakAlertAndRearm(
-      alert.textFor(language),
-      language,
-      instant: urgent,
-    );
+    await _speakAlertAndRearm(alert.textFor(language), language);
   }
+
+  int _alertSerial = 0;
+  DateTime? _lastQuestionRoutedAt;
 
   /// Every minute, while memory location is allowed, the approximate
   /// position goes to the session so automatic memories can say where they
@@ -1621,6 +1635,7 @@ class _CameraScreenState extends State<CameraScreen>
       language: language,
     );
     voiceTrace('route action=${command.action.name} language=$language');
+    _lastQuestionRoutedAt = DateTime.now();
     alertCoordinator.setLanguage(language);
 
     switch (command.action) {

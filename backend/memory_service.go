@@ -270,7 +270,39 @@ func (s *VisionSession) rememberObservation(
 	default:
 		return
 	}
-	go func() {
+	go s.saveObservationInSlot(observation, semanticConsent, mediaConsent, frame)
+}
+
+// rememberObservationWaiting is for memories that answer a question (a
+// Gemini description with its exact frame): it waits up to 5 s for an
+// automatic save to finish instead of being skipped.
+func (s *VisionSession) rememberObservationWaiting(
+	observation MemoryObservation,
+	semanticConsent bool,
+	mediaConsent bool,
+	frame *RawFrame,
+) {
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case s.memorySlots <- struct{}{}:
+	case <-timer.C:
+		fmt.Println("Visual memory save skipped: another save took too long")
+		return
+	case <-s.ctx.Done():
+		return
+	}
+	s.saveObservationInSlot(observation, semanticConsent, mediaConsent, frame)
+}
+
+// saveObservationInSlot runs with a memory slot held and releases it.
+func (s *VisionSession) saveObservationInSlot(
+	observation MemoryObservation,
+	semanticConsent bool,
+	mediaConsent bool,
+	frame *RawFrame,
+) {
+	func() {
 		defer func() { <-s.memorySlots }()
 		ctx, cancel := context.WithTimeout(s.ctx, 20*time.Second)
 		defer cancel()

@@ -61,9 +61,8 @@ the user allowed cloud image questions.
   `MMDB_VLM_PER_DAY`, 12 and 450 by default); general-knowledge questions
   count too. ElevenLabs has a daily character cap
   (`MMDB_ELEVENLABS_DAILY_CHARACTER_LIMIT`); above it the phone voice speaks.
-- Dark or shaky frames are checked, not "enhanced": the benchmark showed that
-  brightening or sharpening barely helps detection, while asking for light or
-  a steady phone does.
+- Dark or shaky frames are checked before an answer: the user is asked for
+  light or a steady phone, or a sharper frame from the next second is used.
 
 ### Walls and obstacles
 
@@ -233,8 +232,8 @@ Other commands: `.\mmdb.ps1 status`, `.\mmdb.ps1 logs -Service backend -Follow`,
 - Faces are blurred in stored photos, in the dashboard live view and before
   any picture is sent to Gemini; if face detection fails, nothing is sent.
   YuNet blurs at confidence 0.5 (`MMDB_FACE_SCORE_THRESHOLD`), chosen on
-  WIDER FACE: it finds more faces than at 0.75, and more than MTCNN or
-  MediaPipe. There is no face recognition.
+  WIDER FACE because it finds more faces than at 0.75. There is no face
+  recognition.
 - Cloud features (Gemini, ElevenLabs speech-to-text, natural voice) are off
   by default and need the user's switch; voiceprints stay on the phone, and
   sound heard while the assistant is off is only processed locally.
@@ -272,17 +271,12 @@ On the TECNO KF8 phone and the project laptop, 2026-12-01/02.
   user spoke). Gemini on its own: 0.9 to 2 s.
 - **Voice check:** the owner's questions scored 0.45 to 0.67, other voices
   -0.05 to 0.21 (threshold 0.35).
-- **Vision choices**
-  ([docs/VISION_BENCHMARKS_2026-12-01.md](docs/VISION_BENCHMARKS_2026-12-01.md)):
-  - Face blurring on 400 WIDER FACE photos: YuNet finds 78% of faces at
-    confidence 0.5 (66% at 0.75) in 8–12 ms; MTCNN 66% in 144 ms; MediaPipe
-    8–22% (made for close-up selfie faces).
-  - Dark and blurry frames: the histogram detects darkness (AUC 0.99) but not
-    blur (0.51); the Laplacian detects blur (AUC 0.94–1.0). Brightening or
-    sharpening barely changes YOLO11n recall; motion blur costs the most
-    (51% → 15%).
-  - LiveKit would add about 42 ms per frame and a media server to our direct
-    WebRTC link, with no gain for one phone and one laptop, so it is not used.
+- **Face blurring** on 400 WIDER FACE photos: YuNet finds 78% of faces at
+  confidence 0.5 (66% at 0.75) in 8–12 ms per frame.
+- **Frame checks:** the brightness histogram detects dark frames (AUC 0.99)
+  and the Laplacian detects blurry ones (AUC 0.94–1.0). Motion blur costs
+  YOLO11n the most (51% → 15% of objects found), which is why shaky frames
+  are replaced or the user is asked to hold still.
 - **On the phone:** the fall check caught real drops and the "I need help"
   answer alerted the caregiver; walls were announced at 0.7–0.8 m before the
   upper-view check was added (the earlier 2 m warning still needs a walk
@@ -296,9 +290,7 @@ On the TECNO KF8 phone and the project laptop, 2026-12-01/02.
 - Interrupting an answer is unreliable: very short interruptions (under about
   0.8 s) cannot be voice checked, and while an answer plays the owner's voice
   scored about 0.2–0.24 against the 0.35 needed (0.44–0.75 for normal
-  questions), so many interruptions are ignored. Checking only the audio
-  recorded after the answer was turned down was tried on the phone and did
-  not help, so it was not added.
+  questions), so many interruptions are ignored.
 - Without the cloud switches, answers come from the local detectors and
   Arabic recognition uses the local Whisper, which is weaker.
 - The fall check is experimental and not validated on real falls of a person.

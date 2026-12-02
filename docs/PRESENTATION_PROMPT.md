@@ -51,8 +51,8 @@ fact is marked "not yet validated", present it as work in progress.
 10. Technologies: language models (Gemini as VLM and as general LLM).
 11. Multimedia database: what is stored and how it is searched.
 12. Privacy and safety by design.
-13. Benchmarks that drove our choices (faces, histogram vs Laplacian, image
-    enhancement, LiveKit, speech recognition).
+13. Measured results (face blurring, histogram and Laplacian frame checks,
+    speech recognition).
 14. Results and known limits.
 15. Live demo plan.
 16. Conclusion and future work.
@@ -90,11 +90,8 @@ For each one, give the slide a "what it is → what it does for the user" framin
 
 ### Streaming and server
 
-- **WebRTC with Pion (Go):** direct phone-to-laptop video, no media server. Benchmarked
-  against **LiveKit**: LiveKit added about 42–45 ms per frame and by default sent
-  smaller frames (320×240) than our 640 px detector input. It helps with many viewers
-  or relaying over mobile data, but for one phone and one laptop it adds a hop for no
-  gain, so it is not used.
+- **WebRTC with Pion (Go):** direct phone-to-laptop video with no media server in
+  between, so frames reach the detector with the least delay.
 - **FFmpeg:** decodes the VP8 video into frames for analysis.
 - **Go backend:** the brain. It handles:
   - sessions;
@@ -143,8 +140,6 @@ For each one, give the slide a "what it is → what it does for the user" framin
   nothing is sent. There is no face recognition.
   - Benchmark on 400 WIDER FACE photos: YuNet at confidence 0.5 found 78% of faces
     (66% at 0.75) in 8–12 ms per frame.
-  - MTCNN found 66% at 144 ms; MediaPipe found 8–22% (it is made for close-up
-    selfies). So YuNet at 0.5 was chosen.
 - **Frame-quality check (histogram + Laplacian, classic image processing):**
   - Before a camera answer, the frame is checked at 160×120. The histogram (mean
     brightness) detects darkness (AUC 0.99) but cannot see blur (0.51). The
@@ -153,13 +148,10 @@ For each one, give the slide a "what it is → what it does for the user" framin
   - Very dark → "it's too dark, try a light". Dim → "It's dim, so I may miss
     things". Shaky → wait up to 0.9 s for a sharper frame, otherwise "hold the
     phone still".
-  - We also tested **enhancing** frames (histogram equalisation, CLAHE, gamma,
-    sharpening, unsharp mask) before YOLO11n. It barely helps, and sometimes hurts:
-    CLAHE +2 points only on very dark frames; motion blur drops recall from 51% to
-    15% and no filter recovers it. So for object detection and camera answers, the
-    app does not repair frames: it checks them, then picks a sharper frame or asks
-    for light or a steady phone. Enhancement is kept only for reading text (CLAHE,
-    enlarging, Otsu threshold; see PaddleOCR), where it helps the letters stand out.
+  - Motion blur drops YOLO11n from 51% to 15% of objects found, so the app picks a
+    sharper frame or asks for light or a steady phone. Image enhancement (CLAHE,
+    enlarging, Otsu threshold) is used for reading text, where it helps the letters
+    stand out (see PaddleOCR).
 
 ### Language models (cloud, optional, user-consented)
 
@@ -253,9 +245,8 @@ For each one, give the slide a "what it is → what it does for the user" framin
 - Answer time about 2.1 s; Gemini 0.9–2 s.
 - Speech recognition: Arabic 29% (Scribe) vs 49% (Whisper), English 0%.
 - Voiceprint: owner 0.45–0.67 vs others ≤0.21 (threshold 0.35).
-- Faces: YuNet 78% recall at 8–12 ms vs MTCNN 66% at 144 ms vs MediaPipe ≤22%.
+- Faces: YuNet 78% recall at 8–12 ms per frame.
 - Dark detection: histogram AUC 0.99. Blur detection: Laplacian AUC 0.94–1.0.
-- LiveKit: +42 ms per frame, not adopted.
 - Tests: backend all passing, phone 267, dashboard 23, AI service 78.
 - On the phone: the fall check caught real drops and alerted the caregiver.
 
@@ -275,7 +266,7 @@ For each one, give the slide a "what it is → what it does for the user" framin
 - Walk-test and calibrate the 2 m wall warning.
 - Validate the fall check with more data.
 - Test on more phones.
-- Use a TURN relay or LiveKit for use outside the home network.
+- Use a TURN relay for use outside the home network.
 
 ## Demo plan (slide 15 and notes)
 

@@ -263,6 +263,13 @@ class VoiceCommandProcessor {
       '\u0645\u0627\u0630\u0627 \u0645\u0643\u062a\u0648\u0628',
       '\u0645\u0627 \u0627\u0644\u0645\u0643\u062a\u0648\u0628',
     ])) {
+      // "What's written on the door?" asks about one thing: reading every
+      // word in view read 232 characters of other text on the TECNO and
+      // never the door number. Gemini looks at the named thing (with the
+      // OCR text as evidence); "read this" still reads everything.
+      if (_namesWhatToRead(normalized)) {
+        return const VoiceCommandResult(VoiceCommandAction.askVision);
+      }
       return const VoiceCommandResult(VoiceCommandAction.readText);
     }
 
@@ -479,6 +486,20 @@ class VoiceCommandProcessor {
         .replaceAll('ہ', 'ه')
         .replaceAll('\u0651', ''),
   ).replaceAll('ة', 'ه');
+
+  /// "on the door", "on this bottle", «على الباب», «عالباب», «عهالعلبة»:
+  /// the reading question names the thing to read. (Normalised: ى is ي.)
+  static final RegExp _readTarget = RegExp(
+    r'(^| )(on (the|this|that|my) [a-z]+|'
+    r'(written|say|says) on [a-z]+|'
+    'علي (ال|ه)\\S{2,}|'
+    'عال\\S{2,}|'
+    'عهال\\S{2,}|'
+    'ع ال\\S{2,})',
+  );
+
+  static bool _namesWhatToRead(String normalized) =>
+      _readTarget.hasMatch(normalized);
 
   static bool _containsAny(String value, List<String> candidates) {
     final padded = ' $value ';

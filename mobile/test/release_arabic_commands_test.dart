@@ -48,6 +48,20 @@ void main() {
       'اقرألي هالنص',
       'شو مكتوب؟',
     ], VoiceCommandAction.readText);
+    // Naming what to read asks Gemini about that thing instead of reading
+    // every word in view (the door number was never read on the TECNO).
+    expectAction([
+      'شو مكتوب على الباب؟',
+      'إيه، شو مكتوب عالباب؟',
+      'اقرالي شو مكتوب عهالعلبة',
+      'Read the number on the door',
+      'What does the text on this bottle say?',
+    ], VoiceCommandAction.askVision);
+    expectAction([
+      'Read the sign in front of me',
+      'شو مكتوب هون؟',
+      'اقرالي هالنص',
+    ], VoiceCommandAction.readText);
     expectAction([
       'عيد الجواب',
       'فيك تعيد؟',

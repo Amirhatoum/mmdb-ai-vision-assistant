@@ -413,8 +413,8 @@ export function CaregiverPeople() {
                 <CallControl user={user} />
                 {user.permissions?.shareCamera && <LiveCamera user={user} />}
               </div>
-              {user.permissions?.shareMemories && <SharedMemories user={user} />}
               {user.permissions?.shareMemories && <SharedConversations user={user} />}
+              {user.permissions?.shareMemories && <SharedMemories user={user} />}
             </article>
           )
         })}

@@ -258,7 +258,7 @@ dd { margin: 0; }
 @media (max-width: 760px) { .segmented button { font-size: .78rem; } .map-viewport { height: 220px; } }
 
 .shared-memories, .shared-conversations { margin-top: 12px; }
-.shared-conversations .timeline { margin-top: 8px; }
+.shared-conversations .timeline { margin-top: 8px; max-height: 420px; overflow-y: auto; padding-top: 4px; padding-bottom: 4px; }
 .memory-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 .memory-search label { font-weight: 600; flex-basis: 100%; }
 .memory-search input { flex: 1 1 220px; min-height: 44px; padding: 0 12px; font-size: 1rem; }

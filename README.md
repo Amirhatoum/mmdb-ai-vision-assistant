@@ -26,7 +26,7 @@ aid, and it never tells the user that something is "safe".
 | Your voice only | A voiceprint on the phone: only the owner can start the assistant, ask questions or interrupt. Other voices are ignored on the phone and never sent anywhere. |
 | Fall check | Optional (Settings → Fall check). A drop with impact, or a fall to the floor, makes the assistant ask "are you okay?". "I'm okay" ends it; "help" or no answer within about 30 s alerts the linked caregivers. Emergency services are never called automatically. |
 | Caregivers | Linked caregiver accounts, shared location, SOS, fall alerts, and live camera viewing only after the user says yes. |
-| Dashboard | Arabic and English. The user's own account: overview (service status, detections, Gemini usage), live camera (faces blurred), a memory gallery with search by meaning and a photo viewer, past questions and answers, settings. A caregiver's account: the linked person's location, SOS and possible-fall alerts, voice calls (if the user allows), live camera only after the user says yes, shared memories, and linking by invitation code. |
+| Dashboard | Arabic and English. The user's own account: overview (service status, detections, Gemini usage), live camera (faces blurred), a memory gallery with search by meaning and a photo viewer, past questions and answers, settings. A caregiver's account: the linked person's location, SOS and possible-fall alerts, voice calls (if the user allows), live camera only after the user says yes, shared memories with their questions and answers (read-only, only when the user shares memories), and linking by invitation code. |
 
 ## How it works
 
@@ -251,7 +251,7 @@ cd ai-service; python -m unittest
 .\mmdb.ps1 test        # everything, plus the isolated fallback integration
 ```
 
-On 2026-12-02: backend all passing, phone 267 tests, dashboard 22 tests,
+On 2026-12-02: backend all passing, phone 267 tests, dashboard 23 tests,
 AI service 78 tests.
 
 ## Measured results

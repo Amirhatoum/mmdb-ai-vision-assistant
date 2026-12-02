@@ -12,6 +12,7 @@ import {
   type LinkPermissions,
   noPermissions,
   permissionsOf,
+  type SharedConversation,
   type SharedMemory,
   type Role,
   type SharedLocation,
@@ -413,6 +414,7 @@ export function CaregiverPeople() {
                 {user.permissions?.shareCamera && <LiveCamera user={user} />}
               </div>
               {user.permissions?.shareMemories && <SharedMemories user={user} />}
+              {user.permissions?.shareMemories && <SharedConversations user={user} />}
             </article>
           )
         })}
@@ -603,6 +605,55 @@ function SharedMemories({ user }: { user: LinkedUser }) {
           </div>
         </section>
       </div>}
+    </details>
+  )
+}
+
+// What the person asked the assistant and what it answered, read-only. It
+// comes with the saved-memories permission and is refreshed every minute.
+function SharedConversations({ user }: { user: LinkedUser }) {
+  const [items, setItems] = useState<SharedConversation[] | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    const load = async () => {
+      try {
+        const result = await accountApi.sharedConversations(user.userId)
+        if (active) { setItems(result.items); setError('') }
+      } catch (requestError) {
+        if (active) setError(message(requestError))
+      }
+    }
+    void load()
+    const timer = window.setInterval(() => void load(), 60000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [user.userId])
+
+  return (
+    <details className="shared-conversations" open>
+      <summary>{t(`Questions and answers of ${user.name || 'this person'}`, `أسئلة وأجوبة ${user.name || 'هالشخص'}`)}{items ? ` (${items.length})` : ''}</summary>
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      {items !== null && items.length === 0 && <p className="muted-line">{t('No questions yet.', 'ما في أسئلة بعد.')}</p>}
+      {items !== null && items.length > 0 && (
+        <div className="timeline">
+          {items.map((item) => (
+            <article key={item.id}>
+              <div className="timeline-dot" />
+              <div className="conversation-card">
+                <div className="memory-meta">
+                  <span>{when(item.createdAt)}</span>
+                  <span>{item.language.toUpperCase()}</span>
+                  <span>{item.source}</span>
+                  {item.usedCloud && <span>{t('Cloud reasoning', 'تحليل سحابي')}</span>}
+                </div>
+                <p className="question">{item.question}</p>
+                <p className="answer">{item.answer}</p>
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
     </details>
   )
 }

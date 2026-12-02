@@ -182,6 +182,10 @@ func handleCaregiverOverview(
 		handleCaregiverMemories(w, r, store, actor, parts[1], parts[3:], fail)
 		return
 	}
+	if len(parts) == 3 && parts[0] == "users" && validUUID(parts[1]) && parts[2] == "conversations" {
+		handleCaregiverConversations(w, r, store, actor, parts[1], fail)
+		return
+	}
 	if len(parts) != 1 || parts[0] != "users" {
 		writeJSONError(w, http.StatusNotFound, "API route not found")
 		return
@@ -502,5 +506,48 @@ func handleCaregiverMemories(
 	writeDashboardJSON(w, http.StatusOK, map[string]any{
 		"items": public, "photosShared": photos, "locationShared": location,
 		"mode": mode, "query": query,
+	})
+}
+
+// handleCaregiverConversations lets a linked caregiver read the user's past
+// questions and answers, read-only, under the same "memories" permission as
+// the saved observations: they are what the assistant saw and said. The
+// permission is checked in the database on every request, so revoking it
+// hides the history at once. The caregiver can never delete it.
+func handleCaregiverConversations(
+	w http.ResponseWriter, r *http.Request, store accountStore, actor, userID string, fail func(error),
+) {
+	if !methodAllowed(w, r, http.MethodGet) {
+		return
+	}
+	allowed, err := store.LinkAllows(r.Context(), actor, userID, "memories")
+	if err != nil {
+		fail(err)
+		return
+	}
+	if !allowed {
+		writeJSONError(w, http.StatusForbidden, "this person has not shared their memories with you")
+		return
+	}
+	if activeConversationStore == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "conversation history is unavailable")
+		return
+	}
+	limit, offset := paginationValues(r.URL.Query())
+	items, err := activeConversationStore.List(r.Context(), userID, limit, offset)
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "conversation listing failed")
+		return
+	}
+	public := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		public = append(public, map[string]any{
+			"id": item.ID, "createdAt": item.CreatedAt, "question": item.Question,
+			"answer": item.Answer, "language": item.Language, "source": item.Source,
+			"usedCloud": item.UsedCloud,
+		})
+	}
+	writeDashboardJSON(w, http.StatusOK, map[string]any{
+		"items": public, "limit": limit, "offset": offset,
 	})
 }

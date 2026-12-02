@@ -101,3 +101,33 @@ it('computes map tiles and location freshness', () => {
   expect(locationFreshness(undefined)).toBe('stale')
   expect(describeAge(90)).toBe('2 min ago')
 })
+
+it('shows a caregiver the questions and answers only when memories are shared', async () => {
+  const requested: string[] = []
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const path = String(input)
+    requested.push(path)
+    if (path.endsWith('/auth/session')) return json({ authenticated: true, userId: caregiverId, role: 'caregiver' })
+    if (path.endsWith('/account/caregiver/users')) {
+      return json({
+        checkedAt: '2026-12-02T10:00:00Z',
+        users: [
+          { linkId: 'l1', userId, name: 'Rana', openAlerts: [], permissions: { shareMemories: true } },
+          { linkId: 'l2', userId: '44444444-4444-4444-8444-444444444444', name: 'Sami', openAlerts: [], permissions: { sosAlerts: true } },
+        ],
+      })
+    }
+    if (path.includes(`/caregiver/users/${userId}/memories`)) return json({ items: [], photosShared: false, locationShared: false })
+    if (path.includes(`/caregiver/users/${userId}/conversations`)) {
+      return json({ items: [{ id: 'c1', createdAt: '2026-12-02T09:00:00Z', question: 'Where is the mouse?', answer: 'On the table, next to a bottle.', language: 'en', source: 'gemini', usedCloud: true }] })
+    }
+    return json({ error: 'unexpected' }, 404)
+  })
+
+  render(<App />)
+  expect(await screen.findByText('Where is the mouse?')).toBeInTheDocument()
+  expect(screen.getByText('On the table, next to a bottle.')).toBeInTheDocument()
+  expect(screen.getByText(/Questions and answers of Rana/)).toBeInTheDocument()
+  expect(screen.queryByText(/Questions and answers of Sami/)).toBeNull()
+  expect(requested.some((path) => path.includes('44444444-4444-4444-8444-444444444444/conversations'))).toBe(false)
+})

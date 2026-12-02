@@ -114,6 +114,16 @@ export type SharedMemory = {
   longitude?: number
 }
 
+export type SharedConversation = {
+  id: string
+  createdAt: string
+  question: string
+  answer: string
+  language: string
+  source: string
+  usedCloud: boolean
+}
+
 export type Call = {
   id: string
   userId: string
@@ -196,6 +206,10 @@ export const accountApi = {
     send<{ items: SharedMemory[]; photosShared: boolean; locationShared: boolean; mode?: string }>(
       `/account/caregiver/users/${encodeURIComponent(userId)}/memories?limit=20${
         query.trim() ? `&q=${encodeURIComponent(query.trim())}` : ''}`),
+  // Read-only; shared together with the saved memories.
+  sharedConversations: (userId: string) =>
+    send<{ items: SharedConversation[] }>(
+      `/account/caregiver/users/${encodeURIComponent(userId)}/conversations?limit=50`),
   revokeLink: (id: string) => send<{ status: string }>(`/account/links/${encodeURIComponent(id)}`, 'DELETE'),
   linkedUsers: () => send<{ users: LinkedUser[]; checkedAt: string }>('/account/caregiver/users'),
   alerts: () => send<{ alerts: SosAlert[] }>('/account/sos'),

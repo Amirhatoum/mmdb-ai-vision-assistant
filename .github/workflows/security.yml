@@ -66,7 +66,7 @@ jobs:
           pip-audit -r ai-service/requirements.txt
           pip-audit -r ai-service/requirements-ocr.txt
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: '24.8.0'
           cache: npm

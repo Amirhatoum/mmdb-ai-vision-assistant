@@ -2,7 +2,7 @@ fastapi>=0.115,<1
 # starlette.testclient needs it for the API tests.
 httpx2>=2.16,<3
 python-multipart>=0.0.20,<1
-numpy>=2,<3
+numpy>=2.5.5,<3
 opencv-python-headless>=4.10,<5
 Pillow>=13,<14
 psutil>=5.9,<8

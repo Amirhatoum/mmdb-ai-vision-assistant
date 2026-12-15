@@ -36,7 +36,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   http: ^1.6.0
   flutter_webrtc: ^1.6.2+hotfix.4
-  geolocator: ^14.1.2
+  geolocator: ^14.2.0
   speech_to_text: ^7.5.0
   flutter_tts: ^4.2.5
   audioplayers: ^6.8.1
